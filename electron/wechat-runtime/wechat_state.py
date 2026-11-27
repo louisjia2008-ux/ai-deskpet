@@ -405,8 +405,10 @@ class WeChatState:
         pending = self.pending(binding)
         controls = sum(database_queue_command(event.observation) for event in pending)
         ordinary = len(pending) - controls
+        pending_social = any(event.observation and "group_social_trigger" in event.observation for event in pending)
         ready = {}
         blocked = {}
+        social = []
         for event_id, observation in _database_cursor_order(candidates):
             message = observation["database"]
             key = f'{message["database"]}/{message["conversation_id"]}'
@@ -414,6 +416,12 @@ class WeChatState:
             if event_id not in ready and not self.db.execute(
                 "SELECT 1 FROM wechat_occurrences WHERE id = ?", (event_id,)
             ).fetchone():
+                if "group_social_trigger" in observation:
+                    social.append((event_id, observation))
+                    continue
+                if pending_social and message["target"] == "group" and observation["mentions_account"]:
+                    ordinary -= self._withdraw_unsent_group_social(binding)
+                    pending_social = False
                 if control:
                     if controls >= len(QUEUE_COMMANDS):
                         if message["local_id"] <= cursors[key]["local_id"]:
@@ -426,9 +434,16 @@ class WeChatState:
                 else:
                     if key in blocked:
                         continue
-                    if "group_social_trigger" in observation and not self._reserve_group_social_slot(event_id, message):
-                        continue
                     ordinary += 1
+                ready[event_id] = observation
+
+        if social and ordinary == 0 and max_queue > 0:
+            # Within this room's poll, prefer the newest explicit keyword over a random opening.
+            # Unselected voluntary rows can advance their cursors without holding up direct requests.
+            event_id, observation = max(
+                social, key=lambda pair: (pair[1]["group_social_trigger"] == "keyword", _database_event_order(pair))
+            )
+            if self._reserve_group_social_slot(event_id, observation["database"]):
                 ready[event_id] = observation
         if not ready:
             return blocked
@@ -465,6 +480,17 @@ class WeChatState:
                 self._transcript_event(event_id, binding, "user", incoming["text"], incoming.get("sender"),
                                        incoming["database"]["created_at"])
         return blocked
+
+    def _withdraw_unsent_group_social(self, binding):
+        # A direct request needs the slot now, even if this group is at capacity. Never withdraw a send
+        # that reached its attempt boundary. The cancellation and incoming cursor commit share a transaction.
+        cancelled = self.db.execute("""
+            UPDATE wechat_occurrences SET status='skipped', observation=NULL, reply=NULL
+            WHERE binding=? AND status IN ('pending','prepared') AND json_type(observation,'$.group_social_trigger')='text'
+            RETURNING id
+        """, (binding,)).fetchall()
+        self.db.executemany("DELETE FROM wechat_group_social_slots WHERE id=?", cancelled)
+        return len(cancelled)
 
     def _reserve_group_social_slot(self, event_id, source):
         """Within the cursor transaction, reserve at most one turn per half-hour and three per rolling day."""

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { ResolvedLocale } from '../../shared';
+import type { WeChatChannelAPI } from '../../shared/wechat-channel';
 import { wechatMomentCommentSchema } from '../../shared/wechat-social';
 import type { WeChatMomentInteraction, WeChatMomentInteractionResult, WeChatSocialAPI, WeChatSocialMoment } from '../../shared/wechat-social';
 
@@ -8,7 +9,11 @@ const copy = {
   'zh-CN': {
     title: '好友朋友圈', automation: '自动互动', likes: '自动点赞', comments: '自动评论',
     limits: '桌宠用自己的微信号互动，只看开启后出现的好友动态。每 30 分钟最多选一条，每天最多三条，免打扰时段暂停。',
-    commentModel: '自动评论由微信回复设置中的本机模型撰写。', save: '保存自动互动设置', saving: '正在保存…', saved: '自动互动设置已保存。',
+    commentModel: '自动评论使用本机模型。', modelLabel: '自动评论模型', followModel: '沿用微信回复模型',
+    loadModels: '读取本机模型', refreshModels: '刷新模型列表', loadingModels: '正在读取本机模型…',
+    modelListError: '未能读取本机模型列表。', modelListEmpty: '当前没有可选的本机模型。',
+    missingModel: '当前不可用', verifyModel: '请先读取模型列表，确认所选模型可用。',
+    chooseModel: '所选模型当前不可用，请换一个模型或沿用微信回复模型。', save: '保存自动互动设置', saving: '正在保存…', saved: '自动互动设置已保存。',
     settingsLoading: '正在读取自动互动设置…', settingsLoadError: '未能读取自动互动设置。', settingsRetry: '重新读取设置',
     refreshAuto: '刷新自动互动状态', lastAttempt: '上次自动互动', likeResult: '点赞', commentResult: '评论',
     outcomes: { sent: '已完成', already: '此前已完成', unavailable: '未能核对动态', uncertain: '结果待确认', skipped: '已跳过', 'model-error': '模型未生成评论' },
@@ -26,7 +31,11 @@ const copy = {
   en: {
     title: 'Friends’ Moments', automation: 'Automatic interactions', likes: 'Automatically like posts', comments: 'Automatically comment',
     limits: 'DeskPet uses its own WeChat account for new posts after you enable interactions. It selects at most one post every 30 minutes and up to three a day. Quiet hours pause automatic interactions.',
-    commentModel: 'The local model selected for WeChat replies writes automatic comments.', save: 'Save automatic interactions', saving: 'Saving…', saved: 'Automatic interactions saved.',
+    commentModel: 'Automatic comments use a local model.', modelLabel: 'Automatic comment model', followModel: 'Use the WeChat reply model',
+    loadModels: 'Load local models', refreshModels: 'Refresh model list', loadingModels: 'Loading local models…',
+    modelListError: 'Could not load the local model list.', modelListEmpty: 'No local models are currently available.',
+    missingModel: 'currently unavailable', verifyModel: 'Load the model list to check that the selected model is available.',
+    chooseModel: 'The selected model is unavailable. Choose another model or use the WeChat reply model.', save: 'Save automatic interactions', saving: 'Saving…', saved: 'Automatic interactions saved.',
     settingsLoading: 'Reading automatic interaction settings…', settingsLoadError: 'Could not read automatic interaction settings.', settingsRetry: 'Reload settings',
     refreshAuto: 'Refresh automation status', lastAttempt: 'Last automatic interaction', likeResult: 'Like', commentResult: 'Comment',
     outcomes: { sent: 'completed', already: 'already completed', unavailable: 'post unavailable', uncertain: 'outcome unconfirmed', skipped: 'skipped', 'model-error': 'model could not write a comment' },
@@ -43,13 +52,17 @@ const copy = {
   },
 };
 
+type MomentsPanelAPI = WeChatSocialAPI & Pick<WeChatChannelAPI, 'getModels'>;
 type Interaction = (input: WeChatMomentInteraction) => Promise<WeChatMomentInteractionResult | null>;
 
-export function MomentAutomation({ api, locale, disabled }: { api: WeChatSocialAPI; locale: ResolvedLocale; disabled: boolean }): JSX.Element {
+export function MomentAutomation({ api, locale, disabled }: { api: MomentsPanelAPI; locale: ResolvedLocale; disabled: boolean }): JSX.Element {
   const t = copy[locale];
   const id = useId();
   const [settings, setSettings] = useState<Awaited<ReturnType<WeChatSocialAPI['getMomentAutomation']>> | null>(null);
-  const [draft, setDraft] = useState({ likes: false, comments: false });
+  const [draft, setDraft] = useState({ likes: false, comments: false, model: '' });
+  const [models, setModels] = useState<string[] | null>(null);
+  const [modelLoad, setModelLoad] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<'settingsLoading' | 'settingsLoadError' | 'saving' | 'saveError' | 'saved' | null>('settingsLoading');
   useEffect(() => {
@@ -58,21 +71,39 @@ export function MomentAutomation({ api, locale, disabled }: { api: WeChatSocialA
     void api.getMomentAutomation().then(value => {
       if (current) {
         setSettings(value);
-        setDraft({ likes: value.likes, comments: value.comments });
+        setDraft({ likes: value.likes, comments: value.comments, model: value.model ?? '' });
         setStatus(null);
       }
     }).catch(() => { if (current) { setSettings(null); setStatus('settingsLoadError'); } });
     return () => { current = false; };
   }, [api, revision]);
 
+  useEffect(() => {
+    if (!catalogRevision) return;
+    let current = true;
+    setModelLoad('loading');
+    setModels(null);
+    void api.getModels().then(items => {
+      if (current) { setModels(items); setModelLoad('idle'); }
+    }).catch(() => { if (current) setModelLoad('error'); });
+    return () => { current = false; };
+  }, [api, catalogRevision]);
+
   const locked = disabled || status === 'saving' || status === 'settingsLoading' || settings === null;
-  const changed = settings && (draft.likes !== settings.likes || draft.comments !== settings.comments);
+  const savedModel = settings?.model ?? '';
+  const modelChanged = draft.model !== savedModel;
+  const changed = settings && (draft.likes !== settings.likes || draft.comments !== settings.comments || modelChanged);
+  const needsModelCheck = !!draft.model && (modelChanged || (draft.comments && !settings?.comments));
+  const modelReady = !needsModelCheck || (settings?.available && models?.includes(draft.model));
+  const missing = [...new Set([draft.model, savedModel])].filter(model => model && !models?.includes(model));
   const save = async (): Promise<void> => {
-    if (locked || !settings) return;
+    if (locked || !settings || !changed || !modelReady) return;
     setStatus('saving');
     try {
-      await api.setMomentAutomation({ ...draft, editToken: settings.editToken });
-      setSettings({ ...settings, ...draft });
+      const { likes, comments, model } = draft;
+      const update = { likes, comments, ...(modelChanged ? { model: model || null } : {}) };
+      await api.setMomentAutomation({ ...update, editToken: settings.editToken });
+      setSettings({ ...settings, ...update });
       setStatus('saved');
     } catch {
       setStatus('saveError');
@@ -90,8 +121,23 @@ export function MomentAutomation({ api, locale, disabled }: { api: WeChatSocialA
           onChange={event => { setDraft({ ...draft, [key]: event.target.checked }); setStatus(null); }} />{t[key]}
       </label>)}
       <small id={`${id}-model`} className="muted">{t.commentModel}</small>
+      <label>{t.modelLabel}<select value={draft.model} disabled={locked || !settings.available}
+        onChange={event => { setDraft({ ...draft, model: event.target.value }); setStatus(null); }}>
+        <option value="">{t.followModel}</option>
+        {missing.map(model => <option key={model} value={model} disabled={models !== null || modelLoad === 'error'}>
+          {model}{models !== null ? ` · ${t.missingModel}` : ''}
+        </option>)}
+        {models?.map(model => <option key={model} value={model}>{model}</option>)}
+      </select></label>
+      <button type="button" className="secondary" disabled={locked || !settings.available || modelLoad === 'loading'}
+        onClick={() => setCatalogRevision(value => value + 1)}>
+        {modelLoad === 'loading' ? t.loadingModels : catalogRevision ? t.refreshModels : t.loadModels}
+      </button>
+      {modelLoad === 'error' && <p role="status" className="inline-error">{t.modelListError}</p>}
+      {needsModelCheck && !modelReady && modelLoad !== 'loading' && <p role="status">{models === null ? t.verifyModel : t.chooseModel}</p>}
+      {!needsModelCheck && models?.length === 0 && <small className="muted">{t.modelListEmpty}</small>}
       <div className="button-row">
-        <button type="button" disabled={locked || !changed} onClick={() => void save()}>{status === 'saving' ? t.saving : t.save}</button>
+        <button type="button" disabled={locked || !changed || !modelReady} onClick={() => void save()}>{status === 'saving' ? t.saving : t.save}</button>
         <button type="button" className="secondary" disabled={locked || (!!changed && status !== 'saveError')} onClick={() => setRevision(value => value + 1)}>{t.refreshAuto}</button>
       </div>
       {settings.lastAttempt && <p className="muted">{t.lastAttempt} · {new Date(settings.lastAttempt.at).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
@@ -156,7 +202,7 @@ function MomentCard({ post, locale, name, selected, select, disabled, interact }
 }
 
 export function WeChatMomentInteractions({ api, locale, disabled }: {
-  api: WeChatSocialAPI; locale: ResolvedLocale; disabled: boolean;
+  api: MomentsPanelAPI; locale: ResolvedLocale; disabled: boolean;
 }): JSX.Element {
   const t = copy[locale];
   const id = useId();
@@ -199,7 +245,7 @@ export function WeChatMomentInteractions({ api, locale, disabled }: {
 
   return <section className="wechat-policy wechat-groups" aria-labelledby={id}>
     <h3 id={id}>{t.title}</h3>
-    <MomentAutomation api={api} locale={locale} disabled={locked} />
+    <MomentAutomation api={api} locale={locale} disabled={disabled} />
     <h4>{t.manual}</h4>
     <p>{t.scope}</p>
     <button type="button" className="secondary" disabled={locked} onClick={() => void load()}>

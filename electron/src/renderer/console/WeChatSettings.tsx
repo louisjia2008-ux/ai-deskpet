@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Activity, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, JSX } from 'react';
 import type { ResolvedLocale } from '../../shared';
 import { wechatGroupPolicySchema } from '../../shared/wechat-channel';
@@ -669,7 +669,7 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
       <div className="memory-tabs" role="tablist">{(['reply', 'moments', 'digests', 'inbox'] as const)
         .filter(id => ({ reply: true, moments: api.listSocialMoments, digests: digests || followup, inbox })[id])
         .map(id => <button key={id} type="button" role="tab" aria-selected={section === id} onClick={() => setSection(id)}>{copy.sections[id]}</button>)}</div>
-      {section === 'reply' && <>
+      <Activity mode={section === 'reply' ? 'visible' : 'hidden'}>
       <section className="wechat-policy wechat-groups" aria-label={copy.groupsTitle}>
         <h3>{copy.groupsTitle}</h3>
         {upgradeRequired && <p className="error-banner" role="alert">{copy.upgradeRequired}</p>}
@@ -700,6 +700,8 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
           {busy === 'bind' ? copy.bindingGroup : copy.bindGroup}
         </button>
       </section>
+      </Activity>
+      {section === 'reply' && <>
       {state.friendReplySupported && <section className="wechat-policy wechat-groups" aria-label={copy.friendsTitle}>
         <h3>{copy.friendsTitle}</h3>
         <p className="muted">{copy.friendHelp}</p>

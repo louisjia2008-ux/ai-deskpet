@@ -71,7 +71,7 @@ class InteractionTests(unittest.TestCase):
                       [feed()[0], line('春天到了', 97, 153), feed()[-1]]):
             self.assertIsNone(social.card_for(wrong, WINDOW[1:], POST, NOW))
 
-    def frame_with_dots(self, two=True):
+    def frame_with_dots(self, two=True, offset=0):
         image = Image.new('RGB', (800, 700), 'white')
         draw = ImageDraw.Draw(image)
         draw.rectangle((33, 127, 65, 159), fill='#99ae98')
@@ -80,6 +80,10 @@ class InteractionTests(unittest.TestCase):
         draw.ellipse((395, 189, 398, 192), fill='#556877')
         if two:
             draw.ellipse((403, 189, 406, 192), fill='#556877')
+        if offset:
+            shifted = Image.new('RGB', image.size, 'white')
+            shifted.paste(image, (0, offset))
+            image = shifted
         image.save(self.frame)
 
     def test_menu_bound_to_pixel_glyph_and_both_labels(self):
@@ -96,18 +100,26 @@ class InteractionTests(unittest.TestCase):
         for wrong in (both[:1], [both[0], line('评论', 310, 129)], [*both, line('取消赞', 220, 184)]):
             self.assertIsNone(social.menu_pair(wrong, point))
 
-    def exercise_screen(self, action, *, move=False, wrong_receipt=False, stale_draft=False):
+    def exercise_screen(self, action, *, move=False, wrong_receipt=False, stale_draft=False,
+                        prior_rows=(), prior_own=False, alike_name=False, receipt_delay=0):
         state = {'layer': 'feed', 'liked': False, 'posted': False, 'reserved': False}
         self.frame_with_dots()
         comment = '真好看'
         def screen(settings, window, path):
-            screen = feed(100 if state['reserved'] and move else 0)
+            offset = 70 if state['reserved'] and move else 0
+            self.frame_with_dots(offset=offset)
+            screen = feed(offset)
             if state['layer'] == 'menu':
                 screen += [line('Unlike' if state['liked'] else 'Like', 235, 184), line('Comment', 310, 184)]
             if state['layer'] == 'editor':
                 screen += [line(state.get('text', 'existing draft' if stale_draft else 'Comment...'), 90, 580), line('Send', 352, 580)]
+            for index, text in enumerate(prior_rows):
+                screen.append(line(text, 94, 210 + offset + index * 22))
             if state['posted']:
-                screen.append(line(('Stranger' if wrong_receipt else 'Fixture account') + '：' + comment, 94, 210))
+                state['receipt_polls'] = state.get('receipt_polls', 0) + 1
+            if state.get('receipt_polls', 0) > receipt_delay or prior_own:
+                sender = 'Fixtureaccount' if alike_name else 'Stranger' if wrong_receipt else 'Fixture account'
+                screen.append(line(sender + '：' + comment, 94, 210 + offset + len(prior_rows) * 22))
             return screen
         def click(window, point):
             if point[0] > 390:
@@ -142,6 +154,41 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(self.exercise_screen('comment', wrong_receipt=True), 'uncertain')
         with self.assertRaisesRegex(social.ui.TestError, 'empty comment editor'):
             self.exercise_screen('comment', stale_draft=True)
+
+    def test_moved_post_while_composing_does_not_submit(self):
+        with self.assertRaisesRegex(social.ui.TestError, 'target moved'):
+            self.exercise_screen('comment', move=True)
+
+    def test_adjacent_comment_rows_scoped_to_the_same_post(self):
+        above = ('甲：春暖花开', '乙：周末见')
+        self.assertEqual(self.exercise_screen('comment', prior_rows=above), 'sent')
+        self.assertEqual(self.exercise_screen('comment', prior_rows=above, prior_own=True), 'already')
+        for likes in ('Fixture account、好友甲', '♡ Friend'):
+            self.assertEqual(self.exercise_screen('comment', prior_rows=(likes, *above)), 'sent')
+        self.assertEqual(self.exercise_screen('comment', alike_name=True), 'uncertain')
+        self.assertEqual(self.exercise_screen('comment', prior_rows=above, receipt_delay=2), 'sent')
+
+    def test_receipt_keeps_word_boundaries_and_the_neighbouring_post_separate(self):
+        self.frame_with_dots()
+        card = social.card_for(feed(), WINDOW[1:], POST, NOW, self.frame)
+        def confirmed(rows, comment='好 美'):
+            return social.own_comment(rows, card, 'Fixture account', comment, WINDOW, self.frame)
+        mine = line('Fixture account：好 美', 94, 211)
+        self.assertTrue(confirmed([mine]))
+        self.assertTrue(confirmed([line('Fixture account: 关于地点：海边', 94, 211)], '关于地点：海边'))
+        for mistaken in ('Fixtureaccount：好 美', 'fixture account：好 美', 'Fixture account：好美'):
+            self.assertFalse(confirmed([line(mistaken, 94, 211)]))
+        self.assertFalse(confirmed([mine, line('但是看不清', 114, 231)]))
+        self.assertFalse(confirmed([line('甲：周末见', 94, 211), line(mine['text'], 94, 271)]))
+        # Another author's nickname could itself look like a comment.
+        with Image.open(self.frame) as image:
+            adjacent = image.copy()
+        draw = ImageDraw.Draw(adjacent)
+        draw.rectangle((48, 230, 79, 262), fill='#99ae98')
+        draw.rectangle((95, 235, 119, 244), fill='#576b95')
+        adjacent.save(self.frame)
+        rows = [line('甲：周末见', 94, 211), line(mine['text'], 94, 233)]
+        self.assertFalse(confirmed(rows))
 
     def setup_worker(self):
         owner = SimpleNamespace(account_id='fixture_account', conversation_id='owner')

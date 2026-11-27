@@ -212,6 +212,32 @@ it('saves keyword-only and random participation only for the selected group', as
   }));
 });
 
+it('keeps unsaved keyword and chance edits in their own group while visiting Moments', async () => {
+  const { api, initial } = setup({ full: true });
+  const groupCard = (title: string) => within(screen.getByRole('heading', { name: title }).closest('article')!);
+  await screen.findByRole('heading', { name: initial.title });
+  const editing = groupCard(initial.title);
+  fireEvent.change(editing.getByRole('combobox'), { target: { value: 'social' } });
+  fireEvent.change(editing.getByRole('textbox', { name: '关键词（每行一个）' }), { target: { value: '薄荷\n盆栽' } });
+  fireEvent.change(editing.getByRole('spinbutton'), { target: { value: '7' } });
+
+  fireEvent.click(screen.getByRole('tab', { name: '朋友圈' }));
+  await screen.findByRole('checkbox', { name: '自动评论' });
+  expect(screen.queryByRole('heading', { name: initial.title })).toBeNull();
+  expect(api.configureGroup).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('tab', { name: '回复' }));
+
+  const restored = groupCard(initial.title);
+  expect(restored.getByRole('combobox')).toHaveValue('social');
+  expect(restored.getByRole('textbox', { name: '关键词（每行一个）' })).toHaveValue('薄荷\n盆栽');
+  expect(restored.getByRole('spinbutton')).toHaveValue(7);
+  expect(groupCard('合成已绑群0').getByRole('combobox')).toHaveValue('mentions');
+  fireEvent.click(restored.getByRole('button', { name: '保存群聊回复方式' }));
+  await waitFor(() => expect(api.configureGroup).toHaveBeenCalledExactlyOnceWith({
+    groupId: initial.id, policy: { mode: 'social', sender: null, keywords: ['薄荷', '盆栽'], randomPercent: 7 },
+  }));
+});
+
 it('shows the worker upgrade requirement and leaves legacy policies editable', async () => {
   const { initial } = setup({ socialSupport: false });
   const groupForm = within((await screen.findByRole('heading', { name: initial.title })).closest('article')!);

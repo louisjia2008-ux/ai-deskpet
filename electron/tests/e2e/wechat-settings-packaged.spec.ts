@@ -73,6 +73,10 @@ test('packaged WeChat settings persist group policy and pause state through IPC'
     await expect(likes).not.toBeChecked();
     await expect(likes).toBeDisabled();
     await expect(moments.getByRole('checkbox', { name: '自动评论' })).toBeDisabled();
+    const commentModel = moments.getByRole('combobox', { name: '自动评论模型' });
+    await expect(commentModel).toHaveValue('');
+    await expect(commentModel).toBeDisabled();
+    await expect(moments.getByRole('button', { name: '读取本机模型' })).toBeDisabled();
     await moments.getByRole('button', { name: '读取好友动态' }).click();
     await expect(moments.getByRole('alert')).toHaveText(/未能读取朋友圈/u);
     const isolatedMoments = await page.evaluate(async () => {
@@ -113,6 +117,10 @@ test('packaged WeChat settings persist group policy and pause state through IPC'
     await expect(saveAfterRestart).toBeDisabled();
     await section.getByRole('textbox', { name: '关键词（每行一个）' }).fill('桌游\n周末');
     await section.getByRole('spinbutton', { name: '随机参与概率（%）' }).fill('5');
+    await section.getByRole('tab', { name: '朋友圈', exact: true }).click();
+    await section.getByRole('tab', { name: '回复', exact: true }).click();
+    await expect(section.getByRole('textbox', { name: '关键词（每行一个）' })).toHaveValue('桌游\n周末');
+    await expect(section.getByRole('spinbutton', { name: '随机参与概率（%）' })).toHaveValue('5');
     await saveAfterRestart.click();
     await expect.poll(() => page.evaluate(async () => (await window.deskpet.wechat.getState()).groupPolicy))
       .toEqual({ mode: 'social', sender: null, keywords: ['桌游', '周末'], randomPercent: 5 });

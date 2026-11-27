@@ -207,14 +207,31 @@ def _row_identity(binding, row):
     return sha256(json.dumps(["wechat-db", binding, *source], separators=(",", ":")).encode("ascii")).hexdigest()
 
 
+_SOCIAL_LINK = re.compile(r"(?:https?://|www\.)[^\s，。！？；]+", re.I)
+_SOCIAL_ADDRESSEE = re.compile(r"(?<![a-zA-Z0-9_.%+-])[@＠][^\s@＠]")
+_BRACKETED_EMOTE = re.compile(r"\[[^\[\]\s]{1,12}\]")
+_ACKNOWLEDGMENTS = frozenset(("好", "好的", "好哒", "好嘞", "收到", "知道了", "了解", "明白", "谢谢", "多谢",
+                              "ok", "okay", "gotit", "thanks", "thankyou", "lol"))
+
+
 def _social_trigger(policy, source, text, event_id):
     """Decide once per source row, even when backpressure replays a poll."""
     if (source["type"] != _TEXT_TYPE or source["mention_ids"] or text.lstrip().startswith(("/", "／", "@", "＠"))
             or not 0 <= time.time() - source["created_at"] <= SOCIAL_MESSAGE_MAX_AGE):
         return None
     body = unicodedata.normalize("NFC", text).casefold()
+    # Some pasted or manually typed addresses have no native mention metadata. Leave email addresses alone.
+    caption = _SOCIAL_LINK.sub(" ", body)
+    if _SOCIAL_ADDRESSEE.search(caption):
+        return None
     if any(unicodedata.normalize("NFC", word).casefold() in body for word in policy.keywords):
         return "keyword"
+    if not policy.random_percent:
+        return None
+    # A reaction, receipt, or bare link is a poor opening for an unsolicited conversational turn.
+    letters = "".join(char for char in _BRACKETED_EMOTE.sub("", caption) if char.isalpha())
+    if not letters or letters in _ACKNOWLEDGMENTS or all(char in "哈呵嗯哦噢" for char in letters):
+        return None
     if int(event_id[:16], 16) % 100 < policy.random_percent:
         return "random"
     return None

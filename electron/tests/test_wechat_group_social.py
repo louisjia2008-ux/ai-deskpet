@@ -76,19 +76,78 @@ class GroupSocialTest(unittest.TestCase):
                    self.message("Golf", created=self.now - 301), self.message("Golf", created=self.now + 1),
                    self.message("Golf", message_type=3), self.message("Golf", mentions=["other"]),
                    self.message("/search Golf"), self.message("周末有人打 gOLF 吗？"),
-                   self.message("开黑"), self.message("在吗", mentions=[ACCOUNT]))
-        event, mention = self.state.pending(ROOM)
-        self.assertEqual((event.observation["text"], event.observation["group_social_trigger"]), ("周末有人打 gOLF 吗？", "keyword"))
+                   self.message("开黑"))
+        event, = self.state.pending(ROOM)
+        self.assertEqual((event.observation["text"], event.observation["group_social_trigger"]), ("开黑", "keyword"))
         self.assertTrue(self.intake.event_authorized(event))
-        self.assertNotIn("group_social_trigger", mention.observation)
-        self.assertTrue(self.intake.event_authorized(mention))
         self.assertFalse(self.intake.event_authorized(replace(event, observation={**event.observation, "group_social_trigger": "random"})))
         self.assertEqual(reply_texts(event, "group"), (event.observation["text"], event.observation["text"], False))
+        self.admit(self.message("在吗", mentions=[ACCOUNT]))
+        mention, = self.state.pending(ROOM)
+        self.assertNotIn("group_social_trigger", mention.observation)
+        self.assertTrue(self.intake.event_authorized(mention))
         self.assertEqual(reply_texts(mention, "group")[1], "在吗")
         self.room = replace(self.room, policy=parse_policy({"mode": "off", "sender": None}, "changed"))
         self.attach()
-        self.assertFalse(self.intake.event_authorized(event))
+        self.assertFalse(self.intake.event_authorized(mention))
         self.assertEqual(self.state.pending(ROOM), ())
+
+    def test_random_skips_reactions_bare_links_and_other_members_but_keeps_configured_keywords(self):
+        self.room = replace(self.room, policy=parse_policy({**self.config, "keywords": ["Golf", "收到"], "randomPercent": 100}, "v2"))
+        self.attach()
+        self.admit(*(self.message(text) for text in ("👍🏻", "[握手][笑脸]", "好的！", "OK 👌", "嗯嗯", "+1", "？？", "https://example.test/plan",
+                                                     "https://example.test/a  https://example.test/b", "今晚打 Golf 吗 @小林", "问问＠小林要不要去",
+                                                     "https://example.test/，@小林 看看")))
+        self.assertEqual(self.state.pending(ROOM), ())
+        self.admit(self.message("收到"))
+        explicit, = self.state.pending(ROOM)
+        self.assertEqual(explicit.observation["group_social_trigger"], "keyword")
+        self.state.skip(explicit.id)
+        self.now += 1800
+        self.admit(self.message("路线发在这儿 https://example.test/walk，报名邮箱 help@example.test"))
+        free_turn, = self.state.pending(ROOM)
+        self.assertEqual(free_turn.observation["group_social_trigger"], "random")
+
+    def test_one_room_burst_prefers_mentions_then_latest_keyword_over_random(self):
+        self.room = replace(self.room, policy=parse_policy({**self.config, "randomPercent": 100}, "v2"))
+        self.attach()
+        self.admit(self.message("今天刚下班"), self.message("周末去开黑吗"), self.message("周六打 gOLF 有人吗？"), self.message("我得先去吃饭"))
+        chosen, = self.state.pending(ROOM)
+        self.assertEqual(chosen.observation["text"], "周六打 gOLF 有人吗？")
+        self.assertTrue(self.state.prepare(chosen.id, "去哪个球场呀？"))
+        self.state.db.close()
+        self.state = WeChatState(self.path)
+        self.attach()
+        # The voluntary turn already occupies the only slot. A direct request must displace it
+        # before capacity/backpressure is calculated, including a prepared turn after restart.
+        with patch("wechat_db_intake._MAX_QUEUE", 1):
+            self.admit(self.message("大家开黑吗"), self.message("有空吗", mentions=[ACCOUNT]))
+        direct, = self.state.pending(ROOM)
+        self.assertEqual(direct.observation["text"], "有空吗")
+        self.assertFalse(self.state.mark_attempted(chosen.id))
+        self.admit(self.message("Golf 还有位置"))
+        self.assertEqual([event.id for event in self.state.pending(ROOM)], [direct.id])
+        self.state.skip(direct.id)
+        self.admit(self.message("Golf 约明天吧"), self.message("先休息一会"))
+        right_after, = self.state.pending(ROOM)
+        self.assertEqual(right_after.observation["text"], "Golf 约明天吧")
+
+    def test_simultaneous_mention_yields_without_consuming_a_slot_or_undoing_a_send_attempt(self):
+        self.admit(self.message("今晚开黑"), self.message("在吗", mentions=[ACCOUNT]))
+        first, = self.state.pending(ROOM)
+        self.assertEqual(first.observation["text"], "在吗")
+        self.state.skip(first.id)
+        self.admit(self.message("开黑还有人吗？"))
+        second, = self.state.pending(ROOM)
+        self.state.prepare(second.id, "可以呀")
+        self.assertTrue(self.state.mark_attempted(second.id))
+        self.admit(self.message("明早有空吗", mentions=[ACCOUNT]))
+        self.assertTrue(self.state.mark_uncertain(second.id))
+        third, = self.state.pending(ROOM)
+        self.state.skip(third.id)
+        self.admit(self.message("开黑"))
+        self.assertEqual(self.state.pending(ROOM), ())
+        self.assertEqual([event.id for event in self.state.uncertain(ROOM)], [second.id])
 
     def test_random_sampling_is_stable_across_restarts_and_distinguishes_messages(self):
         self.room = replace(self.room, policy=parse_policy({**self.config, "randomPercent": 50, "keywords": []}, "changed"))
@@ -187,6 +246,22 @@ class GroupSocialTest(unittest.TestCase):
             intake.enroll()
             request = intake.request()
             intake.apply(request, poll(request))
+            # A previous listener could persist a random reply to a lone reaction. A restart should
+            # quietly retire that old turn before trying the model or touching the conversation UI.
+            with patch("wechat_db_intake._social_trigger", return_value="random"):
+                request = intake.request()
+                intake.apply(request, poll(request, [self.message("👍")]))
+            old, = state.pending(group)
+            self.assertFalse(intake.event_authorized(old))
+            with (
+                patch.object(listener, "observe_database", return_value={"private": "ready", "legacy": "ready"}),
+                patch.object(listener.time, "sleep", side_effect=StopIteration),
+                patch.object(listener, "DeskPet", side_effect=AssertionError("stale turn reached model")),
+                patch.object(listener.ui, "vm_operation", side_effect=AssertionError("stale turn reached UI")),
+                self.assertRaises(StopIteration),
+            ):
+                listener.run(state, settings, self.root / "screen.png", self.root)
+            self.assertEqual(state.pending(group), ())
             for cloud in (False, True):
                 with self.subTest(cloud=cloud), ExitStack() as stack:
                     self.now += 1800

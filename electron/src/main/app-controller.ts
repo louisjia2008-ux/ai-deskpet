@@ -1770,6 +1770,11 @@ export class AppController {
     });
     const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const ownerBindingOrNull = async () => ownerBinding().catch(() => null);
+    const localWeChatReplyRoute = async (model?: string | null) => {
+      const state = await wechat.getState();
+      if (!state.configured || state.paused || state.stale) throw Error('wechat.digest_model');
+      return wechatLocalEvidenceRoute(model ?? state.reply.model);
+    };
     const digestRoute = (binding: string, allowCloud: boolean, route: WeChatCloudRoute | null) => chooseWeChatEvidenceRoute({
       cloudAllowed: async () => allowCloud,
       remote: async () => {
@@ -1783,15 +1788,11 @@ export class AppController {
         return { provider, destination: 'remote', routeFingerprint: providerBindingFingerprint(provider, provider.model),
           credentialRef: await this.#providers.credentialReference(provider.id) };
       },
-      local: async () => {
-        const state = await wechat.getState();
-        if (!state.configured || state.paused || state.stale) throw Error('wechat.digest_model');
-        return wechatLocalEvidenceRoute(state.reply.model);
-      },
+      local: () => localWeChatReplyRoute(),
     });
-    const completeDigest = (binding: string, allowCloud: boolean, route: WeChatCloudRoute | null, feature: string, localOutputFormat?: Record<string, unknown>) =>
+    const completeDigest = (binding: string, allowCloud: boolean, route: WeChatCloudRoute | null, feature: string) =>
       (prompt: string, data: string, guard: WeChatArticleGuard) => completeWeChatEvidence({
-        prompt, data, guard, providers: this.#providers, select: () => digestRoute(binding, allowCloud, route), localOutputFormat,
+        prompt, data, guard, providers: this.#providers, select: () => digestRoute(binding, allowCloud, route),
         modelResult: (provider, error) => this.#noteWeChatModelResult(route ? feature : 'private', provider, error),
       });
     const momentAutomation = this.#wechatMomentAutomation = new WeChatMomentAutomation(
@@ -1799,7 +1800,10 @@ export class AppController {
         active: wechatActive, binding: ownerBinding,
         quiet: now => this.#suspended || isProactiveQuiet(this.#proactive.getPolicy(), now),
         read: (binding, until) => wechat.friendsMoments(binding, 1, until),
-        complete: (binding, prompt, data, guard) => completeDigest(binding, false, null, 'moment-comment', momentCommentFormat)(prompt, data, guard),
+        models: () => wechat.getModels(),
+        complete: (_binding, prompt, data, guard, model) => completeWeChatEvidence({
+          prompt, data, guard, providers: this.#providers, select: () => localWeChatReplyRoute(model), localOutputFormat: momentCommentFormat,
+        }),
         act: (input, lease) => wechat.interactWithFriendMoment(input, lease),
       });
     this.#ipc.register('wechat:get-moment-automation', consoleOnly, () => momentAutomation.get());

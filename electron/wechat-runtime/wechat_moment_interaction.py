@@ -282,11 +282,42 @@ def editor_controls(lines, baseline, window, text):
     return ui.center(fields[0]), ui.center(sends[0])
 
 
-def own_comment(lines, card, name, comment):
-    # Only the first visible comment row under this footer counts as a receipt.
-    prefix = key(name) + ':'
-    return any(0 < line['y'] - card.footer_y < 35 and card.left - 3 <= line['x'] <= card.left + 34
-               and ui.normalize(line['text']) == ui.normalize(prefix + comment) for line in lines)
+def own_comment(lines, card, name, comment, window, path):
+    """Read contiguous sender-labelled rows below this footer, stopping at a new card or gap."""
+    column = sorted((line for line in lines if line['y'] > card.footer_y and line['x'] >= card.left - 3),
+                    key=lambda line: (line['y'], line['x']))
+    account_name = unicodedata.normalize('NFC', name).strip()
+    body = unicodedata.normalize('NFC', comment).strip()
+    end = card.footer_y
+    indent = None
+    match = False
+    for line in column:
+        top = line['y']
+        first = end == card.footer_y
+        if top < end - 2:
+            return False
+        if top - end > (34 if first else 12):
+            break
+        if native_author_row(path, line, window[1:]):
+            break
+        if line['x'] > card.left + 34 or (indent is not None and abs(line['x'] - indent) > 5):
+            return False
+        text = unicodedata.normalize('NFC', line['text']).strip()
+        if first and not re.search(r'[:：]', text) and (text.startswith(('♡', '♥', '❤'))
+                or account_name in (item.strip() for item in re.split(r'[,，、]', text))):
+            # When a post is liked, WeChat can place its list of likes above the first comment.
+            end = top + line['height']
+            continue
+        parts = re.split(r'[:：]', text, maxsplit=1)
+        if len(parts) != 2 or not all(part.strip() for part in parts):
+            # A wrapped next line can make an exact-looking first line only a prefix.
+            return False
+        if match:
+            return True
+        indent = line['x']
+        end = top + line['height']
+        match = parts[0].strip() == account_name and parts[1].strip() == body
+    return match
 
 
 def interact_ui(settings, window, path, request, reserve, submit):
@@ -305,13 +336,16 @@ def interact_ui(settings, window, path, request, reserve, submit):
         return 'sent' if open_menu(settings, window, path, post)[2][0] else 'uncertain'
 
     comment = request['comment']
-    if own_comment(before, card, settings['account_name'], comment):
+    if own_comment(before, card, settings['account_name'], comment, window, path):
         return 'already'
+    lines = screen(settings, window, path)
+    if card_for(lines, window[1:], post, time.time(), path) != card or menu_pair(lines, point) != pair:
+        raise ui.TestError('Comment target moved.')
     click(window, pair[2])
     time.sleep(.3)
     lines = screen(settings, window, path)
     controls = editor_controls(lines, before, window, None)
-    if not controls or not card_for(lines, window[1:], post, time.time(), path):
+    if not controls or card_for(lines, window[1:], post, time.time(), path) != card:
         raise ui.TestError('Cannot verify empty comment editor.')
     click(window, controls[0])
     try:
@@ -325,7 +359,7 @@ def interact_ui(settings, window, path, request, reserve, submit):
         time.sleep(.3)
         lines = screen(settings, window, path)
         controls = editor_controls(lines, before, window, comment)
-        if not controls or not card_for(lines, window[1:], post, time.time(), path):
+        if not controls or card_for(lines, window[1:], post, time.time(), path) != card:
             raise ui.TestError('Comment was not staged on the target.')
         # Verify exact clipboard readback, including punctuation and whitespace, and keep focus in the editor.
         ui.clear_clipboard()
@@ -335,13 +369,16 @@ def interact_ui(settings, window, path, request, reserve, submit):
         checked(window, 'xdotool key --clearmodifiers End')
         reserve()
         lines = screen(settings, window, path)
-        if editor_controls(lines, before, window, comment) != controls or not card_for(lines, window[1:], post, time.time(), path):
+        if editor_controls(lines, before, window, comment) != controls or card_for(lines, window[1:], post, time.time(), path) != card:
             raise ui.TestError('Comment target moved.')
         submit(window, controls[1])
-        time.sleep(.4)
-        lines = screen(settings, window, path)
-        card = card_for(lines, window[1:], post, time.time(), path)
-        return 'sent' if card and own_comment(lines, card, settings['account_name'], comment) else 'uncertain'
+        for delay in (.4, .6, 1):
+            time.sleep(delay)
+            lines = screen(settings, window, path)
+            current = card_for(lines, window[1:], post, time.time(), path)
+            if current and own_comment(lines, current, settings['account_name'], comment, window, path):
+                return 'sent'
+        return 'uncertain'
     finally:
         with suppress(*MOMENT_ERRORS):
             ui.clear_clipboard()

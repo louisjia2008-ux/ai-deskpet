@@ -2071,7 +2071,11 @@ def run(state, settings, path, runtime, *, state_path=None):
                         event = queue[0]
                         head = event.id
                         if "database" not in event.observation or not database_event_allowed(state, settings, runtime, event):
-                            statuses[entry] = "database_unbound"
+                            if target == "group" and "group_social_trigger" in event.observation:
+                                # A queued voluntary turn may no longer qualify after a listener update.
+                                state.skip(event.id)
+                            else:
+                                statuses[entry] = "database_unbound"
                             continue
                         heard = (event.observation.get("voice") or {}) if target == "private" else {}
                         article = event.observation.get("article") if target == "private" else None

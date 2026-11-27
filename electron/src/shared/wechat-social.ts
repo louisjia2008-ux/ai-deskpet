@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { wechatModelSchema } from './wechat-channel';
 
 export const wechatMomentCommentSchema = z.string().refine(value => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(value))
   .pipe(z.string().trim().min(1).max(120));
@@ -12,7 +13,11 @@ export type WeChatMomentInteraction = z.infer<typeof wechatMomentInteractionSche
 export type WeChatMomentInteractionResult = z.infer<typeof wechatMomentInteractionResultSchema>;
 /** Console times are Unix milliseconds. The worker's cached post uses seconds. */
 export interface WeChatSocialMoment { id: string; author: string; text: string; images: number; at: number }
-export const wechatMomentAutomationSchema = z.strictObject({ likes: z.boolean(), comments: z.boolean(), editToken: z.uuid() });
+export const wechatMomentAutomationSchema = z.strictObject({
+  likes: z.boolean(), comments: z.boolean(), editToken: z.uuid(),
+  /** Omitted by older consoles; null follows the current WeChat reply model. */
+  model: wechatModelSchema.nullable().optional(),
+});
 export type WeChatMomentAutomationSettings = z.infer<typeof wechatMomentAutomationSchema>;
 export const wechatMomentAttemptSchema = z.strictObject({
   at: z.number().int().nonnegative(),
