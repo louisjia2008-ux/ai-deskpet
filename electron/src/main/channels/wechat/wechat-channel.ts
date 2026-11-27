@@ -1,3 +1,5 @@
+import { wechatMomentInteractionResultSchema, type WeChatSocialAPI } from '../../../shared/wechat-social';
+import type { MomentActionLease, WorkerMomentInteraction } from './wechat-social';
 import { cleanReplyText } from '../../../shared/qq-sticker-reply';
 import { spawn } from 'node:child_process';
 import { lstat, readdir } from 'node:fs/promises';
@@ -23,6 +25,7 @@ const unavailable: WeChatChannelState = {
 
 const errors = {
   busy: 'busy', invalid_policy: 'invalidPolicy', not_paused: 'notPaused', group_unverified: 'groupUnverified',
+  group_social_worker_upgrade_required: 'groupSocialWorkerUpgradeRequired',
   group_limit: 'groupLimit', group_not_found: 'groupNotFound', model_unavailable: 'modelUnavailable',
   invalid_group: 'groupNotFound', group_title_ambiguous: 'groupTitleAmbiguous', send_target_ambiguous: 'targetSearchAmbiguous',
   title_mismatch: 'targetTitleMismatch', group_conversation_mismatch: 'groupConversationMismatch',
@@ -45,7 +48,7 @@ export type OwnerDeliveryOutcome =
   | { status: 'sent' | 'uncertain' }
   | { status: 'retry'; reason?: WeChatSendReason };
 
-export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'configureCloud' | 'configureFriendCloud' | 'configureAssistant' | 'configureGroupRule'> {
+export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialAPI | 'getCloud' | 'configureCloud' | 'configureFriendCloud' | 'configureAssistant' | 'configureGroupRule'> {
   constructor(private readonly root: string, private readonly script: string,
     private readonly openViewer: ((url: string) => Promise<void>) | null,
     private readonly platform: NodeJS.Platform = process.platform) {}
@@ -54,7 +57,7 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'confi
     if (this.platform !== 'darwin') return unavailable;
     try {
       await this.requirePrivateRoot();
-      return wechatChannelStateSchema.parse(await this.run(['channel-status']));
+      return wechatChannelStateSchema.parse(await this.run(['channel-status'], undefined, 65_536));
     } catch {
       return unavailable;
     }
@@ -91,7 +94,8 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'confi
   }
 
   async configureGroup({ groupId, policy }: WeChatGroupUpdate): Promise<WeChatChannelState> {
-    await this.requireCurrentWorker();
+    const current = await this.requireCurrentWorker();
+    if (policy.mode === 'social' && !current.socialPolicySupported) throw new Error('wechat.groupSocialWorkerUpgradeRequired');
     await this.run(['group-policy', '--group', groupId, '--set'], policy);
     return this.requireConfigured();
   }
@@ -337,6 +341,12 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'confi
       .parse(await this.run(['friends-moments-read'], { binding, days, until }, 210_000));
   }
 
+  async interactWithFriendMoment(input: WorkerMomentInteraction, lease?: MomentActionLease) {
+    if (!this.openViewer) throw Error('wechat.unavailable');
+    const request = lease ? { ...input, validUntil: lease.validUntil } : input;
+    return wechatMomentInteractionResultSchema.parse(await this.run(['moments-interact'], request, 4096, 180_000, lease?.signal));
+  }
+
   async readTranscript(): Promise<unknown> {
     await this.requirePrivateRoot();
     return this.run(['transcript-read'], undefined, 524_288);
@@ -371,7 +381,8 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'confi
     return current;
   }
 
-  private run(command: readonly string[], input?: object, outputLimit = 16_384, timeout?: number): Promise<unknown> {
+  private run(command: readonly string[], input?: object, outputLimit = 16_384, timeout?: number, signal?: AbortSignal): Promise<unknown> {
+    signal?.throwIfAborted();
     const args = ['-B', this.script, '--config', join(this.root, 'targets.json'),
       '--state', join(this.root, 'listener.db'), '--runtime', join(this.root, 'listener'), ...command];
     return new Promise((resolve, reject) => {
@@ -380,6 +391,9 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'confi
         env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin', LANG: 'en_US.UTF-8' },
         timeout: timeout ?? (['channel-status', 'cloud-authorize', 'cloud-bindings', 'transcript-read', 'transcript-ack'].includes(command[0] ?? '') ? 5_000 : 35_000),
       });
+      // Let the UI worker unwind its locks and ledger before acknowledging a revocation.
+      const stop = () => { child.kill('SIGTERM'); };
+      signal?.addEventListener('abort', stop, { once: true });
       let output = '';
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
@@ -389,6 +403,7 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, 'getCloud' | 'confi
       child.stdin.on('error', () => undefined);
       child.once('error', () => reject(new Error('wechat.unavailable')));
       child.once('close', code => {
+        signal?.removeEventListener('abort', stop);
         try {
           if (output.length > outputLimit) throw new Error();
           const payload: unknown = JSON.parse(output);

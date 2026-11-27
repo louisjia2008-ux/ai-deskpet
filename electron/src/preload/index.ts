@@ -113,6 +113,10 @@ const api: DeskPetApi = {
   },
   wechat: {
     getState: () => invoke('wechat:get-state', {}),
+    listSocialMoments: () => invoke('wechat:list-social-moments', {}),
+    getMomentAutomation: () => invoke('wechat:get-moment-automation', {}),
+    setMomentAutomation: input => invoke('wechat:set-moment-automation', input),
+    interactMoment: input => invoke('wechat:interact-moment', input),
     configureGroup: (input) => invoke('wechat:configure-group', input),
     listReplyGroups: () => invoke('wechat:list-reply-groups', {}),
     addReplyGroup: (id) => invoke('wechat:add-reply-group', { id }),

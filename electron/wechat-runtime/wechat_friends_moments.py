@@ -11,7 +11,7 @@ from wechat_service import is_paused
 MAX_REQUEST = 1_024
 
 
-def read_friends_moments(settings, runtime, database, value, reader=None):
+def read_friends_moments(settings, runtime, database, value, reader=None, *, verified_author=None):
     if (not isinstance(value, dict) or set(value) != {"binding", "until", "days"}
             or type(value["until"]) is not int or type(value["days"]) is not int or value["days"] not in (1, 7)
             or is_paused(runtime)):
@@ -21,6 +21,8 @@ def read_friends_moments(settings, runtime, database, value, reader=None):
         raise DatabaseUnavailable("moments_scope_changed")
     request = {"op": "friends_moments_read", "account_id": owner.account_id, "owner_id": owner.conversation_id,
                "until": value["until"], "days": value["days"]}
+    if verified_author is not None:
+        request["author"] = verified_author
     result = (reader or DatabaseReader()).read(request)
     if (result.get("account_id") != owner.account_id or is_paused(runtime)
             or verified_owner_pin(settings, runtime, database, unavailable="moments_scope_unverified") != (binding, owner)):

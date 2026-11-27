@@ -868,7 +868,7 @@ OP_FIELDS = {
     'followup_group_read': {'op', 'account_id', 'owner_id', 'group_ids', 'id', 'since', 'until'},
     'official_list': {'op', 'account_id', 'owner_id'},
     'official_read': {'op', 'account_id', 'owner_id', 'ids', 'until'},
-    'friends_moments_read': {'op', 'account_id', 'owner_id', 'until', 'days'},
+    'friends_moments_read': {'op', 'account_id', 'owner_id', 'until', 'days', 'author'},
 }
 MAX_SENT_LOOKUP = 20
 MAX_VOICE_DURATION_MS = 61_000
@@ -1658,7 +1658,7 @@ def moment_image_count(item):
     return images
 
 
-def friend_moment(raw, author, since, until):
+def friend_moment(raw, author, since, until, *, complete_text=False):
     body = decode_field(raw)
     if not body or not body.lstrip().startswith('<') or re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b', body, re.I):
         return None
@@ -1673,7 +1673,10 @@ def friend_moment(raw, author, since, until):
     created = unique_child_text(item, 'createTime')
     if not created or not re.fullmatch(r'[0-9]{1,12}', created) or not since <= int(created) < until:
         return None
-    text = digest_text(unique_child_text(item, 'contentDesc'), MAX_MOMENT_TEXT)
+    caption = unique_child_text(item, 'contentDesc')
+    text = digest_text(caption, MAX_MOMENT_TEXT)
+    if complete_text and (not isinstance(caption, str) or digest_text(caption, 2 * len(caption)) != text):
+        return None
     images = moment_image_count(item)
     if not text and not images:
         return None
@@ -1766,15 +1769,38 @@ def respond_to_reply_friend(request, storage, keys, contact_db, account_id, owne
     return own_send_receipt(storage, keys, account_id, request, friend=native)
 
 
-def friends_moments(storage, keys, contact_db, account_id, days, until):
+def unique_moment_author(contact_db, author):
+    if not safe_name(author) or len(author.encode('utf-16-le')) > 160:
+        raise LocalDataError('invalid_request')
+    def label(value):
+        return unicodedata.normalize('NFKC', digest_text(safe_name(value), 80))
+    contact_db.create_function('moment_author_label', 1, label, deterministic=True)
+    found = contact_db.execute(
+        'SELECT username,nick_name,remark FROM contact WHERE delete_flag=0 AND '
+        '(moment_author_label(nick_name)=? OR moment_author_label(remark)=?) LIMIT 2',
+        (label(author), label(author))).fetchall()
+    if (len(found) != 1 or found[0]['nick_name'] != author
+            or found[0]['remark'] and found[0]['remark'] != author):
+        return None
+    return found[0]['username']
+
+
+def friends_moments(storage, keys, contact_db, account_id, days, until, *, author=None):
     if type(days) is not int or days not in (1, 7):
         raise LocalDataError('invalid_request')
     window = days * DIGEST_WINDOW
     until = digest_end(until, window=window)
+    scoped = author is not None
+    scope, parameters = 'user_name COLLATE BINARY<>?', [account_id]
+    if author is not None:
+        username = unique_moment_author(contact_db, author)
+        if not username or username == account_id:
+            return {'posts': [], 'truncated': False}
+        scope, parameters = 'user_name COLLATE BINARY=?', [username]
     with open_logical(storage / 'sns/sns.db', keys) as (sns, _):
         rows = sns.execute('SELECT tid,user_name,CASE WHEN length(CAST(content AS BLOB))<=? THEN content END '
-                           'FROM SnsTimeLine WHERE user_name COLLATE BINARY<>? ORDER BY tid DESC LIMIT ?',
-                           (MAX_BODY_BYTES, account_id, MAX_MOMENT_SCAN + 1)).fetchall()
+                           f'FROM SnsTimeLine WHERE {scope} ORDER BY tid DESC LIMIT ?',
+                           (MAX_BODY_BYTES, *parameters, MAX_MOMENT_SCAN + 1)).fetchall()
     candidates = []
     contacts = {}
     seen = set()
@@ -1783,15 +1809,15 @@ def friends_moments(storage, keys, contact_db, account_id, days, until):
             continue
         if username not in contacts:
             contacts[username] = friend_label(contact_db, username)
-        author = contacts[username]
-        if not author or type(tid) not in (int, str):
+        display_name = contacts[username]
+        if not display_name or type(tid) not in (int, str):
             continue
         identity = (username, str(tid))
-        post = friend_moment(content, username, until - window, until)
+        post = friend_moment(content, username, until - window, until, complete_text=scoped)
         if post is None or identity in seen:
             continue
         seen.add(identity)
-        candidates.append({'author': author, **post})
+        candidates.append({'author': display_name, **post})
     candidates.sort(key=lambda post: post['at'], reverse=True)
     selected = []
     remaining = MAX_MOMENT_CHARACTERS
@@ -1860,7 +1886,8 @@ def respond(request, storage, account_id, password):
             return result | official_articles(storage, keys, roster, request.get('until'))
         if operation == 'friends_moments_read':
             validate_scopes(contact_db, account_id, request | {'group_ids': []})
-            return result | friends_moments(storage, keys, contact_db, account_id, request.get('days'), request.get('until'))
+            return result | friends_moments(storage, keys, contact_db, account_id, request.get('days'),
+                                           request.get('until'), author=request.get('author'))
         owner, groups = validate_scopes(contact_db, account_id, request)
         if operation in ('digest_group_list', 'digest_group_read', 'followup_group_read'):
             roster = digest_group_roster(contact_db, account_id, groups)

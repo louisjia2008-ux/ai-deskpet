@@ -39,6 +39,7 @@ const identity = (route: WeChatEvidenceRoute): string =>
 export async function completeWeChatEvidence(input: {
   prompt: string; data: string; guard: WeChatArticleGuard; select(): Promise<WeChatEvidenceRoute>;
   providers: Pick<ProviderService, 'captureBinding' | 'acquireLocalEmbeddingSlot'>;
+  localOutputFormat?: Record<string, unknown> | undefined;
   modelResult?(provider: ProviderConfig, error?: unknown): void;
 }): Promise<string> {
   const { guard, select } = input;
@@ -69,6 +70,7 @@ export async function completeWeChatEvidence(input: {
     }
     let reply = '', finished = false;
     const request = { model, executionMode: 'background-text' as const, maxOutputTokens: 700,
+      ...(local && input.localOutputFormat ? { ollamaFormat: input.localOutputFormat, temperature: 0.2 } : {}),
       ...(local ? { reasoningEffort: 'none' as const } : {}),
       messages: [{ role: 'system' as const, content: input.prompt }, { role: 'user' as const, content: input.data }] };
     for await (const event of adapter.streamChat(request, signal, { validateBeforeSend: current, assertCurrent: () => signal.throwIfAborted() })) {

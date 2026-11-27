@@ -25,6 +25,7 @@ import { KNOWLEDGE_EMBEDDING_MODELS } from './knowledge-embedding';
 import { isKnowledgeFolderName } from './knowledge';
 
 import { API_VERSION } from './contracts';
+import { wechatMomentAutomationSchema, wechatMomentInteractionSchema } from './wechat-social';
 import { wechatDigestGroupIdSchema, wechatDigestGroupSettingsSchema, wechatFriendsMomentsSettingsSchema, wechatOfficialBriefSettingsSchema } from './wechat-digests';
 import { wechatFollowupActionSchema, wechatFollowupSettingsSchema } from './wechat-followup';
 import { wechatInboxIdSchema, wechatInboxQuerySchema } from './wechat-inbox';
@@ -163,6 +164,10 @@ export const invokePayloadSchemas = {
   'knowledge:search': z.object({query:z.string().trim().min(1).max(1400)}).strict(),
   'qq:get-state': emptySchema,
   'wechat:get-state': emptySchema,
+  'wechat:list-social-moments': emptySchema,
+  'wechat:get-moment-automation': emptySchema,
+  'wechat:set-moment-automation': wechatMomentAutomationSchema,
+  'wechat:interact-moment': wechatMomentInteractionSchema,
   'wechat:configure-group': wechatGroupUpdateSchema,
   'wechat:list-reply-groups': emptySchema,
   'wechat:add-reply-group': z.strictObject({ id: wechatDigestGroupIdSchema }),

@@ -49,6 +49,24 @@ const fixture = async () => {
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
 describe('encrypted full profile backup', () => {
+  it('keeps a backed-up consent to public Moments interactions out of the restored profile', async () => {
+    const f = await fixture();
+    const path = join(f.source, 'managed', 'wechat-moment-automation.enc.json');
+    const binding = 'a'.repeat(64);
+    const key = await f.vault.getVaultKey();
+    const enabled = JSON.stringify(encryptJson({ binding, likesSince: 1, commentsSince: 1, attempts: [] }, key));
+    const revoked = JSON.stringify(encryptJson({ binding, likesSince: null, commentsSince: null, attempts: [] }, key));
+    key.fill(0);
+    await writeFile(path, enabled);
+    await f.service.create(f.backup, password);
+    await writeFile(path, revoked);
+    await f.service.prepareRestore(f.backup, password);
+    expect(await readFile(path, 'utf8')).toBe(revoked);
+    expect(await applyPendingProfileRestore(f.source)).toBe('restored');
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(f.source, 'managed', 'models', 'kitty', 'texture.png'))).toEqual(Buffer.from([1, 2, 3, 4]));
+  });
+
   it('blocks restored WeChat model tasks and drafts without changing fixed reminders', async () => {
     const f = await fixture();
     const now = Date.now();

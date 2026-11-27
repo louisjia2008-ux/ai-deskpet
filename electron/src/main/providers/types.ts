@@ -25,6 +25,8 @@ export interface ProviderChatRequest {
   ollamaNumCtx?: number | undefined;
   /** Release an app-owned Ollama request before a possible vault embedding tool. */
   ollamaReleaseAfterTurn?: true | undefined;
+  /** Optional structured output for a host-defined local Ollama request. */
+  ollamaFormat?: Record<string, unknown>;
   wireProtocol?: 'responses' | undefined;
   /** Host-selected protocol: this request can only produce plain text. */
   executionMode?: 'background-text';

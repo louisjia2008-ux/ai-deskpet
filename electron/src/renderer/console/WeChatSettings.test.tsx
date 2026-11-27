@@ -9,13 +9,13 @@ const group = (id: string, title: string): WeChatChannelState['groups'][number] 
   id, title, policy: { mode: 'mentions', sender: null }, status: 'ready', pending: 0, uncertain: 0,
 });
 
-function setup({ full = false, friendSupport = false } = {}) {
+function setup({ full = false, friendSupport = false, socialSupport = true, configured = true } = {}) {
   const initial = group('a'.repeat(32), '合成测试群甲');
   const selected = group('b'.repeat(32), '合成测试群乙');
   let state: WeChatChannelState = {
-    configured: true, groupName: initial.title, state: 'running', stale: false, paused: false,
+    configured, groupName: initial.title, state: 'running', stale: false, paused: false,
     privateStatus: 'ready', groupStatus: 'ready', pending: 0, uncertain: 0, groupPolicy: initial.policy,
-    groupBindingSupported: true, replyTargetBindingSupported: true, friendReplySupported: friendSupport,
+    groupBindingSupported: true, replyTargetBindingSupported: true, friendReplySupported: friendSupport, socialPolicySupported: socialSupport,
     groups: full ? [initial, ...Array.from({ length: 11 }, (_, index) => group(String(index).padStart(32, '0'), `合成已绑群${index}`))] : [initial],
     reply: { model: 'fixture:small', split: false, stickers: false },
   };
@@ -26,6 +26,12 @@ function setup({ full = false, friendSupport = false } = {}) {
   let friends: WeChatReplyFriend[] = [];
   const api = {
     getState: vi.fn<WeChatChannelAPI['getState']>(async () => snapshot()),
+    listSocialMoments: vi.fn<WeChatChannelAPI['listSocialMoments']>(async () => ({ posts: [], truncated: false })),
+    interactMoment: vi.fn<WeChatChannelAPI['interactMoment']>(),
+    getMomentAutomation: vi.fn<WeChatChannelAPI['getMomentAutomation']>(async () => ({
+      likes: false, comments: false, available: true, editToken: '12345678-1234-4000-8000-123456789003',
+    })),
+    setMomentAutomation: vi.fn<WeChatChannelAPI['setMomentAutomation']>(),
     setPaused: vi.fn<WeChatChannelAPI['setPaused']>(async paused => {
       state = { ...state, paused, state: paused ? 'paused' : 'running' };
       return snapshot();
@@ -180,6 +186,56 @@ it('updates the local model and delivery options, and shows the actual window re
   api.recoverWindow.mockResolvedValueOnce({ outcome: 'login_required' });
   fireEvent.click(screen.getByRole('button', { name: '恢复微信窗口' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('请打开虚拟机并重新登录微信。');
+});
+
+it('saves keyword-only and random participation only for the selected group', async () => {
+  const { api, initial } = setup();
+  const groupForm = within((await screen.findByRole('heading', { name: initial.title })).closest('article')!);
+  fireEvent.change(groupForm.getByRole('combobox'), { target: { value: 'social' } });
+  const chance = groupForm.getByRole('spinbutton', { name: '随机参与概率（%）' });
+  const keywords = groupForm.getByRole('textbox', { name: '关键词（每行一个）' });
+  const save = groupForm.getByRole('button', { name: '保存群聊回复方式' });
+  fireEvent.change(chance, { target: { value: '0' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(keywords, { target: { value: '  周末  \n 桌游' } });
+  fireEvent.click(save);
+  await waitFor(() => expect(api.configureGroup).toHaveBeenCalledExactlyOnceWith({
+    groupId: initial.id, policy: { mode: 'social', sender: null, keywords: ['周末', '桌游'], randomPercent: 0 },
+  }));
+  await waitFor(() => expect(keywords).toHaveValue('周末\n桌游'));
+  expect(save).toBeDisabled();
+  fireEvent.change(chance, { target: { value: '10' } });
+  fireEvent.change(keywords, { target: { value: '' } });
+  fireEvent.click(save);
+  await waitFor(() => expect(api.configureGroup).toHaveBeenLastCalledWith({
+    groupId: initial.id, policy: { mode: 'social', sender: null, keywords: [], randomPercent: 10 },
+  }));
+});
+
+it('shows the worker upgrade requirement and leaves legacy policies editable', async () => {
+  const { initial } = setup({ socialSupport: false });
+  const groupForm = within((await screen.findByRole('heading', { name: initial.title })).closest('article')!);
+  expect(groupForm.getByRole('option', { name: /命中关键词/u })).toBeDisabled();
+  expect(groupForm.getByRole('option', { name: '回复指定成员的消息' })).toBeEnabled();
+  expect(screen.getByText('请启动或更新微信监听服务，以使用关键词和随机发言。')).toBeVisible();
+});
+
+it('opens Moments settings without browsing or reacting on the account', async () => {
+  const { api } = setup();
+  fireEvent.click(await screen.findByRole('tab', { name: '朋友圈' }));
+  expect(await screen.findByRole('checkbox', { name: '自动点赞' })).not.toBeChecked();
+  expect(api.listSocialMoments).not.toHaveBeenCalled();
+  expect(api.interactMoment).not.toHaveBeenCalled();
+});
+
+it('retains the Moments switch-off entry when the listener cannot provide its channel state', async () => {
+  const { api } = setup({ configured: false });
+  api.getMomentAutomation.mockResolvedValueOnce({ likes: true, comments: false, available: false, editToken: '12345678-1234-4000-8000-123456789003' });
+  fireEvent.click(await screen.findByRole('button', { name: '朋友圈' }));
+  const likes = await screen.findByRole('checkbox', { name: '自动点赞' });
+  expect(likes).toBeChecked();
+  expect(likes).toBeEnabled();
+  expect(api.listSocialMoments).not.toHaveBeenCalled();
 });
 
 it('keeps replies, daily summaries and the inbox on separate tabs', async () => {

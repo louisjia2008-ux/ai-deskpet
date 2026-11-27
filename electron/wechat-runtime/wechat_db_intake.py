@@ -4,11 +4,12 @@ from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 import re
+import time
 import unicodedata
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
-from wechat_group_policy import GroupPolicy
+from wechat_group_policy import GroupPolicy, MODES, SOCIAL_MESSAGE_MAX_AGE
 from wechat_rich_message import (
     FORWARD_TYPE, forward_card_key, forward_owner_command, parse_rich_message, quote_forward_reference,
     quote_save_command, rich_display_text, valid_quote_excerpt, valid_rich,
@@ -116,7 +117,7 @@ def _authorized_sender(scope, account_id, sender_id, mentioned):
         return False
     if scope.target in ("private", "friend"):
         return sender_id == scope.conversation_id
-    if scope.policy.mode == "mentions":
+    if scope.policy.mode in ("mentions", "social"):
         return mentioned
     if scope.policy.mode == "sender":
         return sender_id == scope.sender_id
@@ -204,6 +205,19 @@ def _row_identity(binding, row):
         "local", row["database"], row["generation"], row["local_id"],
     )
     return sha256(json.dumps(["wechat-db", binding, *source], separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def _social_trigger(policy, source, text, event_id):
+    """Decide once per source row, even when backpressure replays a poll."""
+    if (source["type"] != _TEXT_TYPE or source["mention_ids"] or text.lstrip().startswith(("/", "／", "@", "＠"))
+            or not 0 <= time.time() - source["created_at"] <= SOCIAL_MESSAGE_MAX_AGE):
+        return None
+    body = unicodedata.normalize("NFC", text).casefold()
+    if any(unicodedata.normalize("NFC", word).casefold() in body for word in policy.keywords):
+        return "keyword"
+    if int(event_id[:16], 16) % 100 < policy.random_percent:
+        return "random"
+    return None
 
 
 def _parse_cursors(value, conversations):
@@ -295,7 +309,7 @@ class DbIntake:
     def _check_scope(self, scope):
         if (not _matches(_HASH, scope.binding) or not _verified_pin(self._pin(scope))
                 or (scope.target != "group") != (scope.policy is None)
-                or (scope.policy is not None and (scope.policy.mode not in ("off", "mentions", "sender", "all")
+                or (scope.policy is not None and (scope.policy.mode not in MODES
                     or not isinstance(scope.policy.revision, str) or not 0 < len(scope.policy.revision) <= 80
                     or (scope.sender_id is not None and scope.policy.mode != "sender")))):
             raise ValueError("Invalid database scope.")
@@ -466,7 +480,12 @@ class DbIntake:
         return grouped, ignored_owner_at, skipped
 
     def _observation(self, scope, row, generation):
-        if not _authorized_sender(scope, self.account_id, row["sender_id"], row["native_mention_self"]):
+        social = scope.policy is not None and scope.policy.mode == "social" and not row["native_mention_self"]
+        if social:
+            if (not _matches(_USER, row["sender_id"]) or row["sender_id"] == self.account_id
+                    or row["type"] != _TEXT_TYPE):
+                return None
+        elif not _authorized_sender(scope, self.account_id, row["sender_id"], row["native_mention_self"]):
             return None
         # A private voice message arrives already heard, as its transcript.
         voice = _is_voice(scope, row["type"]) and "transcript" in row
@@ -512,6 +531,11 @@ class DbIntake:
         display = "".join(char for char in (display or "") if char.isprintable()).strip()[:80]
         result = {"direction": "incoming", "sender": display or row["sender_id"], "text": text,
                   "mentions_account": row["native_mention_self"], "database": database}
+        if social:
+            trigger = _social_trigger(scope.policy, database, text, _row_identity(scope.binding, database))
+            if trigger is None:
+                return None
+            result["group_social_trigger"] = trigger
         if scope.policy is not None:
             result["group_policy_revision"] = scope.revision
         if voice:
@@ -570,11 +594,16 @@ class DbIntake:
             accepted = source["type"] == _TEXT_TYPE or voice or is_article or legacy_quote
         control = (scope.target == "private" and source["type"] == _TEXT_TYPE
                    and observation["text"].strip().lower() in QUEUE_COMMANDS)
+        sender_allowed = _authorized_sender(scope, self.account_id, source["sender_id"], mentioned)
+        if "group_social_trigger" in observation:
+            sender_allowed = (scope.target == "group" and scope.policy.mode == "social" and not mentioned
+                              and _matches(_USER, source["sender_id"]) and source["sender_id"] != self.account_id
+                              and observation["group_social_trigger"] == _social_trigger(scope.policy, source, observation["text"], event.id))
         return (cursor is not None and cursor["generation"] == source["generation"]
                 and (control or 0 < source["local_id"] <= cursor["local_id"])
                 and source["account_id"] == self.account_id and source["target"] == scope.target
                 and source["conversation_id"] == scope.conversation_id and accepted
                 and observation["direction"] == "incoming" and observation["mentions_account"] is mentioned
                 and observation.get("group_policy_revision") == (scope.revision if scope.policy is not None else None)
-                and _authorized_sender(scope, self.account_id, source["sender_id"], mentioned)
+                and sender_allowed
                 and event.id == _row_identity(scope.binding, source))

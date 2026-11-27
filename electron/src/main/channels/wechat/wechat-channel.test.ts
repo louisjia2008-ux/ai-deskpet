@@ -2,9 +2,24 @@ import { chmod, mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { wechatGroupPolicySchema } from '../../../shared/wechat-channel';
 import { WeChatChannel } from './wechat-channel';
 
 type Control = { run(args: string[], input: object, outputLimit: number, timeout: number): Promise<unknown>; requireConfigured(): Promise<unknown> };
+
+it('writes an opt-in social policy only to a worker that advertised support', async () => {
+  const bridge = new WeChatChannel('/not-used', '/not-used', null, 'darwin');
+  const control = bridge as unknown as Control;
+  const current = vi.spyOn(control, 'requireConfigured').mockResolvedValue({ groupBindingSupported: true });
+  const run = vi.spyOn(control, 'run').mockResolvedValue({});
+  const policy = wechatGroupPolicySchema.parse({ mode: 'social', sender: null, keywords: ['开黑'], randomPercent: 5 });
+  await expect(bridge.configureGroup({ groupId: 'legacy', policy })).rejects.toThrow('wechat.groupSocialWorkerUpgradeRequired');
+  expect(run).not.toHaveBeenCalled();
+  current.mockResolvedValue({ groupBindingSupported: true, socialPolicySupported: true });
+  await bridge.configureGroup({ groupId: 'legacy', policy });
+  expect(run).toHaveBeenCalledExactlyOnceWith(['group-policy', '--group', 'legacy', '--set'], policy);
+  expect(wechatGroupPolicySchema.safeParse({ ...policy, keywords: [], randomPercent: 0 }).success).toBe(false);
+});
 
 it('keeps verified preflight reasons while preserving the owner delivery status contract', async () => {
   const bridge = new WeChatChannel('/not-used', '/not-used', null, 'darwin');

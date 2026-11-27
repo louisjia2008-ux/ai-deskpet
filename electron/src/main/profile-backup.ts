@@ -374,6 +374,9 @@ export const applyPendingProfileRestore = async (root: string): Promise<'none' |
   if (journal.phase === 'prepared' ? hashes[0] !== proof.currentProfileSHA256 || hashes[1] !== proof.incomingProfileSHA256
     : hashes.some((value) => value !== null && value !== proof.currentProfileSHA256 && value !== proof.incomingProfileSHA256) || !hashes.includes(proof.incomingProfileSHA256) || (proof.currentProfileSHA256 !== null && !hashes.includes(proof.currentProfileSHA256))) throw new Error('backup.automaticProtectionUnknown');
   if (journal.phase === 'applying') { await rollback(); return 'rolled-back'; }
+  // A backup can predate the owner's decision to turn off public likes or comments.
+  // Start the restored profile with both switches off, including restores staged by an older build.
+  await rm(join(incoming, 'managed', 'wechat-moment-automation.enc.json'), { force: true });
   await mkdir(previous, { recursive: true, mode: 0o700 });
   // Even a restored copy with the same profileId must pair again. Recovery-mode
   // restores never initialize channel services; revoke before the first swap.

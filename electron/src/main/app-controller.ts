@@ -119,6 +119,8 @@ import { EncryptedJsonStore } from './persistence/encrypted-json-store';
 import { defaultWeChatDigestGroupSettings, defaultWeChatFriendsMomentsSettings, defaultWeChatOfficialBriefSettings,
   wechatDigestGroupSettingsSchema, wechatFriendsMomentsSettingsSchema, wechatOfficialBriefSettingsSchema } from '../shared/wechat-digests';
 import { generateWeChatOfficialBrief } from './channels/wechat/wechat-official-brief';
+import { momentCommentFormat, WeChatMomentAutomation } from './channels/wechat/wechat-moment-automation';
+import { WeChatSocialMoments } from './channels/wechat/wechat-social';
 import { generateWeChatFriendsMoments } from './channels/wechat/wechat-friends-moments';
 import { WeChatDigestScheduler } from './channels/wechat/wechat-digest-scheduler';
 import { generateWeChatGroupDigest } from './channels/wechat/wechat-group-digest';
@@ -442,6 +444,8 @@ export class AppController {
   #wechatFollowup: WeChatFollowup | null = null;
   #wechatFollowupSchedule: WeChatDigestScheduler | null = null;
   #wechatOfficialBrief: WeChatDigestScheduler | null = null;
+  #wechatMomentAutomation: WeChatMomentAutomation | null = null;
+  #wechatSocialMoments: WeChatSocialMoments | null = null;
   #wechatFriendsMoments: WeChatDigestScheduler | null = null;
   #wechatDigestTick: Promise<void> | null = null;
   readonly #qqCron: QqCronCoordinator;
@@ -1148,6 +1152,7 @@ export class AppController {
       if (!this.#closing && !this.#profileMaintenance) void this.#qq.tickReminders().catch(() => undefined);
       void this.#wechatOwnerCommands?.tick().catch(() => undefined);
       void this.#wechatOwnerCommands?.tickScheduledTasks().catch(() => undefined);
+      void this.#wechatMomentAutomation?.tick().catch(() => undefined);
       if (this.#wechatDigestTick === null) {
         this.#wechatDigestTick = (async () => {
           for (const scheduler of [this.#wechatGroupDigest, this.#wechatOfficialBrief, this.#wechatFriendsMoments]) {
@@ -1719,6 +1724,13 @@ export class AppController {
       if (!binding) throw new Error('wechat.unavailable');
       return binding;
     };
+    const socialMoments = this.#wechatSocialMoments = new WeChatSocialMoments({
+      active: wechatActive, binding: ownerBinding,
+      read: (binding, until) => wechat.friendsMoments(binding, 1, until),
+      act: input => wechat.interactWithFriendMoment(input),
+    });
+    this.#ipc.register('wechat:list-social-moments', consoleOnly, () => socialMoments.listSocialMoments());
+    this.#ipc.register('wechat:interact-moment', consoleOnly, input => socialMoments.interactMoment(input));
     const digestSelections: Array<{
       id: string; label: readonly [string, string]; read(): Promise<WeChatCloudRoute | null>;
       follow(expected: WeChatPinnedCloudRoute): Promise<boolean>;
@@ -1777,11 +1789,21 @@ export class AppController {
         return wechatLocalEvidenceRoute(state.reply.model);
       },
     });
-    const completeDigest = (binding: string, allowCloud: boolean, route: WeChatCloudRoute | null, feature: string) =>
+    const completeDigest = (binding: string, allowCloud: boolean, route: WeChatCloudRoute | null, feature: string, localOutputFormat?: Record<string, unknown>) =>
       (prompt: string, data: string, guard: WeChatArticleGuard) => completeWeChatEvidence({
-        prompt, data, guard, providers: this.#providers, select: () => digestRoute(binding, allowCloud, route),
+        prompt, data, guard, providers: this.#providers, select: () => digestRoute(binding, allowCloud, route), localOutputFormat,
         modelResult: (provider, error) => this.#noteWeChatModelResult(route ? feature : 'private', provider, error),
       });
+    const momentAutomation = this.#wechatMomentAutomation = new WeChatMomentAutomation(
+      join(this.#managedRoot, 'wechat-moment-automation.enc.json'), this.#vault, {
+        active: wechatActive, binding: ownerBinding,
+        quiet: now => this.#suspended || isProactiveQuiet(this.#proactive.getPolicy(), now),
+        read: (binding, until) => wechat.friendsMoments(binding, 1, until),
+        complete: (binding, prompt, data, guard) => completeDigest(binding, false, null, 'moment-comment', momentCommentFormat)(prompt, data, guard),
+        act: (input, lease) => wechat.interactWithFriendMoment(input, lease),
+      });
+    this.#ipc.register('wechat:get-moment-automation', consoleOnly, () => momentAutomation.get());
+    this.#ipc.register('wechat:set-moment-automation', consoleOnly, input => momentAutomation.set(input));
     let configuringFollowup = false;
     const followupPaused = async () => {
       const state = await wechat.getState();
@@ -5405,6 +5427,8 @@ export class AppController {
     await this.#wechatFollowup?.drain();
     await this.#wechatOfficialBrief?.drain();
     await this.#wechatFriendsMoments?.drain();
+    await this.#wechatSocialMoments?.drain();
+    await this.#wechatMomentAutomation?.drain();
     await this.#wechatStickers?.invalidate().catch(() => undefined);
     const codingStop = this.#coding?.shutdown().catch(() => undefined);
     this.#mediaAbort.abort();
@@ -5517,6 +5541,8 @@ export class AppController {
       await this.#wechatFollowup?.drain();
       await this.#wechatOfficialBrief?.drain();
       await this.#wechatFriendsMoments?.drain();
+      await this.#wechatSocialMoments?.drain();
+      await this.#wechatMomentAutomation?.drain();
       await this.#wechatStickers?.invalidate();
       await this.#characterActions;
       await this.#repository.flush();

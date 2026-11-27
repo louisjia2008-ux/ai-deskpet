@@ -58,7 +58,7 @@ test('packaged WeChat settings persist group policy and pause state through IPC'
     });
     const writeHeartbeat = (versioned: boolean): Promise<void> => writePrivate(join(listener, 'status.json'), {
       state: 'running', heartbeat_at: Date.now() / 1000, pid: process.pid, private: 'ready', group: 'ready', pending: 0, uncertain: 0,
-      ...(versioned ? { group_policy_version: 4 } : {}),
+      ...(versioned ? { group_policy_version: 4, group_social: true } : {}),
     });
     let page = await launch();
     await expect(page.locator('.app-shell')).toBeVisible();
@@ -67,6 +67,23 @@ test('packaged WeChat settings persist group policy and pause state through IPC'
     await page.reload();
     let section = await openWeChat(page);
     await expect.poll(() => page.evaluate(async () => (await window.deskpet.wechat.getCloud()).available)).toBe(false);
+    await section.getByRole('tab', { name: '朋友圈', exact: true }).click();
+    const moments = section.getByRole('region', { name: '好友朋友圈', exact: true });
+    const likes = moments.getByRole('checkbox', { name: '自动点赞' });
+    await expect(likes).not.toBeChecked();
+    await expect(likes).toBeDisabled();
+    await expect(moments.getByRole('checkbox', { name: '自动评论' })).toBeDisabled();
+    await moments.getByRole('button', { name: '读取好友动态' }).click();
+    await expect(moments.getByRole('alert')).toHaveText(/未能读取朋友圈/u);
+    const isolatedMoments = await page.evaluate(async () => {
+      const { wechat } = window.deskpet;
+      const { available, editToken } = await wechat.getMomentAutomation();
+      const error = (request: Promise<unknown>) => request.then(() => '', reason => String(reason));
+      return { available, setting: await error(wechat.setMomentAutomation({ likes: true, comments: true, editToken })),
+        like: await error(wechat.interactMoment({ id: '12345678-1234-4000-8000-123456789001', action: 'like' })) };
+    });
+    expect(isolatedMoments).toEqual({ available: false, setting: expect.stringContaining('wechat.unavailable'), like: expect.stringContaining('wechat.unavailable') });
+    await section.getByRole('tab', { name: '回复', exact: true }).click();
     const isolatedRoster = await page.evaluate(async () => {
       const error = (request: Promise<unknown>) => request.then(() => '', reason => String(reason));
       return Promise.all([error(window.deskpet.wechat.listReplyGroups()), error(window.deskpet.wechat.addReplyGroup('a'.repeat(64)))]);
@@ -91,6 +108,14 @@ test('packaged WeChat settings persist group policy and pause state through IPC'
     await expect(mode).toHaveValue('sender');
     await expect(section.getByRole('textbox', { name: /成员在这个群里显示的准确昵称/u })).toHaveValue('群友甲');
     const saveAfterRestart = section.getByRole('button', { name: '保存群聊回复方式', exact: true });
+    await mode.selectOption('social');
+    await section.getByRole('spinbutton', { name: '随机参与概率（%）' }).fill('0');
+    await expect(saveAfterRestart).toBeDisabled();
+    await section.getByRole('textbox', { name: '关键词（每行一个）' }).fill('桌游\n周末');
+    await section.getByRole('spinbutton', { name: '随机参与概率（%）' }).fill('5');
+    await saveAfterRestart.click();
+    await expect.poll(() => page.evaluate(async () => (await window.deskpet.wechat.getState()).groupPolicy))
+      .toEqual({ mode: 'social', sender: null, keywords: ['桌游', '周末'], randomPercent: 5 });
     await mode.selectOption('all');
     await expect(section.getByText(/包括没有 @ 它的消息/u)).toBeVisible();
     await saveAfterRestart.click();

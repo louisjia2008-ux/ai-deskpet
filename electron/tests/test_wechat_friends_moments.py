@@ -54,7 +54,7 @@ class FriendsMomentsGuestTest(unittest.TestCase):
     def add(self, tid, author, raw):
         self.sns.execute('INSERT INTO SnsTimeLine VALUES (?,?,?,?)', (tid, author, raw, b'fixture_pack'))
 
-    def read(self, days=1, until=NOW):
+    def read(self, days=1, until=NOW, **filters):
         @contextmanager
         def local_db(path, _keys):
             self.assertIn(path, (STORAGE / 'contact/contact.db', STORAGE / 'sns/sns.db'))
@@ -62,7 +62,26 @@ class FriendsMomentsGuestTest(unittest.TestCase):
 
         with patch.object(guest, 'open_logical', side_effect=local_db), patch.object(guest.time, 'time', return_value=NOW):
             return guest.respond({'op': 'friends_moments_read', 'account_id': ACCOUNT, 'owner_id': OWNER,
-                                  'days': days, 'until': until}, STORAGE, ACCOUNT, b'fixture')
+                                  'days': days, 'until': until, **filters}, STORAGE, ACCOUNT, b'fixture')
+
+    def test_interaction_scope_only_counts_one_unique_friend_full_captions(self):
+        self.contacts.execute('ALTER TABLE contact ADD COLUMN remark')
+        other = 'fixture_unrelated'
+        self.contacts.execute('INSERT INTO contact VALUES (?, ?, 0, NULL)', (other, 'Other fixture'))
+        for index in range(guest.MAX_MOMENT_SCAN + 2):
+            self.add(index, other, sns_xml(other, NOW - 5_000 - index, 'Other'))
+        self.add(999, FRIEND, sns_xml(FRIEND, NOW - 5, 'An exact caption'))
+        self.add(1000, FRIEND, sns_xml(FRIEND, NOW - 10, 'X' * 599 + ' 😀more'))
+        self.assertTrue(self.read()['truncated'])
+        narrowed = self.read(author='Fixture friend')
+        self.assertFalse(narrowed['truncated'])
+        self.assertEqual([p['text'] for p in narrowed['posts']], ['An exact caption'])
+        self.contacts.execute('UPDATE contact SET remark=? WHERE username=?', ('Fixture friend', other))
+        self.assertEqual(self.read(author='Fixture friend')['posts'], [])
+        with self.assertRaisesRegex(guest.LocalDataError, 'invalid_request'):
+            self.read(author=42)
+        parsed = guest.parse_request(b'{"op":"friends_moments_read","author":"Fixture friend"}\n')
+        self.assertEqual(parsed['author'], 'Fixture friend')
 
     def test_only_current_contacts_with_matching_native_authors_contribute(self):
         selected = sns_xml(FRIEND, NOW - 30, 'Fixture moved', content('1', media('2')))

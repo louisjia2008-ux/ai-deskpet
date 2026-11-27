@@ -10,10 +10,11 @@ import { WeChatGroupDigestSettings } from './WeChatGroupDigests';
 import { WeChatFollowupSettingsPanel } from './WeChatFollowup';
 import { WeChatOfficialBriefSettingsPanel } from './WeChatOfficialBrief';
 import { WeChatFriendsMomentsSettingsPanel } from './WeChatFriendsMoments';
+import { MomentAutomation, WeChatMomentInteractions } from './WeChatMomentInteractions';
 import './wechat-settings.css';
 
 type Policy = WeChatChannelState['groupPolicy'];
-type PolicyDraft = { mode: Policy['mode']; sender: string | null };
+type PolicyDraft = { mode: Policy['mode']; sender: string; keywords: string; randomPercent: string };
 type Group = WeChatChannelState['groups'][number];
 type Reply = WeChatChannelState['reply'];
 
@@ -113,7 +114,7 @@ const en = {
   bindGroupHelp: 'Click “Pause to add a group”, open the virtual machine and select the group in WeChat, then return here to bind it. Automatic replies stay paused until you resume them.',
   prepareBind: 'Pause to add a group',
   bindReady: 'Paused. Select the group in WeChat inside the virtual machine, then click “Bind selected WeChat group”.',
-  sections: { reply: 'Replies', digests: 'Daily summaries', inbox: 'Inbox' },
+  sections: { reply: 'Replies', moments: 'Moments', digests: 'Daily summaries', inbox: 'Inbox' },
   bindUnsupported: 'Group binding needs an updated listener.',
   groupAdded: 'WeChat group bound.',
   removeGroup: 'Remove group',
@@ -122,7 +123,12 @@ const en = {
   cancel: 'Cancel',
   groupRemoved: 'WeChat group removed.',
   mode: 'When to reply in the group',
-  modes: { mentions: 'Only when @-mentioned', sender: 'Messages from a specific member', all: 'All new messages', off: 'Group replies off' },
+  modes: { mentions: 'Only when @-mentioned', sender: 'Messages from a specific member', social: '@-mentions, keywords or a random chance', all: 'All new messages', off: 'Group replies off' },
+  keywords: 'Keywords (one per line)', keywordHelp: 'Match any part of a message, ignoring case. Enter up to 12 keywords of up to 32 characters each.',
+  randomPercent: 'Random reply chance (%)', randomHelp: 'Set to 0 for keywords only, or leave keywords empty for random replies only.',
+  socialHelp: 'DeskPet still answers @-mentions. For other new text messages in this group, it can join in once every 30 minutes, up to three times in 24 hours.',
+  socialInvalid: 'Check the keyword limits and enter a whole percentage from 0 to 100. A 0% chance needs at least one keyword.',
+  socialUpgrade: 'Start or update the WeChat listener to use keyword and random replies.',
   sender: 'Exact nickname shown in this group',
   senderHelp: 'DeskPet resolves the name to one account in this group. If the name is ambiguous, this rule waits for a unique match.',
   allHelp: 'DeskPet can reply to new messages from anyone in the bound group, including messages without an @-mention.',
@@ -255,7 +261,7 @@ const zh: typeof en = {
   bindGroupHelp: '点「暂停并添加群聊」，再打开虚拟机，在微信里选中要添加的群，回到这里点「绑定当前选中的微信群」。绑定后记得点「恢复自动回复」。',
   prepareBind: '暂停并添加群聊',
   bindReady: '已暂停。请在虚拟机的微信里选中要添加的群，然后点「绑定当前选中的微信群」。',
-  sections: { reply: '回复', digests: '每日整理', inbox: '收件箱' },
+  sections: { reply: '回复', moments: '朋友圈', digests: '每日整理', inbox: '收件箱' },
   bindUnsupported: '更新监听服务后可以绑定群聊。',
   groupAdded: '已绑定微信群聊。',
   removeGroup: '移除这个群',
@@ -264,7 +270,12 @@ const zh: typeof en = {
   cancel: '取消',
   groupRemoved: '已移除微信群聊。',
   mode: '什么时候在群里回复',
-  modes: { mentions: '仅在被 @ 时回复', sender: '回复指定成员的消息', all: '回复所有新消息', off: '关闭群聊回复' },
+  modes: { mentions: '仅在被 @ 时回复', sender: '回复指定成员的消息', social: '被 @、命中关键词或随机参与', all: '回复所有新消息', off: '关闭群聊回复' },
+  keywords: '关键词（每行一个）', keywordHelp: '消息中包含任意一个词即可触发，英文忽略大小写。最多 12 个词，每个最多 32 个字符。',
+  randomPercent: '随机参与概率（%）', randomHelp: '只按关键词参与时设为 0。只随机参与时留空关键词。',
+  socialHelp: '被 @ 时照常回复。对于这个群的其他新文字消息，桌宠每 30 分钟最多参与一次，24 小时内最多三次。',
+  socialInvalid: '请检查关键词数量和长度，概率须为 0 到 100 的整数。概率为 0 时至少填写一个关键词。',
+  socialUpgrade: '请启动或更新微信监听服务，以使用关键词和随机发言。',
   sender: '成员在这个群里显示的准确昵称',
   senderHelp: '桌宠将昵称匹配到群里的唯一账号。如果有同名成员，这条规则会等到账号可以唯一确认。',
   allHelp: '桌宠可以回复这个群里任意成员的新消息，包括没有 @ 它的消息。',
@@ -301,7 +312,7 @@ const zh: typeof en = {
   memoryHelp: 'DeskPet 运行时，微信回复可使用你已设置的人格。在「记忆」中，可以逐条选择主号私聊可使用的记忆。',
 };
 
-const modes: readonly Policy['mode'][] = ['mentions', 'sender', 'all', 'off'];
+const modes: readonly Policy['mode'][] = ['mentions', 'sender', 'social', 'all', 'off'];
 const senderMaxInputLength = 160;
 const statusIntervalMs = 3000;
 const actionErrors = {
@@ -309,6 +320,7 @@ const actionErrors = {
   groupUnverified: 'bindError', groupLimit: 'groupLimitError', groupNotFound: 'groupNotFoundError', modelUnavailable: 'replyError',
   groupTitleAmbiguous: 'groupPickerTitleAmbiguous', groupConversationMismatch: 'groupPickerConversationMismatch',
   replyTargetsWorkerUpgradeRequired: 'groupPickerUnsupported',
+  groupSocialWorkerUpgradeRequired: 'socialUpgrade',
   friendUnverified: 'friendPickerBindError', friendLimit: 'friendLimitError', friendNotFound: 'friendPickerNotFound',
   friendTitleAmbiguous: 'friendPickerTitleAmbiguous', friendConversationMismatch: 'friendPickerConversationMismatch',
 } as const;
@@ -341,17 +353,28 @@ const statusLabel = (status: string | null, copy: typeof en): string | null => {
   }
 };
 
-function GroupPolicyForm({ copy, group, disabled, busy, save, remove, canRemove }: {
+function GroupPolicyForm({ copy, group, disabled, busy, save, remove, canRemove, socialSupported }: {
   copy: typeof en; group: Group; disabled: boolean; busy: Action | null;
-  save(policy: Policy): Promise<boolean>; remove(): Promise<boolean>; canRemove: boolean;
+  save(policy: Policy): Promise<boolean>; remove(): Promise<boolean>; canRemove: boolean; socialSupported: boolean;
 }): JSX.Element {
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const policy = draft ?? group.policy;
-  const mode = policy.mode;
-  const sender = mode === 'sender' ? policy.sender?.trim() || null : null;
-  const candidate = wechatGroupPolicySchema.safeParse({ mode, sender });
-  const canSave = !disabled && candidate.success && (group.policy.mode !== mode || group.policy.sender !== sender);
+  const policy = draft ?? {
+    mode: group.policy.mode, sender: group.policy.sender ?? '',
+    keywords: group.policy.mode === 'social' ? group.policy.keywords.join('\n') : '',
+    randomPercent: group.policy.mode === 'social' ? String(group.policy.randomPercent) : '5',
+  };
+  const { mode } = policy;
+  const candidate = wechatGroupPolicySchema.safeParse(mode === 'social' ? {
+    mode, sender: null, keywords: policy.keywords.split('\n').map(line => line.trim()).filter(Boolean),
+    randomPercent: policy.randomPercent === '' ? null : Number(policy.randomPercent),
+  } : { mode, sender: mode === 'sender' ? policy.sender.trim() : null });
+  const canSave = !disabled && (mode !== 'social' || socialSupported) && candidate.success && (
+    group.policy.mode !== mode || group.policy.sender !== candidate.data.sender
+    || (group.policy.mode === 'social' && candidate.data.mode === 'social' && (
+      group.policy.randomPercent !== candidate.data.randomPercent || group.policy.keywords.join('\n') !== candidate.data.keywords.join('\n')
+    ))
+  );
   const status = statusLabel(group.status, copy);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -365,14 +388,28 @@ function GroupPolicyForm({ copy, group, disabled, busy, save, remove, canRemove 
     {(group.pending > 0 || group.uncertain > 0) && <p className="muted">{copy.pending} {group.pending} · {copy.uncertain} {group.uncertain}</p>}
     <form className="stack-form" onSubmit={event => void submit(event)}>
       <label>{copy.mode}<select value={mode} disabled={disabled} onChange={event => {
-        setDraft({ mode: event.target.value as Policy['mode'], sender: policy.sender });
-      }}>{modes.map(value => <option key={value} value={value}>{copy.modes[value]}</option>)}</select></label>
+        setDraft({ ...policy, mode: event.target.value as Policy['mode'] });
+      }}>{modes.map(value => <option key={value} value={value} disabled={value === 'social' && !socialSupported}>{copy.modes[value]}</option>)}</select></label>
       {mode === 'sender' && <label>{copy.sender}
-        <input value={policy.sender ?? ''} maxLength={senderMaxInputLength} disabled={disabled} onChange={event => {
-          setDraft({ mode, sender: event.target.value });
+        <input value={policy.sender} maxLength={senderMaxInputLength} disabled={disabled} onChange={event => {
+          setDraft({ ...policy, sender: event.target.value });
         }} aria-describedby={`wechat-sender-help-${group.id}`} />
         <small id={`wechat-sender-help-${group.id}`}>{copy.senderHelp}</small>
       </label>}
+      {mode === 'social' && <>
+        <p>{copy.socialHelp}</p>
+        <label>{copy.keywords}
+          <textarea rows={3} value={policy.keywords} disabled={disabled || !socialSupported} aria-describedby={`wechat-keywords-${group.id}`}
+            onChange={event => setDraft({ ...policy, keywords: event.target.value })} />
+        </label>
+        <small id={`wechat-keywords-${group.id}`} className="muted">{copy.keywordHelp}</small>
+        <label>{copy.randomPercent}
+          <input type="number" min={0} max={100} step={1} required value={policy.randomPercent} disabled={disabled || !socialSupported}
+            aria-describedby={`wechat-random-${group.id}`} onChange={event => setDraft({ ...policy, randomPercent: event.target.value })} />
+        </label>
+        <small id={`wechat-random-${group.id}`} className="muted">{copy.randomHelp}</small>
+        {!candidate.success && <p role="status">{copy.socialInvalid}</p>}
+      </>}
       {mode === 'all' && <p>{copy.allHelp}</p>}
       <div className="button-row">
         <button type="submit" disabled={!canSave}>{busy === 'save' ? copy.saving : copy.save}</button>
@@ -505,7 +542,7 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState<ErrorKey | null>(null);
   const [notice, setNotice] = useState<Notice | RecoveryNotice | null>(null);
-  const [section, setSection] = useState<'reply' | 'digests' | 'inbox'>('reply');
+  const [section, setSection] = useState<keyof typeof en.sections>('reply');
   const [friends, setFriends] = useState<WeChatReplyFriend[] | null>(null);
   const [friendLoadFailed, setFriendLoadFailed] = useState(false);
   const [friendReload, setFriendReload] = useState(0);
@@ -629,14 +666,16 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
           return { notice: recoveryLabels[result.outcome] ?? 'recoveryNotConfirmed' };
         })}>{busy === 'recover' ? copy.recovering : copy.recover}</button>
       </div>
-      <div className="memory-tabs" role="tablist">{(['reply', 'digests', 'inbox'] as const)
-        .filter(id => id === 'reply' || (id === 'digests' ? digests || followup : inbox))
+      <div className="memory-tabs" role="tablist">{(['reply', 'moments', 'digests', 'inbox'] as const)
+        .filter(id => ({ reply: true, moments: api.listSocialMoments, digests: digests || followup, inbox })[id])
         .map(id => <button key={id} type="button" role="tab" aria-selected={section === id} onClick={() => setSection(id)}>{copy.sections[id]}</button>)}</div>
       {section === 'reply' && <>
       <section className="wechat-policy wechat-groups" aria-label={copy.groupsTitle}>
         <h3>{copy.groupsTitle}</h3>
         {upgradeRequired && <p className="error-banner" role="alert">{copy.upgradeRequired}</p>}
+        {!upgradeRequired && groups.length > 0 && !state.socialPolicySupported && <p className="muted">{copy.socialUpgrade}</p>}
         {groups.map(group => <GroupPolicyForm key={group.id} group={group} copy={copy} disabled={busy !== null || upgradeRequired} busy={busy}
+          socialSupported={state.socialPolicySupported === true}
           canRemove={busy === null && state.groupBindingSupported && !upgradeRequired}
           save={policy => update('save', async () => ({ state: await api.configureGroup({ groupId: group.id, policy }), notice: 'saved' }))}
           remove={() => update('remove', async () => ({ state: await api.removeGroup(group.id), notice: 'groupRemoved' }))} />)}
@@ -686,6 +725,7 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
       <p className="muted">{copy.commandsHelp}</p>
       <p className="muted">{copy.stickerCommandsHelp}</p>
       </>}
+      {section === 'moments' && <WeChatMomentInteractions api={api} locale={locale} disabled={busy !== null} />}
       {section === 'digests' && <>
         {digests && <WeChatGroupDigestSettings api={digests} locale={locale} disabled={busy !== null || upgradeRequired} />}
         {followup && <WeChatFollowupSettingsPanel api={followup} locale={locale} disabled={busy !== null || upgradeRequired} />}
@@ -697,5 +737,10 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
       {section === 'inbox' && inbox && <WeChatInboxExportSettings api={inbox} locale={locale} />}
     </>}
     {api && (!state || !state.configured) && <button type="button" className="secondary" onClick={() => void refresh(true)}>{copy.refresh}</button>}
+    {api && state?.configured === false && typeof api.getMomentAutomation === 'function' && <>
+      <button type="button" className="secondary" aria-expanded={section === 'moments'}
+        onClick={() => setSection(section === 'moments' ? 'reply' : 'moments')}>{copy.sections.moments}</button>
+      {section === 'moments' && <MomentAutomation api={api} locale={locale} disabled={false} />}
+    </>}
   </section>;
 }

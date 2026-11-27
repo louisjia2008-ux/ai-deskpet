@@ -224,7 +224,7 @@ def write_status(runtime, state, *, reason=None, private=None, group=None, pendi
                        dropped=dropped, dropped_at=dropped_at, skipped=skipped, skipped_at=skipped_at,
                        skipped_kinds=skipped_kinds, friends=friends)
     payload = {"state": state, "heartbeat_at": time.time(), "pid": os.getpid(),
-               "group_policy_version": GROUP_POLICY_VERSION,
+               "group_policy_version": GROUP_POLICY_VERSION, "group_social": True,
                "reply_target_binding_version": REPLY_TARGET_BINDING_VERSION, **details}
     _replace_private(path, (json.dumps(payload, separators=(",", ":")) + "\n").encode("ascii"), durable=False)
     return payload
@@ -260,6 +260,7 @@ def read_status(runtime, *, stale_after=30.0):
     age = time.time() - heartbeat
     return {"state": state, "heartbeat_at": heartbeat, "pid": pid, "paused": paused,
             "group_policy_version": version if type(version) is int and version > 0 else None,
+            "group_social": data.get("group_social") is True,
             "reply_target_binding_version": reply_target_version if type(reply_target_version) is int and reply_target_version > 0 else None,
             "stale": state != "stopped" and not -1 <= age <= stale_after, **details}
 

@@ -1,10 +1,17 @@
 import { z } from 'zod';
+import type { WeChatSocialAPI } from './wechat-social';
 import { wechatSendReasonSchema } from './wechat-send-diagnostics';
 
 export const wechatGroupPolicySchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('sender'), sender: z.string().trim().min(1).max(160)
     .refine(value => [...value].length <= 80 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) }).strict(),
   z.object({ mode: z.enum(['mentions', 'all', 'off']), sender: z.null() }).strict(),
+  z.strictObject({
+    mode: z.literal('social'), sender: z.null(),
+    keywords: z.array(z.string().trim().min(1).refine(value =>
+      [...value].length <= 32 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))).max(12),
+    randomPercent: z.number().int().min(0).max(100),
+  }).refine(value => value.keywords.length > 0 || value.randomPercent > 0),
 ]);
 
 const statusCode = z.string().regex(/^[a-z0-9_.-]{1,64}$/u).nullable();
@@ -79,6 +86,7 @@ export const wechatChannelStateSchema = z.object({
     status: statusCode, pending: count, uncertain: count,
   }).strict()).max(WECHAT_REPLY_GROUP_LIMIT),
   groupBindingSupported: z.boolean(),
+  socialPolicySupported: z.boolean().optional(),
   replyTargetBindingSupported: z.boolean().optional(),
   friendReplySupported: z.boolean().optional(),
   friendStatuses: z.array(z.strictObject({
@@ -105,7 +113,7 @@ export interface WeChatReplyGroupCandidate { id: string; title: string }
 export interface WeChatReplyFriend { id: string; title: string }
 export type WeChatFriendCloudUpdate = z.infer<typeof wechatFriendCloudUpdateSchema>;
 
-export interface WeChatChannelAPI {
+export interface WeChatChannelAPI extends WeChatSocialAPI {
   getState(): Promise<WeChatChannelState>;
   configureGroup(input: WeChatGroupUpdate): Promise<WeChatChannelState>;
   listReplyGroups(): Promise<WeChatReplyGroupCandidate[]>;

@@ -33,7 +33,7 @@ from wechat_friends import (
 )
 from wechat_friends_moments import friends_moments_control
 from wechat_group_policy import (
-    DEFAULT_GROUP_POLICY, GROUP_ID, LEGACY_GROUP, MAX_POLICY_BYTES, BoundGroup, group_policy_lock,
+    DEFAULT_GROUP_POLICY, GROUP_ID, LEGACY_GROUP, MAX_POLICY_BYTES, SOCIAL_MESSAGE_MAX_AGE, BoundGroup, group_policy_lock,
     parse_fingerprints, parse_group_title, parse_policy, read_group_policy, read_group_registry,
     write_group_policy, write_group_registry,
 )
@@ -920,6 +920,7 @@ def event_group_policy(runtime, settings, observation):
     except (OSError, ValueError):
         return "group_policy_invalid", None
     if (policy.mode == "off" or group_revision(observation) != policy.revision
+            or (policy.mode == "social" and "database" not in observation)
             or ("database" not in observation and not group_sender_matches(policy, observation.get("sender")))):
         return "policy_changed", None
     return "ready", policy
@@ -1216,14 +1217,15 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             if target == "group":
                 verify_group(settings, path, runtime, active=True)
             rich = observation.get("rich")
+            social = target == "group" and "group_social_trigger" in observation
             current = ui.conversation_messages(settings, path, target) if (
-                (target == "group" and rich is None) or database is None
+                (target == "group" and rich is None and not social) or database is None
                 or presentation.get("stickerMode") or presentation.get("sticker")
             ) else ()
             resolve_group_quote = None
             if database is not None:
-                if target == "group" and rich is not None:
-                    # Card metadata is not an exact clipboard witness to native quote selection.
+                if target == "group" and (rich is not None or social):
+                    # A social turn joins the room directly. Card metadata cannot identify a native quote.
                     original = None
                 elif target == "group":
                     original, resolve_group_quote = database_group_quote(settings, path, current, observation)
@@ -1260,7 +1262,7 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                 state.skip(event.id)
                 return "original_unavailable"
             reference = {"sender": original.sender, "text": original.text} if target == "group" and not unquoted else None
-            addressed = group_address(observation.get("sender")) if target == "group" else ""
+            addressed = group_address(observation.get("sender")) if target == "group" and not social else ""
             preferences = read_reply_settings(runtime) if presentation else DEFAULT_REPLY
             explicit_sticker = presentation.get("stickerMode")
             if explicit_sticker:
@@ -1550,9 +1552,17 @@ def drop_expired(state, binding, target, queue, now=None):
     """Skip messages at the front that waited too long to be worth answering; returns what is left."""
     now = time.time() if now is None else now
     kept = list(queue)
-    while kept and kept[0].status == "pending":
-        created = ((kept[0].observation or {}).get("database") or {}).get("created_at")
-        if type(created) is not int or now - created <= MAX_WAIT[target]:
+    while kept:
+        event = kept[0]
+        social = "group_social_trigger" in (event.observation or {})
+        if event.status != "pending" and not (social and event.status == "prepared"):
+            break
+        created = ((event.observation or {}).get("database") or {}).get("created_at")
+        if type(created) is not int:
+            break
+        age = now - created
+        max_age = SOCIAL_MESSAGE_MAX_AGE if social else MAX_WAIT[target]
+        if age <= max_age and (not social or age >= 0):
             break
         if state.give_up(kept[0].id, "expired"):
             log("delivery", target=target, outcome="expired")
@@ -2167,6 +2177,9 @@ def run(state, settings, path, runtime, *, state_path=None):
                                 elif plan is None:
                                     plan = cloud_reply_plan(runtime, {**request, **reference_context, "text": model_text}, fingerprint)
                             except ReplyRejected:
+                                if "group_social_trigger" in event.observation:
+                                    state.skip(event.id)
+                                    continue
                                 if target == "group" and not reply_route_matches(runtime, target, active_settings, route, binding=binding):
                                     continue
                                 # Preserve the conversation's chosen route and give a visible outcome.
@@ -2184,6 +2197,8 @@ def run(state, settings, path, runtime, *, state_path=None):
                                 continue
                             presentation = {"split": preferences["split"] and not command and not plan.get("assistant"),
                                             "sticker": preferences["stickers"] and plan["sticker"], **route}
+                            if "group_social_trigger" in event.observation:
+                                presentation.update(split=False, sticker=False)
                             if voice_requested:
                                 presentation.update(voice=True, split=False, sticker=False)
                             if presentation["sticker"]:
@@ -2313,6 +2328,10 @@ def public_group(group, runtime, statuses=None, *, needs_worker_upgrade=False):
             "pending": status.get("pending", 0), "uncertain": status.get("uncertain", 0)}
 
 
+def group_social_supported(status):
+    return not status["stale"] and status.get("group_social") is True
+
+
 def channel_status(settings, runtime):
     status = read_status(runtime, stale_after=200)
     title = None
@@ -2344,6 +2363,7 @@ def channel_status(settings, runtime):
     return {"configured": configured,
             "groupName": groups[LEGACY_GROUP].title if LEGACY_GROUP in groups else title if not configured else None,
             "groupBindingSupported": configured and not needs_worker_upgrade,
+            "socialPolicySupported": configured and group_social_supported(status),
             "replyTargetBindingSupported": configured and reply_target_binding_supported(status),
             'friendReplySupported': configured and reply_target_binding_supported(status, minimum_version=2),
             'friendStatuses': status.get('friends', []),
@@ -2381,6 +2401,8 @@ def control_group_policy(runtime, change, group_id=LEGACY_GROUP):
             legacy_removed, groups = read_group_registry(runtime)
             if (group_id == LEGACY_GROUP and legacy_removed) or (group_id != LEGACY_GROUP and group_id not in groups):
                 control_error("group_not_found")
+            if value["mode"] == "social" and not group_social_supported(read_status(runtime, stale_after=200)):
+                control_error("group_social_worker_upgrade_required")
             policy = write_group_policy(runtime, value) if group_id == LEGACY_GROUP else write_group_policy(runtime, value, group_id)
     except BlockingIOError:
         control_error("busy")
@@ -2556,7 +2578,7 @@ def main():
         recovery.add_argument("--group", default=LEGACY_GROUP)
     for action in ("run", "status", "pause", "resume", "plist", "channel-status", "reply-models", "recover-window", "db-enroll",
                    "open-viewer", "cloud-authorize", "cloud-bindings", "transcript-read", "transcript-ack", "owner-deliver",
-                   "moments-post", "moments-preview", "digest-group-list", "digest-group-select", "digest-group-read",
+                   "moments-post", "moments-preview", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
                    "followup-group-select", "followup-group-read", "self-test", "vm-health", "app-outage-status", "restart-listener",
                    "official-list", "official-read", "friends-moments-read", "list-reply-friends", "reply-friend-roster"):
         actions.add_parser(action)
@@ -2645,6 +2667,10 @@ def main():
             control_error(error.code)
         except (ui.TestError, OSError, ValueError, TypeError, KeyError, sqlite3.Error):
             control_error("official_source_unavailable")
+        return
+    if args.action == "moments-interact":
+        from wechat_moment_interaction import interaction_control
+        interaction_control(ui.config(), runtime, args.state)
         return
     if args.action == "friends-moments-read":
         try:

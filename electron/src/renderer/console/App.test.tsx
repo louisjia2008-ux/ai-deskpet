@@ -50,6 +50,8 @@ const api = (locale: ResolvedLocale): DeskPetApi => ({
     listFolders: vi.fn(), setFolderSharing: vi.fn(), setWritableFolders: vi.fn(), setEmbeddingModel: vi.fn(), setAutoIndex: vi.fn(), setDiarySync: vi.fn() },
   telegram: {pendingResults:vi.fn(async()=>[]), getState: vi.fn(async () => { throw new Error('Not paired in test'); }), configure: vi.fn(), startPairing: vi.fn(), confirmPairing: vi.fn(), unbind: vi.fn(), retryDeliveries: vi.fn(), setCronDelivery: vi.fn() },
   wechat: {
+    getMomentAutomation: vi.fn(async () => ({ likes: false, comments: false, available: false, editToken: '12345678-1234-4000-8000-123456789003' })), setMomentAutomation: vi.fn(),
+    listSocialMoments: vi.fn(async () => ({ posts: [], truncated: false })), interactMoment: vi.fn(),
     getState: vi.fn(async () => ({ configured: false, groupName: null, state: 'stopped' as const, stale: false, paused: false,
       privateStatus: null, groupStatus: null, pending: 0, uncertain: 0, groupPolicy: { mode: 'mentions' as const, sender: null },
       groups: [], groupBindingSupported: false, reply: { model: 'fixture', split: false, stickers: false } })),

@@ -190,6 +190,12 @@ class WeChatState:
                 );
                 CREATE INDEX IF NOT EXISTS wechat_friend_attempts_by_friend ON wechat_friend_attempts(friend, at);
                 CREATE INDEX IF NOT EXISTS wechat_friend_attempts_by_time ON wechat_friend_attempts(at);
+                CREATE TABLE IF NOT EXISTS wechat_group_social_slots (
+                    id TEXT PRIMARY KEY,
+                    room TEXT NOT NULL,
+                    at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS wechat_group_social_by_room ON wechat_group_social_slots(room, at);
                 CREATE TABLE IF NOT EXISTS wechat_daily_digest (
                     position INTEGER PRIMARY KEY AUTOINCREMENT,
                     id TEXT NOT NULL UNIQUE,
@@ -420,6 +426,8 @@ class WeChatState:
                 else:
                     if key in blocked:
                         continue
+                    if "group_social_trigger" in observation and not self._reserve_group_social_slot(event_id, message):
+                        continue
                     ordinary += 1
                 ready[event_id] = observation
         if not ready:
@@ -458,6 +466,18 @@ class WeChatState:
                                        incoming["database"]["created_at"])
         return blocked
 
+    def _reserve_group_social_slot(self, event_id, source):
+        """Within the cursor transaction, reserve at most one turn per half-hour and three per rolling day."""
+        now = time.time()
+        # Use the conversation identity so changing policy or re-enrolling the group keeps its budget.
+        room = binding_key(source["account_id"], "group", source["conversation_id"], "social")
+        self.db.execute("DELETE FROM wechat_group_social_slots WHERE at <= ?", (now - 86400,))
+        count, latest = self.db.execute("SELECT count(*), max(at) FROM wechat_group_social_slots WHERE room=?", (room,)).fetchone()
+        if count >= 3 or (latest is not None and now - latest < 1800):
+            return False
+        self.db.execute("INSERT INTO wechat_group_social_slots VALUES (?, ?, ?)", (event_id, room, now))
+        return True
+
     def database_event_is_current(self, binding, event_id, observation):
         row = self.db.execute("""
             SELECT observation FROM wechat_occurrences
@@ -468,7 +488,8 @@ class WeChatState:
             return False
         saved = json.loads(row[0])
         return all(saved.get(key) == observation.get(key) for key in (
-            "database", "direction", "text", "sender", "mentions_account", "group_policy_revision", "article", "rich", "quote", "forwardCommand",
+            "database", "direction", "text", "sender", "mentions_account", "group_policy_revision", "group_social_trigger",
+            "article", "rich", "quote", "forwardCommand",
         ))
 
     def _transcript_event(self, event_id, binding, role, text, sender, at):
@@ -715,11 +736,13 @@ class WeChatState:
                     observation = CASE WHEN ? IS NULL THEN observation
                         ELSE json_set(observation, '$.receipt_proof', json(?)) END
                 WHERE id = ? AND status = 'prepared'
-                RETURNING binding
+                RETURNING binding, json_type(observation, '$.group_social_trigger')
             """, (proof, proof, event_id)).fetchone()
             if row is None:
                 return False
             self.db.execute("UPDATE wechat_moment_previews SET interrupted=1 WHERE binding=?", (row[0],))
+            if row[1] == 'text':
+                self.db.execute("UPDATE wechat_group_social_slots SET at = ? WHERE id = ?", (time.time(), event_id))
             return True
 
     def _friend_rate_allowed(self, friend, now):
