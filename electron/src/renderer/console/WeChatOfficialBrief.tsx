@@ -7,7 +7,7 @@ import type { WeChatDigestsAPI, WeChatOfficialBriefSettings, WeChatOfficialBrief
 
 const copy = {
   en: {
-    title: 'Official account brief', description: 'Receive a daily brief in the owner’s private chat. Reply “收藏 2” to save an article, “展开 3” to open it, or “问 3” followed by your question.',
+    title: 'Official account brief', description: 'Receive a daily brief in the owner’s private chat. Reply “收藏 2” to save, “展开 3” to expand, or “问 3” followed by a question. Reply “第 2 条这类少给我” to see less on a topic and “撤销少看” to undo.',
     enabled: 'Send a daily official account brief', time: 'Daily delivery time (local time)', limit: 'Maximum articles',
     accounts: 'Official account sources', all: 'All official accounts', specific: 'Selected official accounts only',
     empty: 'No official accounts are currently available from the local WeChat data.',
@@ -22,7 +22,7 @@ const copy = {
     saved: 'Official account brief settings saved.', save: 'Save official account brief settings', saving: 'Saving…',
   },
   'zh-CN': {
-    title: '公众号简报', description: '简报每天只发给主人私聊。回复「收藏 2」「展开 3」或「问 3 你的问题」，可以收藏、查看或提问。',
+    title: '公众号简报', description: '简报每天只发给主人私聊。回复「收藏 2」「展开 3」或「问 3 你的问题」可以收藏、查看或提问。回复「第 2 条这类少给我」可降低同主题文章的优先级，「撤销少看」可恢复。',
     enabled: '每天发送公众号简报', time: '每天发送时间（本机时间）', limit: '最多选取篇数',
     accounts: '公众号来源', all: '全部公众号', specific: '仅选中的公众号',
     empty: '当前从微信本地数据中未读到可选的公众号。',

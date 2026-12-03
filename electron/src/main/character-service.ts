@@ -194,6 +194,10 @@ export class CharacterService {
     this.#bubbleExpiresAt = bubble === null ? null : new Date(now.getTime() + durationMs).toISOString();
   }
 
+  bubbleTarget(revision: number): string | null | undefined {
+    return revision === this.#bubbleRevision && this.#bubble !== null ? this.#bubbleSessionId : undefined;
+  }
+
   dismissBubble(revision: number): boolean {
     // A delayed close or expiry for an old message must not clear a new one.
     if (revision !== this.#bubbleRevision || this.#bubble === null) return false;

@@ -14,6 +14,14 @@ describe('voice IPC', () => {
     expect(() => authorizeIpcRequest({ ...request, senderUrl: 'https://untrusted.example' })).toThrow('origin');
   });
 
+  it('admits a full minute of PCM only on the transcription IPC', () => {
+    const pcm = Buffer.alloc(60 * 16_000 * 2).toString('base64');
+    const request = { ...base, channel: 'speech:transcribe' as const, envelope: { version: 1, payload: { pcm } } };
+    expect(authorizeIpcRequest(request).pcm.length).toBe(pcm.length);
+    expect(() => authorizeIpcRequest({ ...request, envelope: { version: 1, payload: { pcm: pcm + 'AAAA' } } })).toThrow();
+    expect(() => authorizeIpcRequest({ ...request, channel: 'character:reply-to-bubble' })).toThrow('size limit');
+  });
+
   it('tests her voice with nothing to choose, so a renderer cannot make her say arbitrary text', () => {
     for (const channel of ['character:voice-test', 'character:voice-choose-folder', 'character:voice-get', 'character:voice-stop'] as const) {
       const request = { ...base, channel, envelope: { version: 1, payload: {} } };

@@ -116,6 +116,7 @@ export class WindowManager {
       minHeight: 320,
       frame: false,
       transparent: true,
+      ...(process.platform === 'darwin' ? { type: 'panel', acceptFirstMouse: true } : {}),
       resizable: true,
       hasShadow: false,
       alwaysOnTop: true,

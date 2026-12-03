@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('pixi.js', () => ({
   ShaderSystem: class {},
+  Point: class { constructor(public x: number, public y: number) {} },
   Application: class {
     stage = { addChild: vi.fn() };
     renderer = { width: 420, height: 620, resolution: 1, render: vi.fn(), plugins: { extract: { pixels: vi.fn(() => new Uint8Array([0, 0, 0, 255])) } } };
@@ -71,6 +72,50 @@ describe('Live2D host', () => {
     expect(manager.currentExpression).toBe(base); expect(model.expression).not.toHaveBeenCalled();
     await host.react('affection', false, true); host.clearReaction();
     expect(canvas.dataset.reaction).toBeUndefined(); await host.destroy();
+  });
+
+  it('prefers the visible mascot over the head and lets touch reactions fade without changing the speaking face', async () => {
+    const model = modelFixture();
+    const add = vi.fn(); let update = (): void => undefined;
+    const coreModel = {
+      getModel: () => ({ parts: { ids: ['Head', 'Mascot', 'Fluff'], parentIndices: [-1, 0, 1] }, drawables: { parentPartIndices: [0, 2] } }),
+      addParameterValueById: add, getDrawableOpacity: () => 1,
+    };
+    Object.assign(model, { hitTest: () => [], toModelPosition: (point: unknown) => point });
+    Object.assign(model.internalModel, { coreModel, on: (_: string, f: () => void) => { update = f; },
+      getDrawableBounds: (i: number) => ({ x: i === 0 ? 0 : 35, y: 0, width: i === 0 ? 120 : 25, height: 100 }) });
+    model.update.mockImplementation(() => update()); fixture.from.mockResolvedValue(model);
+    const canvas = canvasFixture(), host = new Live2DHost(canvas); await host.load(core, source);
+    expect(host.touchRegion(60, 50)).toBe('mascot');
+    expect(host.touchRegion(25, 90)).toBe('head');
+    expect(host.touchRegion(240, 360)).toBe('body');
+    const app = fixture.apps[0]!, tick = app.ticker.add.mock.calls[0]![0] as () => void;
+    host.touch('head', 140); app.ticker.deltaMS = 250; tick();
+    expect(add).toHaveBeenCalledWith('ParamEyeLOpen', -0.9);
+    expect(canvas.dataset.touch).toBe('head');
+    host.touch('mascot', 100); tick();
+    expect(add).toHaveBeenCalledWith('ParamEyeBallY', 0.9);
+    app.ticker.deltaMS = 1500; tick(); expect(canvas.dataset.touch).toBeUndefined();
+    expect(model.expression).not.toHaveBeenCalled(); await host.destroy();
+  });
+
+  it('tracks Snow Neko’s crown accessory as the head moves, and ignores it when hidden', async () => {
+    const model = modelFixture(); let x = 155, opacity = 1;
+    Object.assign(model, { hitTest: () => [], toModelPosition: (point: unknown) => point });
+    Object.assign(model.internalModel, {
+      getDrawableIDs: () => ['BackHair', 'ArtMesh278'], coreModel: { getDrawableOpacity: () => opacity },
+      getDrawableBounds: () => ({ x, y: 60, width: 19, height: 13 }),
+    });
+    fixture.from.mockResolvedValue(model);
+    const host = new Live2DHost(canvasFixture());
+    await host.load(core, 'deskpet://managed/models/kitty/snow%20neko.model3.json');
+    expect(host.touchRegion(173, 86)).toBe('mascot');
+    x += 42;
+    expect(host.touchRegion(173, 86)).toBe('head');
+    expect(host.touchRegion(215, 86)).toBe('mascot');
+    opacity = 0;
+    expect(host.touchRegion(215, 86)).toBe('head');
+    await host.destroy();
   });
 
   it('smoothly targets CSS coordinates independently of the backing pixel resolution and clamps distant cursors', async () => {

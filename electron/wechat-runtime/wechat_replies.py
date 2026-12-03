@@ -48,6 +48,8 @@ DIGEST_GROUP_COMMAND = re.compile(r"展开[^\S\r\n]+群[^\S\r\n]*[0-9]{1,2}\Z")
 FOLLOWUP_COMMAND = re.compile(r"(?:待跟进|等你处理|(?:展开|完成)\s*跟进\s+[a-f0-9]{12}|稍后\s*跟进\s+[a-f0-9]{12}(?:\s+[0-9]{1,5})?)\Z", re.IGNORECASE)
 OFFICIAL_BRIEF_COMMAND = re.compile(r"(?:收藏|展开)[^\S\r\n]+[0-9]{1,2}\Z")
 OFFICIAL_BRIEF_QUESTION = re.compile(r"问[^\S\r\n]+[0-9]{1,2}[^\S\r\n]+\S[^\r\n]{0,349}\Z")
+OFFICIAL_BRIEF_FEEDBACK = re.compile(
+    r"(?:撤销(?:少看|简报反馈)?|第[ \t]*[0-9]{1,3}[ \t]*条[ \t]*(?:这类(?:的)?(?:以后)?少给我|少看「[^「」\r\n]{2,48}」))\Z")
 INBOX_ARGUMENT_COMMAND = re.compile(r"(?:收件箱[^\S\r\n]+[0-9]{1,4}|找[^\S\r\n]+\S[^\r\n]{0,159})\Z")
 
 
@@ -275,6 +277,8 @@ def ephemeral_owner_reply(text):
     if doctor_checkup_command(stripped):
         return True
     if FOLLOWUP_COMMAND.fullmatch(stripped):
+        return True
+    if OFFICIAL_BRIEF_FEEDBACK.fullmatch(normalize('NFKC', stripped)):
         return True
     return forward_owner_command(stripped) or any(pattern.fullmatch(stripped) for pattern in (DIGEST_GROUP_COMMAND, OFFICIAL_BRIEF_COMMAND, OFFICIAL_BRIEF_QUESTION))
 

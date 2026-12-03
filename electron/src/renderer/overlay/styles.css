@@ -82,3 +82,12 @@ body,
   .overlay-root { --bubble-fade: 80ms; --bubble-scale: 1; }
 }
 
+
+.bubble-voice-actions, .bubble-voice-actions .microphone-control, .bubble-voice-draft > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bubble-voice-actions { margin-top: 7px; }
+.bubble-voice-actions:empty { display: none; }
+.bubble-voice-actions button, .bubble-voice-draft button { margin: 0; display: inline-flex; align-items: center; gap: 3px; padding: 4px 7px; border: 1px solid currentColor; border-radius: 8px; color: inherit; background: transparent; font: inherit; cursor: pointer; touch-action: none; }
+.bubble-voice-actions .recording { color: #b43849; }
+.bubble-voice-draft { margin-top: 7px; }
+.bubble-voice-draft textarea { display: block; width: 100%; min-width: 125px; box-sizing: border-box; margin-bottom: 4px; font: inherit; color: inherit; background: transparent; resize: none; }
+.speech-bubble small { display: block; margin-top: 4px; }

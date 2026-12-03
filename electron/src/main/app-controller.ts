@@ -119,6 +119,7 @@ import { EncryptedJsonStore } from './persistence/encrypted-json-store';
 import { defaultWeChatDigestGroupSettings, defaultWeChatFriendsMomentsSettings, defaultWeChatOfficialBriefSettings,
   wechatDigestGroupSettingsSchema, wechatFriendsMomentsSettingsSchema, wechatOfficialBriefSettingsSchema } from '../shared/wechat-digests';
 import { generateWeChatOfficialBrief } from './channels/wechat/wechat-official-brief';
+import { WeChatBriefFeedback } from './channels/wechat/wechat-brief-feedback';
 import { momentCommentFormat, WeChatMomentAutomation } from './channels/wechat/wechat-moment-automation';
 import { WeChatSocialMoments } from './channels/wechat/wechat-social';
 import { generateWeChatFriendsMoments } from './channels/wechat/wechat-friends-moments';
@@ -169,6 +170,7 @@ import { SpeechInputService } from './voice/speech-input-service';
 import { birthdayPrompt, characterPrompt, localDay, momentPrompt } from '../shared/character';
 import { assertProactiveContext, proactiveContext } from './domain/proactive-context';
 import { CareMoments, contextualCareMoment } from './domain/care-moments';
+import { claimUnfinishedTopic, isConversationOpening, noteUnfinishedTopic } from './domain/unfinished-topic';
 import { CompanionJournal } from './domain/companion-journal';
 import { backgroundFailureCode } from './domain/background-failure';
 import { foregroundCoversDisplay } from './voice/screen-restraint';
@@ -330,6 +332,7 @@ export class AppController {
   #proactiveTimer: NodeJS.Timeout | null = null;
   #careTimer: NodeJS.Timeout | null = null;
   readonly #careMoments = new CareMoments();
+  #topicOpening: { sessionId: string; greetingId: string; at: number } | null = null;
   readonly #journal: CompanionJournal;
   #diaryVaultNight: string | null = null;
   readonly #diaryRetained: DiaryHistoryValidator = (reference, state) => this.#journal.referenceRetained(reference, state,
@@ -383,6 +386,9 @@ export class AppController {
   readonly #speech: SpeechInputService;
   readonly #speechGate = new SpeechTurnGate();
   #speechInputToken: symbol | null = null;
+  #speechInputSender: number | null = null;
+  #overlayVoiceSessionId: string | null = null;
+  #bubbleReply: { runId: string; message?: ChatMessage } | null = null;
   #speechInputTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #repository: DomainRepository;
   readonly #chatWork: ChatWorkService;
@@ -1201,15 +1207,20 @@ export class AppController {
 
   async attachWindows(): Promise<void> {
     this.#overlayPosition.attach();
-    this.windows.consoleWindow()?.webContents.on('render-process-gone', () => { void this.#cancelSpeechInput(); });
-    this.windows.consoleWindow()?.on('closed', () => { void this.#cancelSpeechInput(); });
+    for (const window of [this.windows.consoleWindow(), this.windows.overlayWindow()]) {
+      if (!window) continue;
+      const id = window.webContents.id;
+      const cancel = (): void => { if (id === this.#speechInputSender) void this.#cancelSpeechInput(); };
+      window.webContents.on('render-process-gone', cancel);
+      window.on('closed', cancel);
+    }
   }
 
   #configureSession(): void {
     session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => !!contents
-      && this.windows.roleFor(contents) === 'console' && permission === 'media' && details.mediaType === 'audio');
+      && contents.id === this.#speechInputSender && permission === 'media' && details.mediaType === 'audio');
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(
-      this.windows.roleFor(contents) === 'console' && permission === 'media' && details.isMainFrame
+      contents.id === this.#speechInputSender && permission === 'media' && details.isMainFrame
       && 'mediaTypes' in details && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio')));
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
       callback({
@@ -1355,7 +1366,7 @@ export class AppController {
     if (this.#speechInputTimer) clearTimeout(this.#speechInputTimer);
     this.#speechInputTimer = null;
     try { await this.#speech.release(); }
-    finally { if (token === this.#speechInputToken) this.#speechInputToken = null; this.#speechGate.release(token); }
+    finally { if (token === this.#speechInputToken) { this.#speechInputToken = null; this.#speechInputSender = null; } this.#speechGate.release(token); }
   }
   /** The same identity ordinary chat sends on every destination; shareStyleWithCloud only governs imported speaking style. */
   #identityPrompt(today: string): string {
@@ -1512,6 +1523,7 @@ export class AppController {
     const richWeb = new SecureWebReader({ maxBytes: 384 * 1024 });
     const wechatStickers = this.#wechatStickers = new WeChatStickerLibrary(join(wechatRoot, 'listener'), this.#media);
     let configuringOfficial = false;
+    const briefFeedback = new WeChatBriefFeedback(this.#managedRoot, this.#vault);
     let officialConsent = new AbortController();
     let configuringRich = false;
     let richConsent = new AbortController();
@@ -1600,6 +1612,15 @@ export class AppController {
           return [...(result.title + '：' + result.detail).replace(/[\p{C}\p{Z}]+/gu, ' ')].slice(0, 475).join('');
         }
         const official = /^(收藏|展开)\s+(\d{1,2})$/u.exec(input.text.trim());
+        const feedback = await briefFeedback.command(input, {
+          expand: async index => this.#wechatOfficialBrief?.expand(input.binding, index),
+          keywords: async () => {
+            const saved = await officialSettings.load();
+            return saved.binding === input.binding ? saved.settings.keywords : [];
+          },
+          assertCurrent: guard.assertCurrent,
+        });
+        if (feedback !== null) return feedback;
         const question = /^问\s+(\d{1,2})\s+([^\r\n]{1,350})$/u.exec(input.text.trim());
         if (official || question) {
           const result = await this.#wechatOfficialBrief?.expand(input.binding, Number(official?.[2] ?? question?.[1]));
@@ -2012,6 +2033,7 @@ export class AppController {
         const prior = await this.#wechatOfficialBrief?.results(binding) ?? [];
         return generateWeChatOfficialBrief({
           settings,
+          lessTopics: await briefFeedback.topics(binding),
           read: async () => {
             const source = await wechat.officialArticles(binding, settings.accountIds, Math.floor(context.dueAt / 1000));
             return { ...source, articles: source.articles.map(article => ({ ...article, at: article.at * 1_000 })) };
@@ -2667,6 +2689,7 @@ export class AppController {
       return command;
     });
     this.#ipc.register('character:set-expression', consoleOnly, async ({ expression }) => { await this.#character.setExpression(expression); await this.#emitCharacter(); });
+    this.#ipc.register('character:reply-to-bubble', ['overlay'], ({ revision, content }) => this.#replyToBubble(revision, content));
     this.#ipc.register('character:set-bubble', both, async ({ text }) => { this.#character.setBubble(text); await this.#emitCharacter(); });
     // Local only: a tap never calls a model, so it is free and works offline.
     this.#ipc.register('character:tap', ['overlay'], async () => {
@@ -2682,12 +2705,13 @@ export class AppController {
     });
     this.#ipc.register('character:set-interactive', ['overlay'], ({ interactive }) => this.windows.setOverlayInteractive(interactive));
     this.#ipc.register('character:voice-get', ['console'], () => this.#voice.status());
-    this.#ipc.register('speech:status', ['console'], () => this.#speech.status());
+    this.#ipc.register('speech:status', both, () => this.#speech.status());
     this.#ipc.register('speech:configure', ['console'], settings => this.#speech.configure(settings));
-    this.#ipc.register('speech:prepare', ['console'], async () => {
+    this.#ipc.register('speech:prepare', both, async (_input, event) => {
       const token = this.#speechGate.reserve();
       if (!token) throw new Error('asr.busy');
       this.#speechInputToken = token;
+      this.#speechInputSender = event.sender.id;
       this.#speechInputTimer = setTimeout(() => { void this.#cancelSpeechInput(token); }, 180_000);
       try {
         await this.#voice.release();
@@ -2698,19 +2722,24 @@ export class AppController {
         if (!this.#speechGate.current(token)) throw new Error('asr.cancelled');
       } catch (error) { await this.#cancelSpeechInput(token); throw error; }
     });
-    this.#ipc.register('speech:transcribe', ['console'], async ({ pcm }) => {
+    this.#ipc.register('speech:transcribe', both, async ({ pcm }, event) => {
       const token = this.#speechInputToken;
-      if (!token || !this.#speechGate.current(token)) throw new Error('asr.cancelled');
+      if (!token || event.sender.id !== this.#speechInputSender || !this.#speechGate.current(token)) throw new Error('asr.cancelled');
       try { return await this.#speech.transcribe(pcm); }
       finally {
         // Keep the worker for ten idle minutes; output first awaits its release.
-        if (this.#speechInputTimer) clearTimeout(this.#speechInputTimer);
-        this.#speechInputTimer = null;
-        if (token === this.#speechInputToken) this.#speechInputToken = null;
+        if (token === this.#speechInputToken) {
+          if (this.#speechInputTimer) clearTimeout(this.#speechInputTimer);
+          this.#speechInputTimer = null;
+          this.#speechInputToken = null;
+          this.#speechInputSender = null;
+        }
         this.#speechGate.release(token);
       }
     });
-    this.#ipc.register('speech:cancel', ['console'], () => this.#cancelSpeechInput());
+    this.#ipc.register('speech:cancel', both, (_input, event) => {
+      return event.sender.id === this.#speechInputSender ? this.#cancelSpeechInput() : undefined;
+    });
     this.#ipc.register('journal:preferences', ['console'], () => this.#journal.preferences());
     this.#ipc.register('journal:configure', ['console'], value => this.#journal.configure(value));
     this.#ipc.register('journal:list', ['console'], () => this.#journal.list());
@@ -2783,6 +2812,14 @@ export class AppController {
     this.#ipc.register('chat:remove-session', consoleOnly, ({ id }) => this.#changeChatSessions(this.#chat.removeSession(id), true));
     this.#ipc.register('chat:restore-session', consoleOnly, ({ id }) => this.#changeChatSessions(this.#chat.restoreSession(id)));
     this.#ipc.register('chat:list-messages', consoleOnly, ({ sessionId }) => this.#chat.listMessages(sessionId));
+    this.#ipc.register('chat:claim-unfinished-topic', consoleOnly, ({ sessionId, greetingId }) => this.#repository.transaction(state => {
+      const opening = this.#topicOpening, console = this.windows.consoleWindow(), now = Date.now();
+      if (!opening || opening.sessionId !== sessionId || opening.greetingId !== greetingId || now - opening.at > 60_000
+        || !console?.isFocused() || !console.isVisible() || console.isMinimized() || this.#closing || this.#profileMaintenance
+        || this.#screenLocked || this.#suspended || this.#sessionInactive || isProactiveQuiet(state.proactivePolicy, now)) return null;
+      this.#topicOpening = null;
+      return claimUnfinishedTopic(state, sessionId, greetingId, now, this.#repository.memoryRecallSuppressionIds());
+    }));
     this.#ipc.register('delegations:open-draft', consoleOnly, (payload) => this.#jobs.openDelegationDraft(payload));
     this.#ipc.register('delegations:submit', consoleOnly, (payload) => this.#jobs.submitDelegation(payload));
     this.#ipc.register('delegations:list', consoleOnly, ({ sessionId }) => this.#jobs.listDelegations(sessionId));
@@ -3318,10 +3355,12 @@ export class AppController {
       conversation.updatedAt = now;
       const common = { sessionId: session.id, createdAt: now, status: 'complete' as const, errorCode: null };
       const privacy = result.destination === 'local' || conversation.historyPrivacy === 'local-only' ? 'local-only' as const : 'cloud-allowed' as const;
-      state.chatMessages.push({
+      const ownerMessage: ChatMessage = {
         ...common, id, role: 'user', content: text, companionSource: 'wechat',
         contextTrace: { version: 1, historyMessageIds: [], memoryReferences: [], privacy, scope: { kind: 'session', sessionId: session.id }, lineage: 'complete' },
-      }, { ...common, id: replyId, role: 'assistant', content: result.reply });
+      };
+      state.chatMessages.push(ownerMessage, { ...common, id: replyId, role: 'assistant', content: result.reply });
+      noteUnfinishedTopic(state, ownerMessage);
       return true;
     });
     this.#noteWeChatHandled(input.eventId);
@@ -4016,12 +4055,11 @@ export class AppController {
       : `This step needs your approval (${event.state.approval.toolId}). Allow it in DeskPet's "Minecraft" conversation.`).catch(() => undefined);
   }
 
-  async #cancelMinecraftFromChat(sessionId: string, content: string): Promise<{ runId: string }> {
+  async #cancelMinecraftFromChat(sessionId: string, content: string, runId: string = randomUUID()): Promise<{ runId: string }> {
     const session = this.#repository.snapshot().chatSessions.find(item => item.id === sessionId);
     if (this.#closing || this.#profileMaintenance || !session || session.archivedAt || session.deletedAt || session.analysisSource) throw new Error('chat.sessionUnavailable');
     assertSessionChannel(session.channelBindingId, DESKTOP_CHANNEL);
     const release = this.#chat.beginTurn(sessionId);
-    const runId = randomUUID();
     try {
       await this.#chat.addMessage({ sessionId, role: 'user', content, status: 'complete', errorCode: null });
       const assistant = await this.#chat.addMessage({ sessionId, role: 'assistant', content: '', status: 'streaming', errorCode: null });
@@ -4030,7 +4068,7 @@ export class AppController {
       try { text = minecraftCancellationSummary(await this.#minecraftCompanion.cancel(), this.#resolvedLocale() === 'zh-CN'); }
       catch (error) { text = (this.#resolvedLocale() === 'zh-CN' ? 'Minecraft 取消未确认：' : 'Minecraft cancellation was not confirmed: ') + (error instanceof Error ? error.message : 'Unknown error'); }
       const message = await this.#chat.updateMessage(assistant.id, { content: text, status: 'complete', errorCode: null });
-      this.windows.send('console', 'chat:event', { type: 'finished', runId, message } satisfies ChatEvent);
+      this.#emitFinishedChat(runId, message);
       this.windows.send('console', 'chat:sessions-changed', null);
       return { runId };
     } finally { release(); }
@@ -4223,15 +4261,47 @@ export class AppController {
     }
   }
 
-  async #startDesktopChat(sessionId:string, content:string, requestedProviderId?:string, model?:string, retryId?:string):Promise<{runId:string}> {
-    if (retryId === undefined && isMinecraftCancelCommand(content)) return this.#trackMinecraftChat(this.#cancelMinecraftFromChat(sessionId, content));
+  #emitFinishedChat(runId: string, message: ChatMessage): void {
+    if (this.#bubbleReply?.runId === runId && message.role === 'assistant') this.#bubbleReply.message = message;
+    this.windows.send('console', 'chat:event', { type: 'finished', runId, message } satisfies ChatEvent);
+  }
+
+  async #replyToBubble(revision: number, content: string): Promise<'replied' | 'failed'> {
+    const target = this.#character.bubbleTarget(revision);
+    if (target === undefined) throw new Error('chat.sessionUnavailable');
+    if (this.#bubbleReply) throw new Error('chat.turnBusy');
+    const reply: { runId: string; message?: ChatMessage } = { runId: randomUUID() };
+    this.#bubbleReply = reply;
+    try {
+      let sessionId = target;
+      if (!sessionId) {
+        const prior = this.#repository.snapshot().chatSessions.find(item => item.id === this.#overlayVoiceSessionId
+          && !item.archivedAt && !item.deletedAt && !item.channelBindingId && !item.analysisSource);
+        sessionId = prior?.id ?? (await this.#changeChatSessions(this.#chat.createSession(
+          this.#resolvedLocale() === 'zh-CN' ? '桌面语音' : 'Desktop voice', 'normal'))).id;
+        this.#overlayVoiceSessionId = sessionId;
+      }
+      if (this.#character.bubbleTarget(revision) !== target) throw new Error('chat.sessionUnavailable');
+      await this.#startDesktopChat(sessionId, content, undefined, undefined, undefined, reply.runId);
+      await this.#chatRuns.get(reply.runId)?.catch(() => undefined);
+      if (reply.message?.status !== 'complete' || !reply.message.content.trim()) return 'failed';
+      if (this.#character.bubbleTarget(revision) === target) {
+        this.#character.setBubble(reply.message.content, new Date(), sessionId);
+        await this.#emitCharacter();
+      }
+      return 'replied';
+    } finally { this.#bubbleReply = null; }
+  }
+
+  async #startDesktopChat(sessionId:string, content:string, requestedProviderId?:string, model?:string, retryId?:string, runId: string = randomUUID()):Promise<{runId:string}> {
+    if (retryId === undefined && isMinecraftCancelCommand(content)) return this.#trackMinecraftChat(this.#cancelMinecraftFromChat(sessionId, content, runId));
     const command = retryId === undefined ? parseChatCommand(content) : null;
     if (command) return this.#answerDesktopCommand(sessionId, content, async () => {
       const reply = await this.#commands.run(command, this.#desktopCommandTarget(sessionId));
       if (command.name !== 'help') return reply;
       // Skills are a desktop feature, so only the desktop help mentions them.
       return reply + (this.#resolvedLocale() === 'zh-CN' ? '\n/skill 列出已启用的技能\n/skill 名称或序号 要做的事：用这个技能完成本次任务' : '\n/skill lists enabled skills\n/skill <name or number> <task> uses that skill for this task');
-    });
+    }, runId);
     const settings = this.#settings.get().modelRouting;
     const selection = this.#repository.snapshot().chatSessions.find(item => item.id === sessionId)?.modelSelection;
     const providerId = requestedProviderId ?? selection?.providerId ?? this.#activeProvider()?.id;
@@ -4252,9 +4322,8 @@ export class AppController {
         else { reply = null; skill = picked.found; }
       }
       // A retried turn just runs again; only a fresh command gets a host reply.
-      if (reply !== null && retryId === undefined) return this.#answerDesktopCommand(sessionId, content, async () => reply);
+      if (reply !== null && retryId === undefined) return this.#answerDesktopCommand(sessionId, content, async () => reply, runId);
     }
-    const runId = randomUUID();
     if (skill) this.#skillChoices.set(runId, skill);
     try { return await this.#routeDesktopChat(sessionId, content, providerId, runId, settings, skill, selectedModel, retryId); }
     finally { this.#skillChoices.delete(runId); }
@@ -4297,17 +4366,16 @@ export class AppController {
   }
 
   /** The app answers a command itself: both lines are saved as ordinary messages and no model runs. */
-  async #answerDesktopCommand(sessionId: string, content: string, answer: () => Promise<string>): Promise<{ runId: string }> {
+  async #answerDesktopCommand(sessionId: string, content: string, answer: () => Promise<string>, runId: string = randomUUID()): Promise<{ runId: string }> {
     const session = this.#repository.snapshot().chatSessions.find(item => item.id === sessionId);
     if (!session || session.archivedAt || session.deletedAt || this.#closing) throw new Error('chat.sessionUnavailable');
     assertSessionChannel(session.channelBindingId, DESKTOP_CHANNEL);
     const release = this.#chat.beginTurn(sessionId);
     try {
-      const runId = randomUUID();
       const reply = await answer();
       for (const [role, text] of [['user', content], ['assistant', reply]] as const) {
         const message = await this.#chat.addMessage({ sessionId, role, content: text, status: 'complete', errorCode: null });
-        this.windows.send('console', 'chat:event', { type: 'finished', runId, message } satisfies ChatEvent);
+        this.#emitFinishedChat(runId, message);
       }
       this.windows.send('console', 'chat:sessions-changed', null);
       return { runId };
@@ -4493,7 +4561,7 @@ export class AppController {
       if (featureBindingId && errorCode === 'provider.modelUnavailable') this.#modelBindings.failed(featureBindingId, provider.id, model, error);
       try {
         const message = await this.#chat.updateMessage(assistant.id, { content: '', status: cancelled ? 'cancelled' : 'failed', errorCode });
-        this.windows.send('console', 'chat:event', { type: 'finished', runId, message } satisfies ChatEvent);
+        this.#emitFinishedChat(runId, message);
         this.windows.send('console', 'chat:sessions-changed', null);
       } finally { this.#chatInteractions.finish(runId); }
       if (waitForCompletion) throw error;
@@ -5259,7 +5327,7 @@ export class AppController {
         }
         this.#skillTools.assertCurrent(runId);
         this.#assertReaChat(runId);
-        this.windows.send('console', 'chat:event', { type: 'finished', runId, message } satisfies ChatEvent);
+        this.#emitFinishedChat(runId, message);
         this.windows.send('console', 'chat:sessions-changed', null);
         if (trackWork) await this.#chatWork.finish(runId,message.status==='cancelled'?'cancelled':result.status==='failed'?'failed':result.limitReached?'interrupted':'completed',message.content.slice(0,8000));
         reactions.finish(message.status === 'complete' ? message.content : null);
@@ -5271,6 +5339,14 @@ export class AppController {
           if (source !== 'telegram') await this.#recent.note(source, sessionId, [...turnUserMessageIds,
             ...this.#chatInteractions.consumedFollowupIds(runId)]).catch(() => undefined);
         }
+        if (retry === null && interactive && !scheduled && !research && !managedMinecraft && !analysisSession
+          && this.#minecraftGameRun?.sessionId !== sessionId && channel.origin === 'desktop' && result.status === 'succeeded'
+          && this.#bubbleReply?.runId !== runId && isConversationOpening(content) && this.windows.consoleWindow()?.isFocused()) {
+          // A bubble, a hidden console, or a different selected conversation must leave the topic pending.
+          const greetingId = turnUserMessageIds[0]!;
+          this.#topicOpening = { sessionId, greetingId, at: Date.now() };
+          this.windows.send('console', 'chat:event', { type: 'unfinished-topic', sessionId, greetingId } satisfies ChatEvent);
+        }
         if (spokenAloud && message.status === 'complete' && this.#settings.get().overlayVisible) {
           await this.#speak(message.content);
         }
@@ -5280,7 +5356,7 @@ export class AppController {
         if (cron?.signal.aborted) {
           const message=await writer.finish('cancelled');
           if (trackWork) await this.#chatWork.finish(runId,'cancelled',message.content.slice(0,8000));
-          this.windows.send('console','chat:event',{type:'finished',runId,message} satisfies ChatEvent);
+          this.#emitFinishedChat(runId, message);
           this.windows.send('console','chat:sessions-changed',null);
           throw error;
         }

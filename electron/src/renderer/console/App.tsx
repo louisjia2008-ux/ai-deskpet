@@ -514,6 +514,7 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
   const [running, setRunning] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sendError, setSendError] = useState(false);
+  const [unfinishedTopic, setUnfinishedTopic] = useState<{ sessionId: string; topic: string } | null>(null);
   const [reloadFailed, setReloadFailed] = useState<string | null>(null);
   const [interaction, setInteraction] = useState<ChatInteractionState | null>(null);
   const [restoringInteraction, setRestoringInteraction] = useState(false);
@@ -570,6 +571,7 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
       interactionRevision.current++;
       interactionRef.current = null; setInteraction(null);
       setFollowupError(null); setCancellingRun(null); setInteractionLoadFailed(false);
+      setUnfinishedTopic(null);
     }
   }, [sessionId]);
   const followLatest = useCallback(() => {
@@ -669,6 +671,13 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
     return () => { cancelled = true; unsubscribe?.(); };
   }, [sessionId, wechatTranscript]);
   useEffect(() => window.deskpet.chat.onEvent((event) => {
+    if (event.type === 'unfinished-topic' && selectedSession.current === event.sessionId && document.visibilityState === 'visible'
+      && composerForm.current && !composerForm.current.closest('[hidden]')) {
+      void window.deskpet.chat.claimUnfinishedTopic?.(event.sessionId, event.greetingId).then(topic => {
+        if (topic && selectedSession.current === event.sessionId) setUnfinishedTopic({ sessionId: event.sessionId, topic });
+      }).catch(() => undefined);
+    }
+    if (event.type === 'started' && selectedSession.current === event.sessionId) setUnfinishedTopic(null);
     if (event.type === 'started' && !completedRuns.current.has(event.runId)) sessionRuns.current.set(event.sessionId, { runId: event.runId, messageId: event.messageId });
     if (event.type === 'started' && event.sessionId === selectedSession.current && !completedRuns.current.has(event.runId)) {
       interactionRevision.current++;
@@ -875,6 +884,16 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
         {message.role === 'assistant' ? <CompanionAvatar name={name} /> : null}<div className="message-body">{message.role !== 'user' ? <small className="speaker-name">{message.role === 'assistant' ? name : message.role}</small> : null}{wechatTranscript ? <>{message.role === 'user' && <small className="speaker-name">{message.wechatSender ?? t(wechatTranscript === 'private' ? 'conversation.wechatPrivate' : wechatTranscript === 'friend' ? 'conversation.wechatFriend' : 'conversation.wechatGroup')}</small>}<p className="wechat-message-text">{message.content}</p></> : message.role === 'assistant' ? <ChatReply message={message} progress={progressByMessage[message.id]} animate={message.id === liveMessageId} t={t} onReveal={followLatest} /> : <>{message.followupToMessageId && <small className="chat-followup-label">{t('chat.interaction.followup')}</small>}<p>{message.content}</p></>}<ChatImages attachments={message.attachments} />{interaction?.approval?.messageId === message.id && <ChatApprovalCard key={interaction.approval.id} approval={interaction.approval} disabled={cancellingRun !== null || running !== interaction.runId} t={t} decide={decideApproval} />}{message.timerReceipts?.map((receipt) => <div className="timer-receipt" role="status" key={receipt.timerId}><strong>{t('timer.created')}: {receipt.label || t('timer.title')}</strong><time dateTime={receipt.dueAt}>{formatTimerDeadline(receipt.dueAt, receipt.timeZone)}</time></div>)}{message.memoryReceipts?.map((receipt) => <div className="memory-receipt" role="status" key={receipt.memoryId}><strong>{t(receipt.expiresAt ? 'memory.temporarySaved' : receipt.scope?.kind === 'session' ? 'memory.sessionSaved' : receipt.reused ? 'memory.alreadySaved' : 'memory.saved')}</strong><p>{receipt.text}</p><button type="button" className="secondary" onClick={manageMemory}>{t('memory.view')}</button></div>)}{message.memoryForget && <ChatMemoryForget message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => forgetMemory(message, memoryId)} view={manageMemory} />}{message.memoryEdit && <ChatMemoryEdit message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => editMemory(message, memoryId)} view={manageMemory} />}{message.role === 'assistant' && <ChatContextReceipts message={message} t={t} />}{message.status === 'failed' ? <small className="message-error" role="alert">{t(CHAT_ERROR_KEYS[message.errorCode ?? ''] ?? 'chat.runFailed')}</small> : null}{message.status === 'failed' && message.errorCode?.startsWith('tool.permission') ? <button type="button" className="secondary" onClick={managePermissions}>{t('tool.openPermissions')}</button> : null}{message.status === 'cancelled' ? <small className="message-note">{t('ui.stopped')}</small> : null}{message.role === 'assistant' && (message.status === 'failed' || message.status === 'cancelled') ? <button type="button" className="secondary" disabled={archived || conversationBusy || submitting || running !== null || modelSaving || provider === undefined} onClick={() => void retry(message.id)}>{t('chat.retry')}</button> : null}{message.role === 'assistant' && message.status === 'complete' && message.content.length > 0 ? <span className="copy-slot"><button type="button" className={copied?.id === message.id && !copied.failed ? 'copy-message is-copied' : 'copy-message'} onClick={() => void copy(message)}>{copied?.id === message.id && !copied.failed ? <Check key="done" size={12} className="copy-icon" /> : <Copy key="copy" size={12} className="copy-icon" />}{t(copied?.id === message.id && !copied.failed ? 'ui.copied' : 'ui.copy')}</button>{copied?.id === message.id && copied.failed ? <small className="copy-error" role="alert">{t('ui.copyFailed')}</small> : null}</span> : null}</div>
       </article>)}{sessionId && !wechatTranscript && window.deskpet.chatWork && <ChatWorkPanel sessionId={sessionId} api={window.deskpet.chatWork} locale={snapshot.app.resolvedLocale} onOpenSession={selectSession} onContinueArtifact={onContinueArtifact} continuationDisabled={conversationBusy || archived} />}</div></div>
       <div className="composer-region">
+        {unfinishedTopic?.sessionId === sessionId && !archived && <div className="chat-interaction-note" role="status">
+          <p>{snapshot.app.resolvedLocale === 'zh-CN' ? `上回你说「${unfinishedTopic.topic}」，后来怎么样啦？` : `You mentioned “${unfinishedTopic.topic}”. How did it go?`}</p>
+          <button type="button" className="secondary" disabled={conversationBusy} onClick={() => {
+            const prefix = snapshot.app.resolvedLocale === 'zh-CN' ? `说到上次那件事（${unfinishedTopic.topic}），` : `About ${unfinishedTopic.topic}, `;
+            setDraft(current => prefix + current);
+            setUnfinishedTopic(null);
+            composerForm.current?.querySelector('textarea')?.focus();
+          }}>{snapshot.app.resolvedLocale === 'zh-CN' ? '接着讲' : 'Continue the story'}</button>
+          <button type="button" className="text-button" onClick={() => setUnfinishedTopic(null)}>{snapshot.app.resolvedLocale === 'zh-CN' ? '先不聊这个' : 'Dismiss'}</button>
+        </div>}
         {pendingMemoryQuery?.sessionId === sessionId && <div className="chat-interaction-note" role="status">
           <p>{snapshot.app.resolvedLocale === 'zh-CN' ? '已保留未发送的草稿。清空输入框后，可以放入刚才的检索问题。' : 'Your unsent draft is preserved. Clear the composer to insert the memory search question.'}</p>
           <p>{pendingMemoryQuery.query}</p>

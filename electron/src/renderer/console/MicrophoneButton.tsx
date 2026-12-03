@@ -17,11 +17,13 @@ export function pcm16(chunks: readonly Float32Array[], rate: number): string {
   return window.btoa(binary);
 }
 
-export const MicrophoneButton = ({ zh, disabled, onResult }: { zh: boolean; disabled: boolean; onResult(text: string, autoSend: boolean): void }): JSX.Element | null => {
+export const MicrophoneButton = ({ zh, disabled, onResult, onBusyChange }: { zh: boolean; disabled: boolean; onBusyChange?(busy: boolean): void; onResult(text: string, autoSend: boolean): void }): JSX.Element | null => {
   const api = window.deskpet.speech;
   const [settings, setSettings] = useState<SpeechInputSettings>({ mode: 'hold', autoSend: false });
   const [state, setState] = useState('idle'), [error, setError] = useState('');
+  useEffect(() => { onBusyChange?.(state !== 'idle'); }, [state, onBusyChange]);
   const live = useRef(true), held = useRef(false), busy = useRef(false), generation = useRef(0);
+  const pressed = useRef<{ id: number; bounds: Pick<ReturnType<Element['getBoundingClientRect']>, 'left' | 'top' | 'right' | 'bottom'> } | null>(null);
   const resources = useRef<{ stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; chunks: Float32Array[]; timer: number; source: MediaStreamAudioSourceNode; mute: GainNode } | null>(null);
   const cleanup = (): typeof resources.current => {
     const value = resources.current; resources.current = null;
@@ -38,11 +40,23 @@ export const MicrophoneButton = ({ zh, disabled, onResult }: { zh: boolean; disa
   }, [api, zh]);
   useEffect(() => { if (disabled) { generation.current++; held.current = false; cleanup(); busy.current = false; setState('idle'); void api?.cancel(); } }, [api, disabled]);
   const stop = async (): Promise<void> => {
+    if (!held.current) return;
     held.current = false;
-    const value = cleanup(); if (!value || !api || !live.current) { void api?.cancel(); return; }
+    const value = cleanup(); if (!value || !api || !live.current) return;
     const own = generation.current; setState('recognising');
-    try { const text = await api.transcribe(pcm16(value.chunks, value.context.sampleRate)); if (live.current && own === generation.current) onResult(text, settings.autoSend); }
-    catch { if (live.current && own === generation.current) setError(zh ? '识别失败，请检查语音文件夹后重试。录音没有发送。' : 'Transcription failed. Check the voice folder. Audio was not sent.'); }
+    try {
+      const pcm = pcm16(value.chunks, value.context.sampleRate);
+      if (pcm.length < 10_668) throw new Error('asr.audioInvalid'); // The worker requires at least 250 ms.
+      const text = await api.transcribe(pcm);
+      if (live.current && own === generation.current) onResult(text, settings.autoSend);
+    } catch (cause) {
+      if (live.current && own === generation.current) {
+        await api.cancel().catch(() => undefined);
+        setError(String(cause).includes('asr.audioInvalid')
+          ? (zh ? '录音太短，请按住说完再松开。' : 'That recording was too short. Hold until you finish speaking.')
+          : (zh ? '识别失败，请检查语音文件夹后重试。录音没有发送。' : 'Transcription failed. Check the voice folder. Audio was not sent.'));
+      }
+    }
     finally { if (own === generation.current) { busy.current = false; if (live.current) setState('idle'); } }
   };
   const start = async (): Promise<void> => {
@@ -61,19 +75,44 @@ export const MicrophoneButton = ({ zh, disabled, onResult }: { zh: boolean; disa
       processor.onaudioprocess = event => { const data = event.inputBuffer.getChannelData(0), remaining = Math.floor(context!.sampleRate * 60) - total; if (remaining > 0) { chunks.push(data.slice(0, remaining)); total += Math.min(data.length, remaining); } };
       source.connect(processor); processor.connect(mute); mute.connect(context.destination);
       resources.current = { stream, context, source, processor, mute, chunks, timer: window.setTimeout(() => void stop(), 60_000) }; setState('recording');
-    } catch {
+    } catch (cause) {
       stream?.getTracks().forEach(track => track.stop()); if (context) void context.close();
-      if (own === generation.current) { busy.current = false; void api.cancel(); if (live.current) { setState('idle'); setError(zh ? '无法录音。请在系统设置 → 隐私与安全性 → 麦克风中允许 DeskPet，然后重试。' : 'Cannot record. Allow DeskPet in System Settings → Privacy & Security → Microphone, then retry.'); } }
+      if (own === generation.current) { busy.current = false; void api.cancel(); if (live.current) { setState('idle'); setError(String(cause).includes('asr.busy') ? (zh ? '另一次语音正在使用中，请稍后再试。' : 'Another voice session is active. Try again shortly.') : zh ? '无法录音。请在系统设置 → 隐私与安全性 → 麦克风中允许 DeskPet，然后重试。' : 'Cannot record. Allow DeskPet in System Settings → Privacy & Security → Microphone, then retry.'); } }
     }
+  };
+  const discard = (): void => {
+    generation.current++;
+    pressed.current = null;
+    held.current = false;
+    cleanup();
+    busy.current = false;
+    setState('idle');
+    void api?.cancel();
   };
   if (!api) return null;
   const label = state === 'recording' ? (zh ? '结束录音（最长60秒）' : 'Finish recording (60s max)') : state === 'recognising' ? (zh ? '本地识别中…' : 'Transcribing locally…') : settings.mode === 'hold' ? (zh ? '按住说话' : 'Hold to talk') : (zh ? '说话' : 'Talk');
   return <span className="microphone-control"><button type="button" className={state === 'recording' ? 'microphone-button recording' : 'secondary microphone-button'} disabled={disabled || state === 'recognising'} aria-label={label} aria-pressed={state === 'recording'}
-    onPointerDown={e => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); if (settings.mode === 'hold') void start(); } }}
-    onPointerUp={() => { if (settings.mode === 'hold') void stop(); }} onPointerCancel={() => { generation.current++; held.current = false; cleanup(); busy.current = false; setState('idle'); void api.cancel(); }}
+    onPointerDown={e => {
+      if (e.button !== 0 || !e.isPrimary || settings.mode !== 'hold' || busy.current) return;
+      pressed.current = { id: e.pointerId, bounds: e.currentTarget.getBoundingClientRect() };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      void start();
+    }}
+    onPointerUp={e => {
+      const press = pressed.current;
+      if (!press || press.id !== e.pointerId) return;
+      pressed.current = null;
+      // The recording label, cancel control, or model scale can change the button's rectangle mid-press.
+      const area = press.bounds;
+      if (e.clientX < area.left || e.clientX > area.right || e.clientY < area.top || e.clientY > area.bottom) discard();
+      else void stop();
+    }} onPointerCancel={e => {
+      if (pressed.current?.id === e.pointerId) { pressed.current = null; discard(); }
+    }}
     onClick={() => { if (settings.mode === 'toggle') { if (busy.current) void stop(); else void start(); } }}
-    onKeyDown={e => { if (settings.mode === 'hold' && [' ', 'Enter'].includes(e.key) && !e.repeat) { e.preventDefault(); void start(); } }}
+    onKeyDown={e => { if (e.key === 'Escape' && busy.current) { e.preventDefault(); discard(); return; } if (settings.mode === 'hold' && [' ', 'Enter'].includes(e.key) && !e.repeat) { e.preventDefault(); void start(); } }}
     onKeyUp={e => { if (settings.mode === 'hold' && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); void stop(); } }}><Microphone size={15} weight={state === 'recording' ? 'fill' : 'regular'} />{label}</button>
-    {state === 'recognising' && <button type="button" className="secondary" onClick={() => { generation.current++; void api.cancel(); setState('idle'); busy.current = false; }}>{zh ? '取消识别' : 'Cancel transcription'}</button>}
+    {(state === 'recording' || state === 'recognising') && <button type="button" className="secondary" onClick={discard}>
+      {state === 'recording' ? (zh ? '取消录音' : 'Cancel recording') : (zh ? '取消识别' : 'Cancel transcription')}</button>}
     {error && <span role="alert">{error}</span>}</span>;
 };

@@ -78,7 +78,7 @@ const api = (locale: ResolvedLocale): DeskPetApi => ({
   character: {
     modelLoadFailed: vi.fn(), tap: vi.fn(),
     getState: vi.fn(async () => character), getPreview: vi.fn(async () => null), onPointer: () => () => undefined, onReaction: () => () => undefined, importCore: vi.fn(), importModel: vi.fn(), cancelImport: vi.fn(), acknowledgeModelLoaded: vi.fn(),
-    setScale: vi.fn(), setPosition: vi.fn(), playAction: vi.fn(), setExpression: vi.fn(), setBubble: vi.fn(), dismissBubble: vi.fn(), setInteractive: vi.fn(), onChanged: on, onImportProgress: on,
+    setScale: vi.fn(), setPosition: vi.fn(), playAction: vi.fn(), setExpression: vi.fn(), setBubble: vi.fn(), replyToBubble: vi.fn(), dismissBubble: vi.fn(), setInteractive: vi.fn(), onChanged: on, onImportProgress: on,
     getVoice: vi.fn(async () => ({ enabled: false, runtimeDir: null, state: 'off' as const, problem: 'folder' as const })), setVoiceEnabled: vi.fn(), chooseVoiceFolder: vi.fn(), testVoice: vi.fn(), stopVoice: vi.fn(), onVoice: () => () => undefined,
   },
   chat: {
@@ -610,6 +610,35 @@ describe('chat interaction regressions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled());
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(screen.getAllByText('Fast answer')).toHaveLength(1);
+  });
+
+  it('claims a private follow-up only in the foreground conversation and lets the owner edit the story before sending', async () => {
+    const { api, emit, persisted } = chatFixture();
+    const claim = vi.fn(async () => 'Saturday golf');
+    api.chat.claimUnfinishedTopic = claim;
+    await openChat();
+    sendQuestion();
+    await screen.findByRole('button', { name: 'Stop' });
+    await act(async () => {
+      emit({ type: 'finished', runId, message: { ...chatMessage('assistant', 'Welcome back'), status: 'complete' } });
+      emit({ type: 'unfinished-topic', sessionId: crypto.randomUUID(), greetingId: crypto.randomUUID() });
+    });
+    expect(claim).not.toHaveBeenCalled();
+    const nav = within(screen.getByRole('navigation'));
+    fireEvent.click(nav.getByRole('button', { name: /^Settings$/ }));
+    await act(async () => emit({ type: 'unfinished-topic', sessionId, greetingId: crypto.randomUUID() }));
+    expect(claim).not.toHaveBeenCalled();
+    fireEvent.click(nav.getByRole('button', { name: /^Chat$/ }));
+    await act(async () => emit({ type: 'unfinished-topic', sessionId, greetingId: crypto.randomUUID() }));
+    expect(screen.getByText('You mentioned “Saturday golf”. How did it go?')).toBeVisible();
+    const draft = screen.getByRole('textbox', { name: 'Message your companion…' });
+    fireEvent.change(draft, { target: { value: 'I shot 84.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue the story' }));
+    expect(draft).toHaveValue('About Saturday golf, I shot 84.');
+    expect(vi.mocked(api.chat.send)).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(vi.mocked(api.chat.send).mock.calls)).not.toContain('Saturday golf');
+    expect(JSON.stringify(persisted)).not.toContain('Saturday golf');
+    expect(screen.queryByRole('button', { name: 'Continue the story' })).not.toBeInTheDocument();
   });
 
   it('keeps streamed text when an earlier history snapshot resolves late', async () => {

@@ -241,15 +241,21 @@ class RichBridgeTest(unittest.TestCase):
         self.assertFalse(self.state.queue_paused(self.binding))
 
     def test_digest_detail_reply_bypasses_history_on_reconciled_delivery(self):
+        self.assert_digest_command_is_private("展开 群 1")
+
+    def test_official_feedback_uses_verified_command_without_entering_history(self):
+        self.assert_digest_command_is_private("第 2 条这类少给我")
+
+    def assert_digest_command_is_private(self, text):
         self.assertTrue(self.state.skip(self.event.id))
         source = {"conversation_id": "fixture_owner", "sender_id": "fixture_owner", "local_id": 2,
                   "server_id": "17", "database": "message_0.db", "created_at": 100, "type": 1,
-                  "native_mention_self": False, "mention_ids": [], "body": "展开 群 1"}
+                  "native_mention_self": False, "mention_ids": [], "body": text}
         self.intake.apply(self.intake.request(), {"ok": True, "account_id": "fixture_self", "rows": [source],
             "has_more": False, "cursors": {"message_0.db/fixture_owner": {"generation": "1" * 32, "local_id": 2}}})
 
         def host(_root, request):
-            self.assertEqual(request["text"], "展开 群 1")
+            self.assertEqual(request["text"], text)
             self.assertEqual(self.authorize({**request, "ownerCommand": True}), "owner-command")
             return {"reply": "Synthetic digest evidence", "sticker": False}
 
@@ -284,9 +290,9 @@ class InboxCommandRoutingTest(unittest.TestCase):
 
 
     def test_official_brief_actions_use_exact_private_owner_command_grammar(self):
-        for text in ("收藏 2", "展开 3", "问 3 主要内容是什么"):
+        for text in ("收藏 2", "展开 3", "问 3 主要内容是什么", "第 2 条这类少给我", "第２条少看「芯片」", "撤销", "撤销少看"):
             self.assertTrue(owner_command_candidate(text))
-        for text in ("你可以收藏 2 吗", "问 3", "展开 3 4", "问\n3 合成问题"):
+        for text in ("你可以收藏 2 吗", "问 3", "展开 3 4", "问\n3 合成问题", "第\n2 条这类少给我", "我想撤销少看吗"):
             self.assertFalse(owner_command_candidate(text))
         with patch("wechat_replies._host_reply", return_value={"reply": "合成回答"}) as bridge:
             self.assertEqual(owner_command_plan(Path("."), {"text": "问 3 合成问题"})["reply"], "合成回答")

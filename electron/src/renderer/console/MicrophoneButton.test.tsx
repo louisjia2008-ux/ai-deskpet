@@ -57,3 +57,34 @@ it('supports toggle mode, explicit auto-send and the 60-second cap without retai
   await waitFor(() => expect(f.onResult).toHaveBeenCalledWith('合成识别文本', true));
   f.view.unmount(); expect(f.api.cancel).toHaveBeenCalled(); expect(f.stopTrack).toHaveBeenCalledOnce();
 });
+
+it('releases a too-short recording and remains ready for another turn', async () => {
+  const f = fixture();
+  await f.start();
+  fireEvent.keyUp(screen.getByRole('button', { name: /结束录音/u }), { key: ' ' });
+  expect(await screen.findByRole('alert')).toHaveTextContent('录音太短');
+  expect(f.api.cancel).toHaveBeenCalled();
+  expect(f.api.transcribe).not.toHaveBeenCalled();
+  await f.start(); f.feed();
+  fireEvent.keyUp(screen.getByRole('button', { name: /结束录音/u }), { key: ' ' });
+  await waitFor(() => expect(f.onResult).toHaveBeenCalledOnce());
+});
+
+it('cancels a recording without transcribing it', async () => {
+  const f = fixture(); await f.start(); f.feed();
+  fireEvent.click(screen.getByRole('button', { name: '取消录音' }));
+  expect(f.stopTrack).toHaveBeenCalledOnce(); expect(f.api.cancel).toHaveBeenCalled();
+  expect(f.api.transcribe).not.toHaveBeenCalled(); expect(f.onResult).not.toHaveBeenCalled();
+});
+
+it('uses the original press bounds when the recording label moves the button', async () => {
+  const f = fixture(), button = screen.getByRole('button', { name: '按住说话' });
+  const rect = (x: number, y: number): ReturnType<Element['getBoundingClientRect']> => ({ x, y, left: x, top: y, right: x+80, bottom: y+30, width: 80, height: 30, toJSON: () => ({}) });
+  const bounds = vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(rect(15, 180));
+  Object.assign(button, { setPointerCapture: vi.fn() });
+  fireEvent.pointerDown(button, { button: 0, pointerId: 1, isPrimary: true, clientX: 40, clientY: 190 });
+  await screen.findByRole('button', { name: /结束录音/u });
+  f.feed(); bounds.mockReturnValue(rect(50, 360));
+  fireEvent.pointerUp(button, { pointerId: 1, isPrimary: true, clientX: 40, clientY: 190 });
+  await waitFor(() => expect(f.onResult).toHaveBeenCalledWith('合成识别文本', false));
+});

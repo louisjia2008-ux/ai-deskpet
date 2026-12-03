@@ -13,6 +13,7 @@ import { createHistoryLookupResolver } from './chat-history-lineage';
 import { memoDiaryHistory } from './chat-context-policy';
 
 import { recentTraceAllowed } from './companion-recent-state';
+import { noteUnfinishedTopic } from './unfinished-topic';
 
 const receiptConflict = (): never => { throw new Error('chat.contextReceiptConflict'); };
 const sameJSON = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
@@ -241,6 +242,7 @@ export class ChatService {
           privacy: session.historyPrivacy ?? 'cloud-allowed', scope: { kind: 'session', sessionId: session.id }, lineage: 'complete' };
       }
       state.chatMessages.push(message);
+      if (message.companionSource) noteUnfinishedTopic(state, message);
     });
     return message;
   }
@@ -296,6 +298,7 @@ export class ChatService {
       };
       // Conversation order remains user requirements followed by the answer.
       state.chatMessages.splice(index, 0, message);
+      noteUnfinishedTopic(state, message);
       session.updatedAt = now.toISOString();
       return structuredClone(message);
     });

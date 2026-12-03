@@ -275,6 +275,7 @@ export interface ChatInteractionState {
 }
 
 export type ChatEvent =
+  | { type: 'unfinished-topic'; sessionId: string; greetingId: string }
   | { type: 'started'; runId: string; sessionId: string; messageId: string }
   | { type: 'interaction'; state: ChatInteractionState }
   | { type: 'followup'; runId: string; sessionId: string; messageId: string; message: ChatMessage }
@@ -698,6 +699,7 @@ export interface DeskPetApi {
     setPosition(position: CharacterState['position']): Promise<CharacterState>;
     playAction(action: string): Promise<void>;
     setExpression(expression: string | null): Promise<void>;
+    replyToBubble(revision: number, content: string): Promise<'replied' | 'failed'>;
     setBubble(text: string | null): Promise<void>;
     tap(): Promise<void>;
     dismissBubble(revision: number): Promise<void>;
@@ -725,6 +727,7 @@ export interface DeskPetApi {
     removeSession(id: string): Promise<ChatSession>;
     restoreSession(id: string): Promise<ChatSession>;
     listMessages(sessionId: string): Promise<ChatMessage[]>;
+    claimUnfinishedTopic?(sessionId: string, greetingId: string): Promise<string | null>;
     send(input: { sessionId: string; content: string; providerId?: string; model?: string; workerIdentity?: string[] }): Promise<{ runId: string }>;
     getInteraction(sessionId: string): Promise<ChatInteractionState | null>;
     followup(input: { runId: string; sessionId: string; operationId: string; content: string }): Promise<ChatMessage>;

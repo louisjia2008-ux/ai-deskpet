@@ -375,6 +375,8 @@ export const persistentStateSchema = z
     }).strict().default(defaultMemorySleep),
     autoMemory: z.object({ enabled: z.boolean(), cursors: z.record(id, id) }).strict().default(() => ({ enabled: true, cursors: {} })),
     companionRecent: companionRecentSchema.default(defaultCompanionRecent),
+    unfinishedTopics: z.array(z.object({ sessionId: id, messageId: id, contentSHA256: sha256,
+      dueAt: timestamp, expiresAt: timestamp }).strict()).max(8).optional(),
     consolidationBatches: z.array(consolidationBatchSchema).max(300).default([]),
     consolidationSelections: z.array(consolidationSelectionSchema).default([]),
     delegationBatches: z.array(delegationBatchSchema).max(300).default([]),

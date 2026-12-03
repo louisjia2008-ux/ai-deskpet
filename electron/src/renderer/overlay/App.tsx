@@ -27,6 +27,8 @@ export const OverlayApp = (): JSX.Element => {
   const reactionId = useRef<string | null>(null);
   const pendingReaction = useRef<CharacterReaction | null>(null);
   const drag = useRef<{ pointerId: number; element: HTMLElement; startX: number; startY: number; windowX: number; windowY: number } | null>(null);
+  const capturedControl = useRef<{ element: Element; pointerId: number } | null>(null);
+  const stroke = useRef<{ x: number; y: number; peakX: number; started: number } | null>(null);
   const pendingPosition = useRef<{ x: number; y: number } | null>(null);
   const moving = useRef(false);
   const [state, setState] = useState<CharacterState | null>(null);
@@ -55,8 +57,12 @@ export const OverlayApp = (): JSX.Element => {
     if (current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId);
     setInteractive(false);
   }, [setInteractive]);
+  const isCapturingControl = (): boolean => {
+    const capture = capturedControl.current;
+    return !!capture && capture.element.isConnected && capture.element.hasPointerCapture(capture.pointerId);
+  };
   const updateInteraction = useCallback((x: number, y: number): void => {
-    if (drag.current !== null) { setInteractive(true); return; }
+    if (drag.current !== null || isCapturingControl()) { setInteractive(true); return; }
     const element = document.elementFromPoint(x, y);
     const control = element !== null && element.closest('.drag-handle, .setup-card, .speech-bubble') !== null;
     const character = latestState.current;
@@ -217,6 +223,7 @@ export const OverlayApp = (): JSX.Element => {
   const beginDrag = (event: PointerEvent<HTMLElement>): void => {
     if (event.button !== 0 || drag.current !== null) return;
     event.preventDefault();
+    stroke.current = null;
     drag.current = { pointerId: event.pointerId, element: event.currentTarget, startX: event.screenX, startY: event.screenY, windowX: window.screenX, windowY: window.screenY };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
@@ -238,33 +245,66 @@ export const OverlayApp = (): JSX.Element => {
     const distance = Math.abs(event.screenX - current.startX) + Math.abs(event.screenY - current.startY);
     if (event.type === 'pointerup' && current.element.tagName === 'CANVAS') {
       if (distance < TAP_DISTANCE) {
-        // With reduced motion the tap still reaches her; only the hop is skipped.
-        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches !== true) setHops((count) => count + 1);
-        void window.deskpet.character.tap().catch(() => undefined);
+        const region = host.current?.touchRegion(event.clientX, event.clientY);
+        if (region === 'head' || region === 'mascot') host.current?.touch(region, event.clientX);
+        else {
+          if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches !== true) setHops((count) => count + 1);
+          void window.deskpet.character.tap().catch(() => undefined);
+        }
       } else void host.current?.react('surprised').catch(() => false);
     }
     finishDrag();
   };
   const mouse = (event: MouseEvent<HTMLElement>): void => {
     host.current?.followPointer(event.clientX, event.clientY);
-    if (drag.current !== null) { setInteractive(true); return; }
+    if (drag.current !== null || isCapturingControl()) { setInteractive(true); return; }
     // Electron forwards mousemove while the native window ignores mouse input.
     if (event.type === 'mouseleave') {
+      stroke.current = null;
       setInteractive(false);
       return;
     }
     updateInteraction(event.clientX, event.clientY);
+    if (event.buttons !== 0 || event.target !== canvas.current || !interactive.current) {
+      stroke.current = null;
+      return;
+    }
+    // An unpressed side-to-side stroke leaves the normal press-and-drag gesture available.
+    const x = event.clientX, y = event.clientY, now = event.timeStamp;
+    const path = stroke.current;
+    if (!path || now - path.started > 1000 || Math.abs(y - path.y) > 12 || Math.abs(x - path.x) > 90) {
+      stroke.current = { x, y, peakX: x, started: now };
+      return;
+    }
+    if (Math.abs(x - path.x) > Math.abs(path.peakX - path.x)) path.peakX = x;
+    if (Math.abs(path.peakX - path.x) >= 12 && (path.peakX - x) * Math.sign(path.peakX - path.x) >= 10) {
+      const model = host.current;
+      if (model?.touchRegion(path.peakX, path.y) === 'head' && model.touchRegion(x, y) === 'head') model.touch('head', x);
+      stroke.current = null;
+    }
   };
   const t = (key: keyof typeof messages.en): string => messages[locale][key];
   const ready = state?.coreState === 'ready' && (state.modelState === 'ready' || state.modelState === 'loading');
 
   return (
-    <main className={dragging ? 'overlay-root is-dragging' : 'overlay-root'} data-load-state={loadError ? 'failed' : modelLoaded ? 'ready' : 'loading'} data-actions-played={playedActions} onMouseMove={mouse} onMouseLeave={mouse} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
+    <main className={dragging ? 'overlay-root is-dragging' : 'overlay-root'} data-load-state={loadError ? 'failed' : modelLoaded ? 'ready' : 'loading'} data-actions-played={playedActions} onMouseMove={mouse} onMouseLeave={mouse} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+      onGotPointerCapture={event => {
+        if (event.target instanceof Element && event.target.closest('.speech-bubble')) {
+          capturedControl.current = { element: event.target, pointerId: event.pointerId };
+          setInteractive(true);
+        }
+      }} onLostPointerCapture={event => {
+        if (capturedControl.current?.pointerId === event.pointerId) {
+          capturedControl.current = null;
+          updateInteraction(event.clientX, event.clientY);
+        }
+        endDrag(event);
+      }}>
       <button type="button" className="drag-handle" aria-label={t('companion.drag')} onPointerDown={beginDrag} onKeyDown={(event) => {
         const delta = MOVE_KEYS[event.key];
         if (delta !== undefined) { event.preventDefault(); moveWindow(window.screenX + delta[0], window.screenY + delta[1]); }
       }}><i /></button>
-      {state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} onDismiss={releaseBubble} />}
+      {state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} onDismiss={releaseBubble} />}
       <canvas key={modelKey ?? 'empty'} ref={canvas} onPointerDown={beginModelDrag} data-hops={hops} onAnimationEnd={() => setHops(0)} className={`${ready ? 'live2d-canvas visible' : 'live2d-canvas'}${hops > 0 ? ' is-hopping' : ''}`} aria-label={state?.modelName ?? t('nav.companion')} />
       {!ready || loadError ? <button type="button" className="setup-card" onClick={() => void window.deskpet.app.showConsole()}><span>✦</span><strong>{loadError ? t('setup.overlayLoadFailed') : t('setup.notSet')}</strong><small>{t('setup.openSettings')}</small></button> : null}
     </main>

@@ -1,10 +1,11 @@
-import { Application, Rectangle, ShaderSystem } from 'pixi.js';
+import { Application, Point, Rectangle, ShaderSystem } from 'pixi.js';
 import type { Renderer } from 'pixi.js';
 import type { Live2DModel as Live2DModelInstance } from 'pixi-live2d-display';
 import { install } from '@pixi/unsafe-eval';
 
 import { loadCubismCore } from './core-loader';
 import { rankMotionGroups } from './semantic-action';
+import { modelPartNames, namedRegion, touchMeshes, type TouchRegion } from './touch-regions';
 import { visiblePixelBounds } from './preview-frame';
 import { expressionForMood } from '../../shared/character-reactions';
 import type { CharacterMood } from '../../shared/character-reactions';
@@ -27,11 +28,11 @@ interface InternalMotionManager {
 }
 
 interface InternalModel {
-  settings?: { url: string };
+  settings?: { url: string; json?: { FileReferences?: { DisplayInfo?: string } } };
   motionManager?: InternalMotionManager;
   getDrawableIDs?(): string[];
   getDrawableVertices?(index: number): Float32Array;
-  coreModel?: { getDrawableOpacity(index: number): number; addParameterValueById?(id: string, value: number): void; setParameterValueById?(id: string, value: number): void };
+  coreModel?: { getModel?(): Parameters<typeof touchMeshes>[0]; getDrawableOpacity(index: number): number; addParameterValueById?(id: string, value: number): void; setParameterValueById?(id: string, value: number): void };
   localTransform?: { a: number; b: number; c: number; d: number; tx: number; ty: number };
   focusController?: { x: number; y: number; focus(x: number, y: number): void };
   on?(event: 'beforeModelUpdate', listener: () => void): void;
@@ -65,6 +66,8 @@ export class Live2DHost {
   #voice: (() => number | null) | null = null;
   #mouth = 0;
   #lifeMs = 0;
+  #touchMeshes: ReturnType<typeof touchMeshes> = { head: [], mascot: [] };
+  #touch: { region: 'head' | 'mascot'; start: number; direction: number } | null = null;
   // Read on every frame, so turning the system setting on stops the drift at once.
   readonly #reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   get #reducedMotion(): boolean { return this.#reducedMotionQuery?.matches === true; }
@@ -96,6 +99,20 @@ export class Live2DHost {
       this.#model = model;
       this.#bounds = this.#measureBounds(model);
       const internal = modelInternals(model);
+      const tree = internal.coreModel?.getModel?.();
+      if (tree) {
+        // A newly imported model moves out of staging as soon as load() resolves.
+        const names = await modelPartNames(modelUrl, internal.settings?.json?.FileReferences?.DisplayInfo).catch(() => null);
+        if (generation !== this.#generation) return;
+        this.#touchMeshes = touchMeshes(tree, names);
+      }
+      // In Snow Neko's neutral pose the crown companion is drawn in the back-hair
+      // part. These three meshes follow its actual position throughout a head turn.
+      if (/\/snow(?:%20| )neko\.model3\.json$/iu.test(modelUrl)) {
+        internal.getDrawableIDs?.().forEach((id, index) => {
+          if (['ArtMesh276', 'ArtMesh277', 'ArtMesh278'].includes(id)) this.#touchMeshes.mascot.push(index);
+        });
+      }
       internal.on?.('beforeModelUpdate', () => {
         // The SDK has applied the persistent expression. Layer only the
         // temporary face before drawing, then its normal parameter restore
@@ -106,6 +123,7 @@ export class Live2DHost {
           reaction.expression.doUpdateParameters(internal.coreModel, 0, weight);
         }
         this.#animateLife(internal);
+        this.#animateTouch(internal);
         const focus = internal.focusController;
         if (focus !== undefined) this.#canvas.dataset.gaze = `${focus.x.toFixed(3)},${focus.y.toFixed(3)}`;
       });
@@ -243,6 +261,64 @@ export class Live2DHost {
     );
   }
 
+  /** Called only for a tap or a completed stroke on opaque pixels. */
+  touchRegion(clientX: number, clientY: number): TouchRegion {
+    const model = this.#model, app = this.#app;
+    if (!model || !app) return 'body';
+    const rect = this.#canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return 'body';
+    const x = (clientX - rect.left) * app.renderer.width / (rect.width * app.renderer.resolution);
+    const y = (clientY - rect.top) * app.renderer.height / (rect.height * app.renderer.resolution);
+    const authored = model.hitTest(x, y).map(namedRegion);
+    if (authored.includes('mascot')) return 'mascot';
+    const point = model.toModelPosition(new Point(x, y));
+    const internal = model.internalModel;
+    const hitsMesh = (index: number): boolean => {
+      if ((modelInternals(model).coreModel?.getDrawableOpacity(index) ?? 1) <= 0.05) return false;
+      const box = internal.getDrawableBounds(index);
+      return point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height;
+    };
+    if (this.#touchMeshes.mascot.some(hitsMesh)) return 'mascot';
+    if (authored.includes('head') || this.#touchMeshes.head.some(hitsMesh)) return 'head';
+    // Models without named parts can still respond to a touch on their upper silhouette.
+    if (!this.#touchMeshes.head.length && this.#bounds) {
+      const height = this.#bounds.height * model.scale.y;
+      const top = app.renderer.height / app.renderer.resolution - 12 - height;
+      if (y >= top && y <= top + height * 0.30) return 'head';
+    }
+    return 'body';
+  }
+
+  touch(region: 'head' | 'mascot', clientX: number): void {
+    // Holding the cursor here does not continually restart the reaction.
+    if (this.#touch?.region === region && this.#lifeMs - this.#touch.start < 750) return;
+    const rect = this.#canvas.getBoundingClientRect();
+    this.#touch = { region, start: this.#lifeMs, direction: clientX < rect.left + rect.width / 2 ? -1 : 1 };
+    this.#lastReactionAt = window.performance.now();
+    this.#canvas.dataset.touch = region;
+  }
+
+  #animateTouch(internal: InternalModel): void {
+    const touch = this.#touch;
+    if (!touch) return;
+    const elapsed = this.#lifeMs - touch.start;
+    if (elapsed >= 1400) {
+      this.#touch = null;
+      delete this.#canvas.dataset.touch;
+      return;
+    }
+    const weight = Math.max(0, Math.min(1, elapsed / 180, (1400 - elapsed) / 450));
+    const core = internal.coreModel;
+    if (touch.region === 'head') {
+      core?.addParameterValueById?.('ParamEyeLOpen', -0.9 * weight);
+      core?.addParameterValueById?.('ParamEyeROpen', -0.9 * weight);
+      if (!this.#reducedMotion) core?.addParameterValueById?.('ParamAngleZ', -touch.direction * 8 * weight);
+    } else {
+      core?.addParameterValueById?.('ParamEyeBallY', 0.9 * weight);
+      if (!this.#reducedMotion) core?.addParameterValueById?.('ParamAngleY', 12 * weight);
+    }
+  }
+
   clearReaction(): void {
     this.#speaking = false;
     this.#reactionRequest += 1;
@@ -337,6 +413,9 @@ export class Live2DHost {
     delete this.#canvas.dataset.reaction;
     delete this.#canvas.dataset.gaze;
     this.#bounds = null;
+    this.#touchMeshes = { head: [], mascot: [] };
+    this.#touch = null;
+    delete this.#canvas.dataset.touch;
     this.#refitAfterExpression = 0;
     if (this.#model !== null) {
       this.#model.destroy({ children: true, texture: true, baseTexture: true });

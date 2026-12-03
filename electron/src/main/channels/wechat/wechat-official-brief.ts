@@ -6,6 +6,7 @@ import type { WeChatArticleCard } from './wechat-article-state';
 import { WeChatDigestFailure } from './wechat-digest-scheduler';
 import type { WeChatDigestContext, WeChatDigestEntry, WeChatDigestOutput } from './wechat-digest-scheduler';
 import { packWeChatDigestLines } from './wechat-group-digest';
+import { briefTitleMatches } from './wechat-brief-feedback';
 
 export type WeChatOfficialArticle = WeChatArticleCard & { at: number };
 export interface WeChatOfficialBriefHost {
@@ -13,6 +14,7 @@ export interface WeChatOfficialBriefHost {
   read(context: WeChatDigestContext): Promise<{ articles: WeChatOfficialArticle[]; truncated: boolean }>;
   summarize(article: WeChatOfficialArticle, context: WeChatDigestContext): Promise<WeChatDigestEntry | null>;
   memoryHints(): readonly string[];
+  lessTopics?: readonly string[];
   seenUrls?: readonly string[];
 }
 
@@ -62,8 +64,10 @@ export async function generateWeChatOfficialBrief(host: WeChatOfficialBriefHost,
   }
   const ranked = [...unique.values()].map(article => {
     const title = normalized(article.title + ' ' + article.account);
-    return { article, explicit: count(keywords, title), remembered: count(hints, title) };
-  }).sort((a, b) => b.explicit - a.explicit || b.remembered - a.remembered || b.article.at - a.article.at
+    const lowerPriority = host.lessTopics?.some(term => briefTitleMatches(article.title, term)) ?? false;
+    return { article, lowerPriority, explicit: count(keywords, title), remembered: count(hints, title) };
+  }).sort((a, b) => Number(a.lowerPriority) - Number(b.lowerPriority)
+    || b.explicit - a.explicit || b.remembered - a.remembered || b.article.at - a.article.at
     || (a.article.url < b.article.url ? -1 : Number(a.article.url > b.article.url)));
 
   const entries: WeChatDigestEntry[] = [];
@@ -91,7 +95,7 @@ export async function generateWeChatOfficialBrief(host: WeChatOfficialBriefHost,
     '公众号简报',
     ...entries.map((entry, index) => `${index + 1}. ${text(entry.title, 100)}：${entry.summary}`),
     ...(source.truncated ? ['只整理了本机可见的一部分推送。'] : []),
-    '回「收藏 1」「展开 1」或「问 1 你的问题」。',
+    '回「收藏 1」「展开 1」「问 1 你的问题」或「第 1 条这类少给我」。',
   ]) : [];
   return { entries, messages, ...(failures.length ? { issue: failures.includes('read') ? 'read' : 'model',
     failures: Math.min(32, failures.length) } : {}), ...(providerError ? { providerError } : {}) };

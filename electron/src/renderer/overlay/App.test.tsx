@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CharacterReaction, CharacterState, CompanionPointer, DeskPetApi } from '../../shared';
 
 const fixture = vi.hoisted(() => ({
-  hosts: [] as Array<{ load: ReturnType<typeof vi.fn>; setScale: ReturnType<typeof vi.fn>; setSourceUrl: ReturnType<typeof vi.fn>; playSemanticAction: ReturnType<typeof vi.fn>; setExpression: ReturnType<typeof vi.fn>; fit: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; containsPoint: ReturnType<typeof vi.fn>; followPointer: ReturnType<typeof vi.fn>; react: ReturnType<typeof vi.fn>; clearReaction: ReturnType<typeof vi.fn>; capturePreview: ReturnType<typeof vi.fn> }>,
+  hosts: [] as Array<{ touchRegion: ReturnType<typeof vi.fn>; touch: ReturnType<typeof vi.fn>; load: ReturnType<typeof vi.fn>; setScale: ReturnType<typeof vi.fn>; setSourceUrl: ReturnType<typeof vi.fn>; playSemanticAction: ReturnType<typeof vi.fn>; setExpression: ReturnType<typeof vi.fn>; fit: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; containsPoint: ReturnType<typeof vi.fn>; followPointer: ReturnType<typeof vi.fn>; react: ReturnType<typeof vi.fn>; clearReaction: ReturnType<typeof vi.fn>; capturePreview: ReturnType<typeof vi.fn> }>,
   load: vi.fn(async (): Promise<void> => undefined),
 }));
 vi.mock('../live2d', () => ({ Live2DHost: class {
-  load = fixture.load;
+  load = fixture.load; touchRegion = vi.fn(() => 'body'); touch = vi.fn();
   setScale = vi.fn(); setSourceUrl = vi.fn(); fit = vi.fn(); destroy = vi.fn(async () => undefined);
   playSemanticAction = vi.fn(async () => true); setExpression = vi.fn(async () => true); containsPoint = vi.fn(() => false);
   followPointer = vi.fn(); react = vi.fn(async () => true); clearReaction = vi.fn(); setVoice = vi.fn(); capturePreview = vi.fn(() => 'data:image/png;base64,model-only');
@@ -27,7 +27,7 @@ const install = (initial = character) => {
   const api = {
     app: { getState: vi.fn(async () => ({ resolvedLocale: 'en' })), onChanged: () => () => undefined, showConsole: vi.fn() },
     character: {
-      getState: vi.fn(async () => initial),
+      getState: vi.fn(async () => initial), tap: vi.fn(async () => undefined),
       onChanged: (listener: typeof emit) => { emit = listener; return () => undefined; },
       onPointer: (listener: typeof pointer) => { pointer = listener; return vi.fn(); },
       onReaction: (listener: typeof reaction) => { reaction = listener; return vi.fn(); },
@@ -127,6 +127,30 @@ describe('Live2D overlay lifecycle', () => {
     expect(api.character.setInteractive).not.toHaveBeenCalled();
     expect(fixture.hosts[0]?.react.mock.calls).toEqual([['affection', false, false]]);
     expect(fixture.hosts).toHaveLength(1);
+  });
+
+  it('responds silently to touching the head or mascot and preserves ordinary body taps', async () => {
+    const api = install(); render(<OverlayApp />); await ready();
+    const canvas = screen.getByLabelText('Real model'); capture(canvas);
+    const host = fixture.hosts[0]!; host.containsPoint.mockReturnValue(true);
+    for (const region of ['head', 'mascot', 'body']) {
+      host.touchRegion.mockReturnValueOnce(region);
+      const point = { pointerId: 2, button: 0, screenX: 100, screenY: 200, clientX: 82, clientY: 40 };
+      fireEvent.pointerDown(canvas, point); fireEvent.pointerUp(canvas, point);
+    }
+    expect(host.touch.mock.calls).toEqual([['head', 82], ['mascot', 82]]);
+    expect(api.character.tap).toHaveBeenCalledOnce();
+  });
+
+  it('recognizes an unpressed back-and-forth stroke on the head and keeps the window still', async () => {
+    const api = install(); render(<OverlayApp />); await ready();
+    const canvas = screen.getByLabelText('Real model');
+    Object.defineProperty(document, 'elementFromPoint', { value: () => canvas, configurable: true });
+    const host = fixture.hosts[0]!; host.containsPoint.mockReturnValue(true); host.touchRegion.mockReturnValue('head');
+    for (const x of [110, 130, 120]) fireEvent.mouseMove(canvas, { clientX: x, clientY: 90, buttons: 0 });
+    expect(host.touch.mock.calls).toEqual([['head', 120]]);
+    expect(api.character.setPosition).not.toHaveBeenCalled();
+    expect(api.character.tap).not.toHaveBeenCalled();
   });
 
   it('captures a drag, coalesces native moves, and keeps interaction until release', async () => {
@@ -344,6 +368,20 @@ describe('Live2D overlay lifecycle', () => {
     rendered.unmount(); await act(async () => { finish?.(); });
     expect(api.character.acknowledgeModelLoaded).not.toHaveBeenCalled();
     expect(fixture.hosts[0]?.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('keeps native input active until a captured bubble control releases the pointer', async () => {
+    const api = install({ ...character, bubble: 'Ready', bubbleRevision: 1 });
+    render(<OverlayApp />); await ready();
+    const button = screen.getByRole('button', { name: /close speech bubble/i });
+    const active = capture(button);
+    active.setPointerCapture(5);
+    fireEvent(button, new window.PointerEvent('gotpointercapture', { bubbles: true, pointerId: 5 }));
+    act(() => pointer({ x: -20, y: -20 }));
+    expect(api.character.setInteractive.mock.calls).toEqual([[true]]);
+    active.releasePointerCapture(5);
+    fireEvent(button, new window.PointerEvent('lostpointercapture', { bubbles: true, pointerId: 5 }));
+    expect(api.character.setInteractive.mock.calls).toEqual([[true], [false]]);
   });
 
   it('switches native interaction only for opaque model pixels or actual controls', async () => {
