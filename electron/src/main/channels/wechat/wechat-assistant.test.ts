@@ -8,7 +8,7 @@ import { DomainRepository } from '../../domain/repository';
 import { channelPermitsTool, WECHAT_CRON_CAPABILITIES, WECHAT_GROUP_WEB_CALL_LIMIT, WECHAT_TOOLS } from '../../security/channel-policy';
 import { assertSessionChannel, parseChannelContext } from '../../security/execution-context';
 import type { ChannelContext } from '../../security/execution-context';
-import { WECHAT_ASSISTANT_REPLY_LIMIT, WECHAT_GROUP_REPLY_LIMIT, wechatAssistantDeliveryId, wechatAssistantText, wechatScheduledReplyText } from './wechat-assistant';
+import { WECHAT_ASSISTANT_REPLY_LIMIT, WECHAT_GROUP_REPLY_LIMIT, wechatAssistantDeliveryId, wechatAssistantPlan, wechatAssistantText, wechatScheduledReplyText } from './wechat-assistant';
 import { wechatAssistantSessionIds, WeChatTranscript } from './wechat-transcript';
 
 const binding = 'a'.repeat(64);
@@ -148,4 +148,19 @@ describe('WeChat group mode', () => {
     const text = wechatAssistantText('今天天气不错。'.repeat(60), 'zh-CN', WECHAT_GROUP_REPLY_LIMIT);
     expect([...text].length).toBeLessThanOrEqual(WECHAT_GROUP_REPLY_LIMIT);
   });
+});
+
+it('keeps meaningful owner bubbles, validates controls once and never breaks an unbroken link', () => {
+  expect(wechatAssistantPlan('知道啦。', 'zh-CN')).toEqual({ reply: '知道啦。', parts: ['知道啦。'] });
+  const lines = ['先帮你记下这次比赛。', '推杆那段我还想听。', '最后一洞顺利吗？'];
+  expect(wechatAssistantPlan('[mood:happy] ' + lines.join('\n'), 'zh-CN')).toEqual({ reply: lines.join(' '), parts: lines });
+  const url = 'https://example.test/this-is-a-long-address?sort=one;two&ref=foo';
+  expect(wechatAssistantPlan(url, 'en').parts).toEqual([url]);
+  const many = wechatAssistantPlan(lines.concat(['下一次也讲给我听吧。']).join('\n'), 'zh-CN');
+  expect(many.parts.length).toBeLessThanOrEqual(3);
+  expect(many.parts.join(' ')).toBe(many.reply);
+  const long = wechatAssistantPlan(('这是内容完整的第一段。\n这是另一个完整的说法。\n').repeat(35), 'zh-CN');
+  expect([...long.reply].length).toBeLessThanOrEqual(480);
+  expect(long.parts.at(-1)).toMatch(/完整回复在桌宠里/);
+  expect(long.parts.join('').replace(/ /gu, '')).toBe(long.reply.replace(/ /gu, ''));
 });

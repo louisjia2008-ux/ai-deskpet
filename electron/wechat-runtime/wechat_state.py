@@ -5,6 +5,7 @@ from datetime import datetime, time as day_time, timedelta
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import time
@@ -16,12 +17,23 @@ from wechat_rich_message import chat_quote_excerpt
 HISTORY_TURNS = 3
 OWNER_HISTORY_TURNS = 8
 OWNER_HISTORY_CHARACTERS = 6_000
+OWNER_TURN_TEXT_LIMIT = 8_000
+OWNER_QUIET_SECONDS = 5
+OWNER_UNFINISHED_SECONDS = 15
+OWNER_HOLD = re.compile(r"(?:等我(?:说完|打完|一下再说)|我分几条说|我还没说完)[。！？!？，,、：:\s]*$")
+OWNER_CORRECTION = re.compile(r"^(?:不对|说错了|我说错了|等等(?:[，,、。！!\s]|$)|先别(?:建|发|做|设|执行|安排)|改成|改到|改为)")
+OWNER_CORRECTION_SECONDS = 30
 DIGEST_KINDS = ('groups', 'official', 'moments')
 DIGEST_BYTES_PER_KIND = 2_000
 QUEUE_COMMANDS = frozenset(("/queue", "/pause-queue", "/resume-queue", "/cancel-queue"))
 FRIEND_REPLIES_PER_MINUTE = 4
 FRIEND_REPLIES_PER_DAY = 60
 ALL_FRIEND_REPLIES_PER_HOUR = 120
+
+
+def owner_quiet_seconds(text):
+    unfinished = text.rstrip().endswith(("，", ",", "、", "：", ":")) or re.search(r"还有一点[。！？!？，,、：:\s]*$", text)
+    return OWNER_UNFINISHED_SECONDS if unfinished else OWNER_QUIET_SECONDS
 
 
 class StateConflict(RuntimeError):
@@ -458,6 +470,7 @@ class WeChatState:
             reference = incoming.pop("forwardReference", None)
             rich = incoming.get("rich") or {}
             if incoming["database"]["target"] == "private":
+                incoming["owner_arrived_at"] = time.time()
                 if rich.get("kind") == "forward" and "forwardKey" in rich:
                     self.db.execute("INSERT OR IGNORE INTO wechat_forward_references VALUES (?, ?, ?)",
                                     (binding, rich["forwardKey"], sequence))
@@ -681,6 +694,78 @@ class WeChatState:
     def pending(self, binding: str) -> tuple[Occurrence, ...]:
         return self._list(binding, ("pending", "prepared"))
 
+    def owner_input_after(self, binding, sequence):
+        # This queue contains admitted incoming occurrences. An outgoing send/receipt
+        # is a transition of its occurrence and cannot advance the incoming sequence.
+        return self.db.execute("SELECT 1 FROM wechat_occurrences WHERE binding=? AND sequence>? LIMIT 1",
+                               (binding, sequence)).fetchone() is not None
+
+    def settle_owner_input(self, binding, head_id, may_join, *, backlog=False, now=None):
+        """Fold consecutive inputs and freeze their text before the first model/tool call.
+
+        Followers keep their own durable source IDs and individual transcript entries.
+        Folding releases queue capacity while the cursor can still have unread rows.
+        """
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            queue = self.pending(binding)
+            if not queue or queue[0].id != head_id:
+                return None
+            head = queue[0]
+            source = head.observation
+            if head.status != "pending" or not may_join(source):
+                return head
+            burst = source.get("owner_burst")
+            if burst and burst.get("sealed"):
+                return head
+            changed = burst is None
+            if burst is None:
+                burst = {"through": head.sequence, "count": 1, "text": source["text"], "quiet": owner_quiet_seconds(source["text"]),
+                         "hold": bool(OWNER_HOLD.search(source["text"])),
+                         "lastSourceAt": source["database"]["created_at"], "arrivedAt": source.get("owner_arrived_at", now)}
+                source["owner_burst"] = burst
+            boundary = False
+            for next_event in queue[1:]:
+                incoming = next_event.observation
+                if next_event.sequence != burst["through"] + 1 or next_event.status != "pending" or not may_join(incoming):
+                    boundary = True
+                    break
+                gap = abs(incoming["database"]["created_at"] - burst["lastSourceAt"])
+                correction = OWNER_CORRECTION.match(incoming["text"].lstrip()) and gap <= OWNER_CORRECTION_SECONDS
+                if not burst["hold"] and gap > burst["quiet"] and not correction:
+                    boundary = True
+                    break
+                if not burst.get("overflow"):
+                    combined = burst["text"] + "\n" + incoming["text"]
+                    if len(combined) > OWNER_TURN_TEXT_LIMIT:
+                        burst.update(text="", overflow=True)
+                    else:
+                        burst["text"] = combined
+                burst.update(through=next_event.sequence, count=burst["count"] + 1,
+                             quiet=owner_quiet_seconds(incoming["text"]), hold=bool(OWNER_HOLD.search(incoming["text"])),
+                             lastSourceAt=incoming["database"]["created_at"],
+                             arrivedAt=max(burst["arrivedAt"], incoming.get("owner_arrived_at", now)))
+                self.db.execute("UPDATE wechat_occurrences SET status='skipped', observation=NULL WHERE id=? AND status='pending'",
+                                (next_event.id,))
+                changed = True
+            # A backward wall-clock correction starts a fresh, bounded wait.
+            if burst["arrivedAt"] > now:
+                burst["arrivedAt"] = now
+                changed = True
+            if burst["hold"] and boundary:
+                # An independent command or attachment ends the explicitly held request without authorizing it.
+                self.db.execute("UPDATE wechat_occurrences SET status='skipped', observation=NULL WHERE id=? AND status='pending'",
+                                (head.id,))
+                return None
+            sealed = not burst["hold"] and now >= burst["arrivedAt"] + burst["quiet"] and (boundary or not backlog)
+            if sealed:
+                burst["sealed"] = True
+            if changed or sealed:
+                self.db.execute("UPDATE wechat_occurrences SET observation=? WHERE id=? AND status='pending'",
+                                (_encode_observation(source), head.id))
+            return head if sealed else None
+
     def pending_count(self, binding: str) -> int:
         return self.db.execute("""
             SELECT COUNT(*) FROM wechat_occurrences WHERE binding = ? AND status IN ('pending', 'prepared')
@@ -844,6 +929,22 @@ class WeChatState:
                 WHERE id = ? AND status = 'prepared'
             """, (event_id,)).rowcount)
 
+    def confirm_bubble_part(self, event_id, end):
+        """Persist positive evidence of one text receipt before another click can replace its proof."""
+        if type(end) is not int or end <= 0:
+            return False
+        with self.db:
+            return bool(self.db.execute("""
+                UPDATE wechat_occurrences SET observation = json_set(observation, '$.confirmed_text_end', ?)
+                WHERE id = ? AND status = 'attempted' AND json_extract(observation, '$.receipt_proof.bubble_end') = ?
+                  AND coalesce(json_extract(observation, '$.confirmed_text_end'), 0) <= ?
+                  AND ? <= length(reply)
+            """, (end, event_id, end, end, end)).rowcount)
+
+    def finish_bubble_prefix(self, event_id, expected_status, *, witnessed=False):
+        """Finish a partial conversation with just its positively acknowledged text, once."""
+        return self._confirm_sent(event_id, expected_status, partial=True, witnessed=witnessed)
+
     def mark_sent(self, event_id: str) -> bool:
         return self._confirm_sent(event_id, "attempted")
 
@@ -851,18 +952,23 @@ class WeChatState:
         """Commit a receipt the listener independently verified after an uncertain send."""
         return self._confirm_sent(event_id, "uncertain")
 
-    def _confirm_sent(self, event_id: str, expected_status: str) -> bool:
+    def _confirm_sent(self, event_id: str, expected_status: str, *, partial=False, witnessed=False) -> bool:
         with self.db:
             row = self.db.execute("""
                 UPDATE wechat_occurrences SET status = 'sent'
                 WHERE id = ? AND status = ? AND observation IS NOT NULL AND reply IS NOT NULL
                   AND (? = 'attempted' OR json_extract(observation, '$.receipt_proof.version') = 1)
+                  AND (NOT ? OR json_extract(observation, ?) BETWEEN 1 AND length(reply))
                 RETURNING binding, sequence, observation, reply
-            """, (event_id, expected_status, expected_status)).fetchone()
+            """, (event_id, expected_status, expected_status, partial,
+                  '$.receipt_proof.bubble_end' if witnessed else '$.confirmed_text_end')).fetchone()
             if row is None:
                 return False
             binding, sequence, observation, reply = row
             decoded = json.loads(observation)
+            if partial:
+                end = decoded["receipt_proof"]["bubble_end"] if witnessed else decoded["confirmed_text_end"]
+                reply = reply[:end]
             legacy_chat_quote = "rich" in decoded and chat_quote_excerpt(decoded) is not None
             if ("rich" in decoded and not legacy_chat_quote) or decoded.get("forwardCommand") or (decoded.get("presentation") or {}).get("ephemeralReply") is True:
                 self.db.execute("UPDATE wechat_occurrences SET observation = NULL, reply = NULL WHERE id = ?", (event_id,))
@@ -878,12 +984,12 @@ class WeChatState:
                     VALUES (?, ?, 'reply', ?, ?, ?)
                 """, (event_id, binding, reply, sent_at, digest_until))
                 self.db.execute("INSERT OR IGNORE INTO wechat_digest_history VALUES (?, ?, ?, ?, ?)",
-                                (binding, sequence, digest_until, decoded['text'], reply))
+                                (binding, sequence, digest_until, decoded.get('owner_burst', decoded)['text'], reply))
             else:
                 self._transcript_event(event_id, binding, "assistant", reply, None, sent_at)
                 self.db.execute("""
                     INSERT INTO wechat_history (binding, sequence, incoming, reply) VALUES (?, ?, ?, ?)
-                """, (binding, sequence, decoded['text'], reply))
+                """, (binding, sequence, decoded.get('owner_burst', decoded)['text'], reply))
             if (decoded.get("presentation") or {}).get("localContext") is True:
                 self.db.execute("INSERT OR IGNORE INTO wechat_local_context VALUES (?, ?)", (binding, sequence))
             history_turns = OWNER_HISTORY_TURNS if (decoded.get("database") or {}).get("target") == "private" else HISTORY_TURNS
@@ -925,8 +1031,10 @@ class WeChatState:
             """, (binding,)).rowcount
 
     def acknowledge_uncertain(self, binding: str) -> int:
+        saved = sum(self.finish_bubble_prefix(event.id, "uncertain") for event in self.uncertain(binding)
+                    if event.status == "uncertain" and (event.observation or {}).get("confirmed_text_end"))
         with self.db:
-            return self.db.execute("""
+            return saved + self.db.execute("""
                 UPDATE wechat_occurrences SET status = 'skipped', observation = NULL, reply = NULL
                 WHERE binding = ? AND status = 'uncertain'
             """, (binding,)).rowcount
@@ -957,6 +1065,8 @@ class WeChatState:
         """Let the conversation move on past a message that cannot be answered, keeping only why.
 
         Never one that may be on screen half-sent: an attempted send stays for its receipt check."""
+        if self.finish_bubble_prefix(event_id, "uncertain"):
+            return True
         with self.db:
             row = self.db.execute("""
                 SELECT binding FROM wechat_occurrences WHERE id = ? AND status IN ('pending', 'prepared', 'uncertain')

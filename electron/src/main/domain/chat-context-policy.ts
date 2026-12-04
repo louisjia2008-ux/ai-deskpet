@@ -108,7 +108,7 @@ export const selectAllowedHistory = (input: {
     const trace = message.contextTrace;
     const valid = message.sessionId === input.sessionId && message.status === 'complete'
       && (message.role === 'user' || message.role === 'assistant')
-      && message.wechatDigest !== true && message.wechatFriend !== true
+      && message.wechatDigest !== true && message.wechatFriend !== true && message.wechatDelivery?.status !== 'pending'
       && trace !== undefined && trace.version === 1 && trace.lineage === 'complete'
       && (trace.recentRevision === undefined || input.recentAllowed?.(trace.recentRevision) === true)
       && (trace.knowledgePolicyToken === undefined || trace.knowledgePolicyToken === input.knowledgePolicyToken)

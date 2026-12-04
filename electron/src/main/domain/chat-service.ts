@@ -226,7 +226,7 @@ export class ChatService {
   }
 
   async addMessage(
-    input: Pick<ChatMessage, 'sessionId' | 'role' | 'content' | 'status' | 'errorCode' | 'attachments' | 'companionSource'>,
+    input: Pick<ChatMessage, 'sessionId' | 'role' | 'content' | 'status' | 'errorCode' | 'attachments' | 'companionSource' | 'wechatDelivery'>,
     now = new Date(),
   ): Promise<ChatMessage> {
     const message: ChatMessage = { id: randomUUID(), createdAt: now.toISOString(), ...input };

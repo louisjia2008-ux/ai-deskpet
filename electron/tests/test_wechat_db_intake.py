@@ -85,6 +85,23 @@ class DbIntakeTest(unittest.TestCase):
         result = intake.apply(request, poll(request, **response))
         return intake, result
 
+    def test_owner_follow_on_check_reads_new_input_under_ui_lock_without_advancing_intake(self):
+        intake, _ = self.baseline()
+        request = intake.request()
+        self.assertTrue(intake.owner_caught_up(request, poll(request)))
+        self.assertTrue(intake.owner_caught_up(request, poll(request, [row(sender=ACCOUNT)])))
+        incoming = poll(request, [row(sender=CONTACT, body="再补一句")])
+        self.assertFalse(intake.owner_caught_up(request, incoming))
+        self.assertFalse(intake.owner_caught_up(request, poll(request, has_more=True)))
+        corrupted = poll(request)
+        next(iter(corrupted["cursors"].values()))["local_id"] += 1
+        with self.assertRaises((StateConflict, ValueError)):
+            intake.owner_caught_up(request, corrupted)
+        self.assertEqual(intake.request(), request)
+        self.assertFalse(self.state.pending(OWNER))
+        intake.apply(request, incoming)
+        self.assertEqual(self.state.pending(OWNER)[0].observation["text"], "再补一句")
+
     def test_initial_baseline_is_atomic_preserves_history_and_refuses_old_active_queue(self):
         self.state.register_transcript_scopes({OWNER: ("private", "Owner"), ROOM: ("group", "Room")})
         sent, = self.state.intake(OWNER, None, {"messages": []}, [{"text": "old confirmed"}])

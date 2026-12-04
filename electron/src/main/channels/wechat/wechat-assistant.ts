@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { replyParts } from '../../../../wechat-runtime/reply_policy.cjs';
 import { cleanReplyText } from '../../../shared/qq-sticker-reply';
 import { privateCronText } from '../../domain/chat-cron-run';
 
@@ -10,8 +11,8 @@ const suffix = { 'zh-CN': '…（完整回复在桌宠里）', en: '… (full re
 
 /** One WeChat bubble: no Markdown, no line breaks (the listener pastes and
  * verifies a single line), only characters the listener accepts as printable. */
-export function wechatAssistantText(content: string, locale: 'en' | 'zh-CN', limit = WECHAT_ASSISTANT_REPLY_LIMIT): string {
-  const lines = cleanReplyText(content)
+function printableLines(content: string): string[] {
+  return cleanReplyText(content)
     .replace(/```[^\n]*\n?/gu, '')
     .replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^)\s]{1,500})\)/gu, '$1 $2')
     .split(/\r?\n/u)
@@ -20,19 +21,29 @@ export function wechatAssistantText(content: string, locale: 'en' | 'zh-CN', lim
       .replace(/^\s*[-*+]\s+/u, '· ')
       .replace(/\*\*([^*]+)\*\*|__([^_]+)__/gu, '$1$2')
       .replace(/`([^`]+)`/gu, '$1')
-      .trim())
+      .replace(/[\p{Zs}]/gu, ' ')
+      .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '')
+      .replace(/ {2,}/gu, ' ').trim())
     .filter(Boolean);
-  const text = lines.join(' ')
-    .replace(/[\p{Zs}]/gu, ' ')
-    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '')
-    .replace(/ {2,}/gu, ' ')
-    .trim();
+}
+
+function boundedReply(lines: readonly string[], locale: 'en' | 'zh-CN', limit: number): string {
+  const text = lines.join(' ');
   const chars = [...text];
   if (chars.length <= limit) return text;
   const tail = suffix[locale];
   const room = chars.slice(0, limit - [...tail].length).join('');
   const sentence = Math.max(...['。', '！', '？', '. ', '! ', '? ', '；'].map(mark => room.lastIndexOf(mark)));
   return (sentence >= room.length / 2 ? room.slice(0, sentence + 1).trim() : room.trimEnd()) + tail;
+}
+
+export const wechatAssistantText = (content: string, locale: 'en' | 'zh-CN', limit = WECHAT_ASSISTANT_REPLY_LIMIT): string =>
+  boundedReply(printableLines(content), locale, limit);
+
+export function wechatAssistantPlan(content: string, locale: 'en' | 'zh-CN'): { reply: string; parts: string[] } {
+  const lines = printableLines(content);
+  const reply = boundedReply(lines, locale, WECHAT_ASSISTANT_REPLY_LIMIT);
+  return { reply, parts: replyParts(reply, lines) };
 }
 
 export const wechatScheduledReplyText = (content: string, locale: 'en' | 'zh-CN'): string =>

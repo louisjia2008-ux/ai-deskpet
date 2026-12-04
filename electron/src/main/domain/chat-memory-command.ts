@@ -43,3 +43,18 @@ export const parseChatMemoryCommand = (query: string, history: readonly ChatMess
     || /[，,。；;]\s*(?:然后|顺便|同时|再|另外)(?:请|帮我|告诉我|查|搜索|打开|创建|设置|提醒|删除|修改)/u.test(text)) return { kind: 'clarify', reason: 'content' };
   return { kind: 'save', text };
 };
+
+/** A burst is one instruction. Do not persist a superseded statement or an ambiguous correction as a fact. */
+export function parseWeChatMemoryCommand(input: string, history: readonly ChatMessage[]): ChatMemoryCommand | { kind: 'cancelled' } | null {
+  const lines = input.trim().split(/\r?\n/u);
+  if (lines.length < 2 || parseChatMemoryCommand(lines[0]!, history)?.kind !== 'save') return parseChatMemoryCommand(input, history);
+  for (let index = lines.length - 1; index > 0; index--) {
+    const line = lines[index]!.trim();
+    const revised = line.replace(/^(?:等等|等一下|等下|不对|说错了|更正一下|wait)[，,：:\s]+/iu, '');
+    if (/^(?:取消(?:吧|这条记忆)?|算了|(?:先)?(?:不用|别|不要)(?:记住|记下|记|保存)(?:了|这条)?|cancel(?: that)?|never mind)[啦吧。.!！\s]*$/iu.test(revised)) return { kind: 'cancelled' };
+    const replacement = parseChatMemoryCommand([revised, ...lines.slice(index + 1)].join('\n'), history);
+    if (replacement?.kind === 'save') return replacement;
+    if (/^(?:等等|等一下|等下|不对|我?说错了|更正|其实不是|还是改|改成|改为|应该是|改一下|wait\b|actually\b|instead\b)/iu.test(line)) return { kind: 'clarify', reason: 'content' };
+  }
+  return parseChatMemoryCommand(input, history);
+}

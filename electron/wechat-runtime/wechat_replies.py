@@ -19,12 +19,13 @@ import time
 from unicodedata import normalize
 
 import vm_console as ui
+from wechat_bubbles import part_ends
 from wechat_db_intake import OWNER_PLAIN_TEXT_LIMIT, valid_article
 from wechat_messages import MessageSnapshot, key, new_messages, select_quote
 from wechat_reply_settings import CLOUD_GROUP_ID, FRIEND_ID, SHA256
 from wechat_rich_message import forward_owner_command, valid_quote_excerpt, valid_rich
 from wechat_service import prepare_runtime
-from wechat_state import HISTORY_TURNS, OWNER_HISTORY_CHARACTERS, OWNER_HISTORY_TURNS
+from wechat_state import HISTORY_TURNS, OWNER_HISTORY_CHARACTERS, OWNER_HISTORY_TURNS, OWNER_TURN_TEXT_LIMIT
 
 
 CLOUD_REQUEST_LIMIT = 65_536
@@ -55,6 +56,14 @@ INBOX_ARGUMENT_COMMAND = re.compile(r"(?:收件箱[^\S\r\n]+[0-9]{1,4}|找[^\S\r
 
 def log(event, **details):
     print(json.dumps({"event": event, **details}, ensure_ascii=False), flush=True)
+
+
+def reply_parts_field(value, text, enabled):
+    parts = value.get("parts")
+    if enabled and part_ends(text, parts):
+        return {"parts": parts}
+    # Invalid optional formatting cannot replace, extend, or discard the validated reply.
+    return {}
 
 
 def clean_reply_text(text):
@@ -175,11 +184,16 @@ def cloud_request_from_bytes(raw):
     history = request["history"]
     turns = OWNER_HISTORY_TURNS if target == "private" else HISTORY_TURNS
     owner_reply = target == "private" and fields in (required, local, local_result)
-    current_limit = OWNER_PLAIN_TEXT_LIMIT if owner_reply and "quote" not in request else STANDARD_INPUT_LIMIT
-    if (not valid_text(request["text"], current_limit) or not isinstance(history, list) or len(history) > turns * 2
+    def fits(value, owner_turn):
+        if owner_turn:
+            return (valid_text(value, OWNER_TURN_TEXT_LIMIT)
+                    and all(len(line) <= OWNER_PLAIN_TEXT_LIMIT for line in value.split("\n")))
+        return valid_text(value, STANDARD_INPUT_LIMIT)
+
+    if (not fits(request["text"], owner_reply and "quote" not in request) or not isinstance(history, list) or len(history) > turns * 2
             or len(history) % 2 or any(not isinstance(entry, dict) or set(entry) != {"role", "text"}
             or entry["role"] != ("assistant" if index % 2 else "user")
-            or not valid_text(entry["text"], OWNER_PLAIN_TEXT_LIMIT if owner_reply and index % 2 == 0 else STANDARD_INPUT_LIMIT)
+            or not fits(entry["text"], owner_reply and index % 2 == 0)
             for index, entry in enumerate(history))
             or sum(len(entry["text"]) for entry in history) > OWNER_HISTORY_CHARACTERS):
         raise ValueError("Invalid cloud reply context.")
@@ -392,7 +406,7 @@ def cloud_reply_plan(runtime, request, fingerprint, *, wait_hook=None):
         value["reply"] = clean_reply_text(original)
         if original != value["reply"] and not value["reply"]:
             raise ReplyRejected("DeskPet 没有生成可发送的回复。")
-    if (not isinstance(value, dict) or not required <= set(value) <= required | {"stickerAsset", "knowledgeReplyToken", "privateContext"}
+    if (not isinstance(value, dict) or not required <= set(value) <= required | {"stickerAsset", "knowledgeReplyToken", "privateContext", "parts"}
             or value["routeFingerprint"] != fingerprint or (request['target'] == 'friend' and assistant)
             or not (valid_assistant_reply(value["reply"]) if assistant else valid_reply(value["reply"]))
             or type(value["sticker"]) is not bool or (value["sticker"] and not request["stickers"])
@@ -403,6 +417,7 @@ def cloud_reply_plan(runtime, request, fingerprint, *, wait_hook=None):
             or ("privateContext" in value and (not private or value["privateContext"] is not True))):
         raise ValueError("Cloud reply bridge returned an unavailable or invalid result.")
     plan = {field: value[field] for field in ("reply", "sticker", "stickerAsset", "knowledgeReplyToken", "privateContext") if field in value}
+    plan.update(reply_parts_field(value, value["reply"], private and request["split"]))
     return {**plan, "assistant": True} if assistant else plan
 
 
@@ -466,7 +481,8 @@ class DeskPet:
         mood = response.get("mood")
         if mood is not None and (not isinstance(mood, str) or mood not in CHARACTER_MOODS):
             raise ui.TestError("DeskPet 返回了无效的心情标签。")
-        return {"reply": reply, "sticker": response.get("sticker") is True, **({"mood": mood} if mood else {})}
+        return {"reply": reply, "sticker": response.get("sticker") is True, **({"mood": mood} if mood else {}),
+                **reply_parts_field(response, reply, target == "private" and (settings or {}).get("split") is True)}
 
     def cancel(self):
         self.process.terminate()
@@ -495,7 +511,7 @@ def valid_reply(reply):
 
 
 def valid_assistant_reply(reply):
-    """One assistant bubble: kept in history, whose entries are capped at 500 characters."""
+    """Check the full assistant text before it is presented in one or more messages."""
     return (isinstance(reply, str) and bool(reply.strip()) and len(reply) <= ASSISTANT_REPLY_LIMIT
             and all(character.isprintable() for character in reply))
 

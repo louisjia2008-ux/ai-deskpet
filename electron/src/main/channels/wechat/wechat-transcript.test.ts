@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatService } from '../../domain/chat-service';
+import { selectAllowedHistory } from '../../domain/chat-context-policy';
 import { DomainRepository } from '../../domain/repository';
 import { assertSessionChannel, DESKTOP_CHANNEL } from '../../security/execution-context';
-import { WeChatTranscript, wechatChannelBindingId, wechatSessionId } from './wechat-transcript';
+import { WeChatTranscript, wechatChannelBindingId, wechatLightweightMessageId, wechatSessionId } from './wechat-transcript';
 
 const roots: string[] = [];
 const vault = { getVaultKey: async () => Buffer.alloc(32, 67) };
@@ -162,4 +163,55 @@ it('coalesces concurrent reads, drains more pages, and never acknowledges an inv
   f.source.readTranscript.mockResolvedValueOnce({ version: 1, entries: [{ ...groupIncoming, scope: 'unbound' }], more: false });
   await expect(f.sync.sync()).rejects.toThrow();
   expect(f.source.acknowledgeTranscript).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])('uses the confirmed prefix of a prepared private reply across restart, full=%s', async full => {
+  const first = '先说这个已经确认的部分。', tail = '秘密测试后半句。', whole = first + ' ' + tail;
+  const terminalText = full ? whole : first;
+  const f = await fixture([{ ...outgoing, text: terminalText }]);
+  const session = await f.chat.createSession('owner assistant', 'normal');
+  const key = wechatLightweightMessageId(privateBinding, incoming.id, 'assistant');
+  await f.chat.addMessage({ sessionId: session.id, role: 'user', content: '虚构测试问题', status: 'complete', errorCode: null });
+  const message = await f.chat.addMessage({ sessionId: session.id, role: 'assistant', content: whole, errorCode: null, status: 'complete',
+    wechatDelivery: { key, status: 'pending', expected: whole } });
+  await f.chat.stampHostReply(message.id);
+  const modelHistory = (chat: ChatService) => selectAllowedHistory({ sessionId: session.id, destination: 'remote', memories: [], history: chat.listMessages(session.id) }).filter(item => item.role === 'assistant');
+  expect(modelHistory(f.chat)).toEqual([]);
+  await f.sync.sync();
+  const reopened = new ChatService(await f.reopen());
+  expect(modelHistory(reopened).map(item => item.content)).toEqual([terminalText]);
+  expect(reopened.listMessages(session.id).at(-1)?.wechatDelivery?.status).toBe(full ? 'complete' : 'partial');
+  expect(reopened.listSessions()).toHaveLength(1);
+  // An unacknowledged page replay must not duplicate the message or promote a partial receipt to full.
+  await f.sync.sync();
+  expect(f.chat.listMessages(session.id).filter(item => item.role === 'assistant')).toHaveLength(1);
+});
+
+it.each([true, false])('retains the expiry or exclusion when confirming a digest-context owner reply, full assistant=%s', async hasExpiry => {
+  const first = '这是实际送达的部分。', whole = first + ' 这是尚未送达的部分。';
+  const f = await fixture([{ ...outgoing, text: first, wechatDigest: true }]);
+  const session = await f.chat.createSession('owner assistant fixture', 'normal');
+  const key = wechatLightweightMessageId(privateBinding, incoming.id, 'assistant');
+  await f.chat.addMessage({ sessionId: session.id, role: 'user', content: '聊球', status: 'complete', errorCode: null });
+  const message = await f.chat.addMessage({ sessionId: session.id, role: 'assistant', content: whole, errorCode: null, status: 'complete',
+    wechatDelivery: { key, status: 'pending', expected: whole } });
+  await f.chat.stampHostReply(message.id);
+  if (hasExpiry) await f.repository.transaction(state => {
+    const trace = state.chatMessages.find(item => item.id === message.id)!.contextTrace!;
+    trace.wechatDigestUntil = new Date(Date.now() + 60_000).toISOString();
+    trace.scope = { kind: 'session', sessionId: session.id };
+  });
+  await f.sync.sync();
+  const history = f.chat.listMessages(session.id);
+  const reply = history.at(-1)!;
+  expect(reply.content).toBe(first);
+  expect(reply.wechatDelivery?.status).toBe('partial');
+  const allowed = (allowWeChatDigestContext: boolean) => selectAllowedHistory({ sessionId: session.id, destination: 'remote', history, memories: [], allowWeChatDigestContext })
+    .filter(item => item.role === 'assistant').map(item => item.content);
+  expect(allowed(false)).toEqual([]);
+  expect(allowed(true)).toEqual(hasExpiry ? [first] : []);
+  if (hasExpiry) {
+    reply.contextTrace!.wechatDigestUntil = new Date(Date.now() - 60_000).toISOString();
+    expect(allowed(true)).toEqual([]);
+  } else expect(reply.wechatDigest).toBe(true);
 });

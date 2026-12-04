@@ -416,6 +416,20 @@ class DbIntake:
     def request_friend(self, binding, limit=100):
         return self._request(limit, friend_binding=binding)[0]
 
+    def owner_caught_up(self, request, response):
+        """Read-only witness for a pending follow-on click. Never advance the listener's cursor."""
+        expected, _, selected = self._request(request["limit"])
+        if (request != expected or set(selected) != {self.owner.binding} or request.get("baseline")
+                or not isinstance(response, dict) or response.get("ok") is not True
+                or response.get("account_id") != self.account_id or response.get("has_more") is not False
+                or response.get("controls") or not isinstance(response.get("rows"), list)
+                or len(response["rows"]) > request["limit"]):
+            return False
+        inventory = _parse_cursors(response["cursors"], (self.owner.conversation_id,))
+        # The same validator used by intake rejects changed generations, replayed rows, and gaps.
+        self._rows(request, response, inventory, selected)
+        return all(row["sender_id"] == self.account_id for row in response["rows"])
+
     def apply(self, request, response):
         friend_binding = None
         if request.get("op") == "friend_poll":

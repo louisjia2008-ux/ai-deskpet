@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '../../shared';
-import { parseChatMemoryCommand } from './chat-memory-command';
+import { parseChatMemoryCommand, parseWeChatMemoryCommand } from './chat-memory-command';
 
 describe('explicit chat memory requests', () => {
   it.each([
@@ -61,4 +61,13 @@ describe('explicit chat memory requests', () => {
     expect(parseChatMemoryCommand('请记住：我喜欢茶', [previous])).toEqual({ kind: 'clarify', reason: 'context' });
     expect(parseChatMemoryCommand('请记住：我喜欢茶', [{ ...previous, content: '今天聊得很开心。' }])).toEqual({ kind: 'save', text: '我喜欢茶' });
   });
+});
+
+it('uses only the final explicit memory instruction in an owner WeChat burst', () => {
+  const remember = (text: string) => parseWeChatMemoryCommand(text, []);
+  expect(remember('记住我喜欢红色\n等等，改成蓝色')).toEqual({ kind: 'clarify', reason: 'content' });
+  expect(remember('记住我喜欢红色\n等等，改成蓝色\n请记住我喜欢靛蓝色')).toEqual({ kind: 'save', text: '我喜欢靛蓝色' });
+  expect(remember('记住我喜欢红色\n等等，不用记了')).toEqual({ kind: 'cancelled' });
+  expect(remember('请记住：我希望回答简洁\n先给结论，再给原因。')).toEqual({ kind: 'save', text: '我希望回答简洁\n先给结论，再给原因。' });
+  expect(remember('帮我写一篇关于如何记住名字的文章\n等等，改成口头报告')).toBeNull();
 });

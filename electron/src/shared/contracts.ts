@@ -196,6 +196,8 @@ export interface ChatMessage {
   errorCode: string | null;
   wechatSender?: string | undefined;
   companionSource?: 'desktop' | 'qq' | 'wechat' | 'telegram' | undefined;
+  /** Prepared WeChat output is not conversation history until the listener confirms its visible prefix. */
+  wechatDelivery?: { key: string; status: 'pending' | 'partial' | 'complete'; expected?: string | undefined; generated?: string | undefined } | undefined;
   /** A delivered summary in the local-only WeChat transcript mirror. */
   wechatDigest?: true | undefined;
   /** Read-only WeChat friend transcript excluded from the owner's memory and context. */

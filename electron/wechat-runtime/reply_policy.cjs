@@ -17,13 +17,69 @@ const requestedHelp = /(?:能|可不可以|可以|请|麻烦|想让|想请|希�
 const inventedSchedule = /(?:[零一二两三四五六七八九十\d]{1,3}(?:点(?:钟|半)?|[:：]\d{2})|(?:明天|后天|下周).{0,8}(?:会有|要上|会去|记得|一定))/gu;
 const physicalTogether = /(?:咱们|我们|我陪你|我跟你)(?:就|也|再|都|来|可以|要)?(?:一起|一块儿?)?(?:去学校|到校|到学校|上课|上学|去公司|回家|吃冰淇淋|下课)/u;
 
+const maximumOwnerTurnLength = 8_000;
+// Intake verifies each original message before joining a turn with line feeds.
+function validOwnerTurn(text) {
+  return typeof text === 'string' && Boolean(text.trim()) && !/\p{Cs}/u.test(text)
+    && [...text].length <= maximumOwnerTurnLength
+    && text.split('\n').every(line => [...line].length <= 1_000);
+}
+
 function stripCompanionMention(text, name, bare = false) {
   const escaped = escapeRegExp(companionName(name));
   const withoutAt = text.replace(new RegExp('^@' + escaped + '[，,：:\\s]+', 'u'), '');
   return bare ? withoutAt.replace(new RegExp('^' + escaped + '[，,：:\\s]*(?=\\S)', 'u'), '') : withoutAt;
 }
 
-function plainReply(text, incoming, name, options = {}) {
+const ownerTurnGuidance = '主人可能连续发了几句。同一条来信中的换行按收到的先后排列；补充一起考虑，明确的纠正以最后说的为准。';
+const ownerBubbleGuidance = '像私聊一样回复。短答一句就好；自然换个意思时另起一行，整轮最多三个短气泡。不要为了凑条数拆开一句话、链接或数字，也不加气泡编号。';
+
+function segmentedOwnerReply(input) {
+  return input.target === 'private' && input.split === true && !input.quote
+    && !input.text.includes('这条会用微信语音条回复');
+}
+
+/** Boundaries only: the validated, potentially truncated text is the sole source of outgoing characters. */
+function replyParts(reply, lines = []) {
+  const chars = [...reply].length;
+  if (chars < 14) return [reply];
+  const lineCuts = [];
+  let cursor = 0;
+  for (const line of lines) {
+    const value = line.trim();
+    if (!value) continue;
+    while (reply[cursor] === ' ') cursor++;
+    if (!reply.startsWith(value, cursor)) break;
+    cursor += value.length;
+    if (cursor < reply.length) lineCuts.push(cursor);
+  }
+  // Existing punctuation inside a URL remains part of that URL.
+  const urls = [...reply.matchAll(/https?:\/\/[^\s<>「」“”]+/giu)];
+  const canCut = index => !urls.some(hit => index > hit.index && index < hit.index + hit[0].length)
+    && [...reply.slice(0, index).trim()].length >= 4 && [...reply.slice(index).trim()].length >= 4;
+  let cuts = lineCuts.filter(canCut);
+  if (!cuts.length && chars >= 32) {
+    cuts = [...reply.matchAll(/(?:[。！？!?；;]+[”’」』）)]*|\.(?=\s))/gu)]
+      .map(match => match.index + match[0].length).filter(canCut);
+  }
+  if (!cuts.length) return [reply];
+  const maxParts = lineCuts.length > 0 || chars >= 90 ? 3 : 2;
+  const count = Math.min(cuts.length + 1, maxParts);
+  const output = [];
+  let previous = 0;
+  for (let i = 1; i < count; i++) {
+    const target = reply.length * i / count;
+    const usable = cuts.filter(index => index > previous && [...reply.slice(previous, index).trim()].length >= 4);
+    if (!usable.length) break;
+    const boundary = usable.reduce((best, index) => Math.abs(index - target) < Math.abs(best - target) ? index : best);
+    output.push(reply.slice(previous, boundary).trim());
+    previous = boundary;
+  }
+  output.push(reply.slice(previous).trim());
+  return output;
+}
+
+function plainReplyPlan(text, incoming, name, options = {}) {
   const stage = stageDirection(name);
   const visible = text.trim().replace(leadingMood, '').replace(bracketedDirection,
     (match, bracket, emphasis) => stage.test((bracket ?? emphasis).trim()) ? '' : match).trim();
@@ -45,6 +101,11 @@ function plainReply(text, incoming, name, options = {}) {
     || (promptDiscussion.test(reply) && !promptDiscussion.test(incoming)) || (unsolicitedOffer.test(reply) && !requestedHelp.test(incoming))
     || (options.chinese !== false && (reply.match(/\p{Script=Han}/gu)?.length ?? 0) < (reply.match(/[a-z]/giu)?.length ?? 0))
     || ([...incoming].length >= 6 && reply.includes(incoming))) return null;
-  return reply;
+  const parts = options.split ? replyParts(reply, explanation < 0 ? lines : lines.slice(0, explanation)) : undefined;
+  return { reply, ...(parts ? { parts } : {}) };
 }
-module.exports = { companionName, escapeRegExp, plainReply, stripCompanionMention };
+function plainReply(text, incoming, name, options = {}) {
+  return plainReplyPlan(text, incoming, name, options)?.reply ?? null;
+}
+module.exports = { companionName, escapeRegExp, plainReply, plainReplyPlan, replyParts, segmentedOwnerReply,
+  ownerTurnGuidance, ownerBubbleGuidance, stripCompanionMention, maximumOwnerTurnLength, validOwnerTurn };

@@ -20,7 +20,7 @@ from wechat_db_intake import DbIntake, DbScope
 from wechat_reply_settings import read_cloud_route
 import wechat_voice_send
 import wechat_voice_synthesis
-from wechat_state import WeChatState, digest_day_end
+from wechat_state import OWNER_QUIET_SECONDS, WeChatState, digest_day_end
 
 
 class OwnerDeliveryTest(unittest.TestCase):
@@ -234,7 +234,9 @@ class OwnerDeliveryTest(unittest.TestCase):
                 poll(local_id, [{'conversation_id': sender, 'sender_id': sender, 'database': shard,
                     'local_id': local_id, 'server_id': str(local_id), 'created_at': local_id, 'type': 1,
                     'body': text, 'native_mention_self': False, 'mention_ids': []}])
-                return state.pending(self.binding)[0]
+                event, = state.pending(self.binding)
+                return state.settle_owner_input(self.binding, event.id, listener.ordinary_owner_fragment,
+                                                now=event.observation['owner_arrived_at'] + OWNER_QUIET_SECONDS)
 
             def authorize(event, text, history):
                 request = {'target': 'private', 'groupId': None, 'binding': self.binding,
@@ -321,8 +323,8 @@ class OwnerDeliveryTest(unittest.TestCase):
         def apply_messages(state, ids, at):
             intake = self.intake(state)
             rows = [{"conversation_id": "fixture_owner", "sender_id": "fixture_owner", "local_id": i,
-                     "server_id": str(i), "database": "message_0.db", "created_at": at, "type": 1,
-                     "native_mention_self": False, "mention_ids": [], "body": "好"} for i in ids]
+                     "server_id": str(i), "database": "message_0.db", "created_at": at + n * (OWNER_QUIET_SECONDS + 1), "type": 1,
+                     "native_mention_self": False, "mention_ids": [], "body": "好"} for n, i in enumerate(ids)]
             intake.apply(intake.request(), {"ok": True, "account_id": "fixture_bot", "rows": rows, "has_more": False,
                 "cursors": {"message_0.db/fixture_owner": {"generation": "1" * 32, "local_id": max(ids, default=0)}}})
             return state.pending(self.binding)
@@ -348,6 +350,8 @@ class OwnerDeliveryTest(unittest.TestCase):
             self.assertEqual(moments.send_preview(self.settings, self.root, self.db, preview_request), 'sent')
 
         def context(state, event, **changes):
+            state.settle_owner_input(self.binding, event.id, listener.ordinary_owner_fragment,
+                                     now=event.observation['owner_arrived_at'] + OWNER_QUIET_SECONDS)
             asked, text, _ = listener.reply_texts(event, 'private')
             self.assertEqual(asked, '好')
             request = {'target': 'private', 'groupId': None, 'binding': self.binding, 'eventId': event.id,

@@ -39,7 +39,10 @@ export const ChatReply = ({ message, progress, animate, t, onReveal }: {
       : current.phase === 'responding' ? 'chat.progress.responding' : 'chat.progress.thinking';
   useLayoutEffect(() => { onReveal(); }, [revealed.text, key, onReveal]);
   return <>
+    {message.status === 'complete' && message.wechatDelivery && message.wechatDelivery.status !== 'complete' &&
+      <p className="muted">{t(message.wechatDelivery.status === 'partial' ? 'chat.wechatDeliveryPartial' : 'chat.wechatDeliveryPending')}</p>}
     {key === undefined ? null : <p role="status" className="chat-waiting" data-phase={current?.phase === 'tool' ? current.toolId : current?.phase}><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>{t(key)}</p>}
+    {message.wechatDelivery?.generated && <details><summary>{t('chat.wechatGeneratedText')}</summary><ChatMarkdown text={message.wechatDelivery.generated} /></details>}
     {message.status === 'complete' && !revealed.pending ? <ReplyBubbles message={message} /> : revealed.text.length === 0 ? null : <ChatMarkdown text={revealed.text} revealing={revealed.pending} />}
   </>;
 };

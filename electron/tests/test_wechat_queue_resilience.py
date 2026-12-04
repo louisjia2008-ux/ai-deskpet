@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wechat-runtime"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import wechat_listener as listener
+import wechat_state as ledger
 from test_wechat_db_intake import ACCOUNT, ALL, CONTACT, FINGERPRINT, GROUP, OWNER, ROOM, poll, row
 from wechat_db_intake import DbIntake, DbScope
 from wechat_state import WeChatState
@@ -141,6 +142,7 @@ class QueueGuardTest(unittest.TestCase):
         ui = listener.ui
         (self.root / 'owner.json').touch(mode=0o600)
         polls = 0
+        clock = [time.time()]
         replies = []
         message = 'fixture message received during the owner operation'
         waiting = threading.Event()
@@ -188,6 +190,9 @@ class QueueGuardTest(unittest.TestCase):
 
             def next_poll(_delay):
                 if polls == 1:
+                    self.assertEqual(self.state.pending(OWNER)[0].status, 'pending')
+                    clock[0] += ledger.OWNER_QUIET_SECONDS
+                elif polls == 2:
                     event, = self.state.pending(OWNER)
                     self.assertEqual(event.status, 'prepared')
                     self.assertEqual(event.observation['text'], message)
@@ -203,8 +208,9 @@ class QueueGuardTest(unittest.TestCase):
             stack.enter_context(patch.object(listener, 'observe_database', side_effect=observe))
             stack.enter_context(patch.object(listener, 'deliver', side_effect=deliver))
             stack.enter_context(patch.object(listener.FriendReplyLane, 'step', return_value=None))
+            stack.enter_context(patch.object(ledger, 'time', SimpleNamespace(time=lambda: clock[0])))
             stack.enter_context(patch.object(listener, 'time',
-                                            SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=next_poll)))
+                                            SimpleNamespace(time=lambda: clock[0], monotonic=time.monotonic, sleep=next_poll)))
             status = stack.enter_context(patch.object(listener, 'write_status'))
             try:
                 self.assertTrue(waiting.wait(2))
@@ -217,8 +223,8 @@ class QueueGuardTest(unittest.TestCase):
         self.assertEqual(self.state.pending(OWNER), ())
         self.assertEqual(self.state.history(OWNER, owner=True)[-2]['text'], message)
         self.assertFalse(self.state.dropped_since(0))
-        self.assertEqual([call.args[1] for call in status.call_args_list], ['running', 'running'])
-        self.assertEqual([call.kwargs['pending'] for call in status.call_args_list], [1, 0])
+        self.assertEqual([call.args[1] for call in status.call_args_list], ['running'] * 3)
+        self.assertEqual([call.kwargs['pending'] for call in status.call_args_list], [1, 1, 0])
 
 
 class ConversationIsolationTest(unittest.TestCase):

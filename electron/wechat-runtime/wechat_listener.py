@@ -21,6 +21,7 @@ import uuid
 from PIL import Image
 
 import vm_console as ui
+from wechat_bubbles import owner_reply_parts, part_ends
 from wechat_db_channel import DatabaseReader, DatabaseUnavailable
 from wechat_db_guest import digest_group_id
 from wechat_db_intake import DbIntake, DbScope
@@ -40,6 +41,7 @@ from wechat_group_policy import (
 from wechat_messages import COLORS, MessageSnapshot, VisibleMessage, bubble_boxes, key, native_group_mention, new_messages, select_quote, share_vertical_shift
 from wechat_moments import prune_failure_screenshots
 from wechat_replies import (
+    ARTICLE_ACTIONS, ARTICLE_COLLECTION_COMMAND, INBOX_ACTIONS, INBOX_ARGUMENT_COMMAND, article_question,
     CLOUD_REQUEST_LIMIT, DeskPet, ReplyRejected, ReplyYielded, article_reply_plan, clean_prepared_reply, cloud_reply_plan, cloud_request_from_bytes, local_reply_context, log,
     ephemeral_owner_reply, knowledge_reply_current, owner_command_candidate, owner_command_plan, read_tool_candidate, read_tool_plan, reply_bubbles, report_local_reply, rich_reply_plan, select_reply_sticker, sticker_mode,
     sticker_command, thread_snapshot,
@@ -942,7 +944,7 @@ def reply_route_matches(runtime, target, settings, presentation, *, binding=None
         runtime, binding, presentation["knowledgeReplyToken"]
     )):
         return False
-    if presentation.get("queueControl") is True:
+    if presentation.get("queueControl") is True or presentation.get("ownerInputNotice") is True:
         return (target == "private" and binding is not None
                 and private_binding_key(settings, owner_record(settings, runtime)) == binding)
     if presentation.get("richReply") is True or presentation.get("stickerMode") in {"auto", "favorites", "library"}:
@@ -1145,6 +1147,34 @@ def group_address(sender):
     return f"@{name} " if name and len(name) <= 40 and name.isprintable() else ""
 
 
+class OwnerReplyInterrupted(ui.TestError):
+    """A suffix has not crossed its click boundary and can be withdrawn."""
+
+
+def owner_bubble_can_continue(state, event, settings, path, runtime, previous):
+    through = (event.observation.get("owner_burst") or {}).get("through", event.sequence)
+    if state.owner_input_after(event.binding, through):
+        return False
+    if not event.observation.get("database"):
+        # Legacy visual intake: only a visible, unambiguous outgoing anchor proves the suffix is current.
+        messages = ui.conversation_messages(settings, path, "private")
+        anchors = [index for index, row in enumerate(messages) if row.direction == "outgoing" and key(row.text) == key(previous)]
+        return len(anchors) == 1 and not any(row.direction == "incoming" for row in messages[anchors[0] + 1:])
+    # The normal intake loop shares this worker. Peek at the enrolled owner's cursor while the UI
+    # lock is held. Leave it untouched so input (including voice) is admitted exactly once by intake.
+    try:
+        reader = DatabaseReader()
+        intake, _ = database_intake(state, settings, runtime, {}, {"private": event.binding})
+        if intake is None:
+            return False
+        request = intake.request(limit=60)
+        if request.get("baseline"):
+            return False
+        return intake.owner_caught_up(request, reader.read(request))
+    except (DatabaseUnavailable, StateConflict, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def deliver(state, binding, target, event, settings, path, runtime, *, base_settings=None, report_failure=None):
     if is_paused(runtime):
         return "paused"
@@ -1153,6 +1183,7 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
     with policy_guard, ui.vm_operation():
         observation = event.observation.copy()
         database = observation.pop("database", None)
+        observation.pop("owner_burst", None)
         visual_text = observation.pop("visual_text", None)
         native_scheduled = (target == "private" and (visual_text is not None or database is not None)
                             and PRIVATE_SCHEDULED_COMMAND.match(observation["text"]) is not None)
@@ -1182,12 +1213,17 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             verify_owner(settings, path, runtime)
         attempted = False
         receipt_proof = {}
+        confirmed_end = 0
+        previous_bubble = None
+        current_click = False
 
-        def send_receipt_options(*, final=True):
+        def send_receipt_options(*, final=True, bubble_end=None):
             # Reset between parts and preflight-only fallbacks. Persist the new
             # proof only at its own click boundary.
             receipt_proof.clear()
             receipt_proof.update(version=1, final=final)
+            if bubble_end is not None:
+                receipt_proof["bubble_end"] = bubble_end
 
             def remember_database(request):
                 receipt_proof["database_request"] = request
@@ -1201,7 +1237,12 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             return options
 
         def before_send():
-            nonlocal attempted
+            nonlocal attempted, current_click
+            if previous_bubble is not None:
+                if not read_reply_settings(runtime)["split"]:
+                    raise OwnerReplyInterrupted("已关闭分段，剩余气泡未发。")
+                if not owner_bubble_can_continue(state, event, base_settings, path, runtime, previous_bubble):
+                    raise OwnerReplyInterrupted("主人可能已有新消息，本条未发。")
             if is_paused(runtime):
                 raise ui.TestError("监听已暂停。", code="send_policy_changed")
             if not reply_route_matches(runtime, target, settings, presentation, binding=binding):
@@ -1209,9 +1250,10 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             if database is not None and not database_event_allowed(state, base_settings, runtime, event):
                 raise ui.DiagnosticTestError("数据库消息已无法核对，未发送。", code="send_policy_changed")
             if attempted:
-                return state.update_attempt_proof(event.id, receipt_proof)
-            attempted = state.mark_attempted(event.id, receipt_proof=receipt_proof)
-            return attempted
+                current_click = state.update_attempt_proof(event.id, receipt_proof)
+            else:
+                attempted = current_click = state.mark_attempted(event.id, receipt_proof=receipt_proof)
+            return current_click
 
         try:
             if target == "group":
@@ -1319,9 +1361,13 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                             quote=reference, before_send=before_send, receipt=lambda: state.mark_sent(event.id),
                             **send_receipt_options(), **evidence)
                 return "ready"
-            chunks = reply_bubbles(event.reply, presentation.get("split") is True and preferences["split"])
+            split = presentation.get("split") is True and preferences["split"]
+            owner_chat = target == "private" and presentation.get("ownerChatBubbles") is True
+            chunks = (owner_reply_parts(event.reply, presentation.get("parts")) if split and owner_chat
+                      else reply_bubbles(event.reply, split))
             sticker_png = prepared_sticker(runtime, event, presentation, preferences)
             has_sticker = sticker_png is not None
+            ends = part_ends(event.reply, chunks) if split and owner_chat and (len(chunks) > 1 or has_sticker) else None
 
             def before_send_snapshot(messages):
                 if original is None:
@@ -1339,6 +1385,12 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                     receipt_proof.update(proof)
 
             for index, text in enumerate(chunks):
+                current_click = False
+                if ends and index:
+                    previous_bubble = chunks[index - 1]
+                    # Keep the owner's new input ahead of an optional follow-on bubble.
+                    if state.owner_input_after(binding, (event.observation.get("owner_burst") or {}).get("through", event.sequence)):
+                        raise OwnerReplyInterrupted("主人已发来新消息。")
                 if index and target == "group":
                     verify_group(settings, path, runtime, active=True)
                 final_text = index == len(chunks) - 1
@@ -1352,9 +1404,14 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                         evidence["before_send_snapshot"] = before_send_snapshot
                     if native_scheduled and len(chunks) == 1 and not has_sticker:
                         evidence["native_private_receipt"] = True
-                receipt = (lambda: state.mark_sent(event.id)) if final_text and not has_sticker else None
+                def receipt():
+                    if final_text and not has_sticker:
+                        return state.mark_sent(event.id)
+                    if ends is not None:
+                        return state.confirm_bubble_part(event.id, ends[index])
+                    return True
                 quoted = reference if index == 0 else None
-                text_receipt = send_receipt_options(final=final_text and not has_sticker)
+                text_receipt = send_receipt_options(final=final_text and not has_sticker, bubble_end=ends[index] if ends else None)
                 try:
                     ui.run_test("send", target, (addressed if index == 0 and quoted is None else "") + text,
                                 settings, path, quote=quoted, before_send=before_send, receipt=receipt,
@@ -1370,6 +1427,11 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                     verify_group(settings, path, runtime, active=True)
                     ui.run_test("send", target, addressed + text, settings, path, before_send=before_send, receipt=receipt,
                                 **send_receipt_options(final=final_text and not has_sticker))
+                if ends:
+                    confirmed_end = ends[index]
+            if ends:
+                current_click = False
+                previous_bubble = chunks[-1]
             if has_sticker:
                 if target == "group":
                     verify_group(settings, path, runtime, active=True)
@@ -1387,7 +1449,13 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
 
                 ui.run_sticker(target, settings, path, sticker_png, before_send=before_sticker,
                                receipt=lambda: state.mark_sent(event.id), **send_receipt_options())
+        except OwnerReplyInterrupted:
+            if not state.finish_bubble_prefix(event.id, "attempted"):
+                raise StateConflict("Confirmed bubble prefix changed.")
+            return "ready"
         except ReplyRouteChanged as error:
+            if confirmed_end and not current_click and state.finish_bubble_prefix(event.id, "attempted"):
+                return "ready"
             if attempted:
                 if report_failure is not None:
                     report_failure(error)
@@ -1398,6 +1466,8 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             if report_failure is not None:
                 report_failure(error)
             log_failure("send_check_waiting", error, f"{target}_send")
+            if confirmed_end and (not current_click or isinstance(error, ui.SendWindowChanged)) and state.finish_bubble_prefix(event.id, "attempted"):
+                return "ready"
             if attempted and isinstance(error, ui.SendWindowChanged):
                 # The click guard explicitly denied this part.
                 state.update_attempt_proof(event.id, {})
@@ -1407,6 +1477,8 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             if report_failure is not None:
                 report_failure(error)
             log_failure("send_check_waiting", error, f"{target}_send")
+            if confirmed_end and not current_click and state.finish_bubble_prefix(event.id, "attempted"):
+                return "ready"
             if attempted:
                 state.mark_uncertain(event.id)
                 return "send_uncertain"
@@ -1558,6 +1630,8 @@ def drop_expired(state, binding, target, queue, now=None):
         if event.status != "pending" and not (social and event.status == "prepared"):
             break
         created = ((event.observation or {}).get("database") or {}).get("created_at")
+        if target == "private" and (burst := (event.observation or {}).get("owner_burst")):
+            created = burst["lastSourceAt"]
         if type(created) is not int:
             break
         age = now - created
@@ -1592,10 +1666,33 @@ def skipped_summary(state, now=None):
     return len(skipped), (skipped[0][1] if skipped else None), sorted({kind for kind, _ in skipped})[:12]
 
 
+def ordinary_owner_fragment(observation):
+    if not isinstance(observation, dict):
+        return False
+    db = observation.get("database") or {}
+    if (db.get("target") != "private" or db.get("type") != 1 or observation.get("direction") != "incoming"
+            or not db.get("sender_id") or db["sender_id"] != db.get("conversation_id") or db["sender_id"] == db.get("account_id")
+            or any(key in observation for key in ("article", "rich", "quote", "voice", "forwardCommand"))):
+        return False
+    text = unicodedata.normalize("NFKC", observation["text"]).strip()
+    return not (text.startswith("/") or ephemeral_owner_reply(text) or text in ARTICLE_ACTIONS or text in INBOX_ACTIONS
+                or INBOX_ARGUMENT_COMMAND.fullmatch(text) or ARTICLE_COLLECTION_COMMAND.fullmatch(text) or article_question(text))
+
+
+def burst_notice(observation):
+    burst = observation.get("owner_burst") or {}
+    if burst.get("overflow"):
+        return "这几条合起来超过了我一次能处理的长度。我先停在这里，请把最后确定的要求分成几个独立任务发给我。"
+    return None
+
+
 def reply_texts(event, target):
     """What the reply services may be sent for an event: the request without a /voice command, and
     the text the reply model reads, told when the answer will be spoken. Authorisation accepts only these."""
     text = event.observation["text"]
+    burst = event.observation.get("owner_burst")
+    if target == "private" and burst and burst["count"] > 1:
+        return burst["text"], burst["text"], False
     if "rich" in event.observation and chat_quote_excerpt(event.observation) is None:
         return text, text, False
     heard = (event.observation.get("voice") or {}).get("heard") is True
@@ -1671,8 +1768,16 @@ def database_send_matches(event, proof, pin, reader):
                 return False
         elif kind not in ("image", "sticker") or kind != visual.get("kind"):
             return False
-    elif request.get("kind") != "text" or request.get("text") != event.reply:
-        return False
+    else:
+        expected = event.reply
+        if type(proof.get("bubble_end")) is int:
+            start = (event.observation or {}).get("confirmed_text_end", 0)
+            end = proof["bubble_end"]
+            if type(start) is not int or not 0 <= start < end <= len(event.reply):
+                return False
+            expected = event.reply[start:end].strip()
+        if request.get("kind") != "text" or request.get("text") != expected:
+            return False
     try:
         receipt = reader.read(request)
         return receipt.get("account_id") == pin.account_id and receipt.get("status") == "confirmed"
@@ -1698,6 +1803,10 @@ def reconcile_conversation_sends(state, settings, path, runtime, groups, binding
             if source is not None and (not isinstance(source, dict) or binding not in scopes
                     or pin is None or pin.retired or pin.target != target
                     or source.get("account_id") != pin.account_id or source.get("conversation_id") != pin.conversation_id):
+                continue
+            if (type(proof.get("bubble_end")) is int and proof["bubble_end"] > 0
+                    and observation.get("confirmed_text_end") == proof["bubble_end"]
+                    and state.finish_bubble_prefix(event.id, "uncertain")):
                 continue
             pending.append((event, proof))
         if not pending or is_paused(runtime):
@@ -1731,7 +1840,9 @@ def reconcile_conversation_sends(state, settings, path, runtime, groups, binding
             if event.id not in visual_matches and not database_send_matches(event, proof, pin, reader):
                 continue
             if proof.get("final") is False:
-                if state.give_up(event.id, "partial_delivery"):
+                if type(proof.get("bubble_end")) is int and state.finish_bubble_prefix(event.id, "uncertain", witnessed=True):
+                    log("delivery", target=target, outcome="partial_reconciled")
+                elif state.give_up(event.id, "partial_delivery"):
                     log("delivery", target=target, outcome="partial_reconciled")
             elif state.reconcile_sent(event.id):
                 log("delivery", target=target, outcome="receipt_reconciled")
@@ -1747,6 +1858,7 @@ def observe_database(state, settings, path, runtime, groups, bindings, reader):
                 response = reader.read(request)
                 hear_owner_voices(request, response, reader, settings)
                 result = intake.apply(request, response)
+                state.owner_poll_has_more = response["has_more"]
                 for entry, binding in bindings.items():
                     if binding in result.statuses:
                         statuses[entry] = result.statuses[binding]
@@ -1848,6 +1960,12 @@ def authorize_cloud_request(state, settings, runtime, request):
     if not queue:
         return None
     event = queue[0]
+    burst = event.observation.get("owner_burst") or {}
+    if (ordinary_owner_fragment(event.observation) and "owner_arrived_at" in event.observation and not burst.get("sealed")
+            or burst and (not burst.get("sealed") or burst_notice(event.observation))):
+        return None
+    if burst.get("count", 1) > 1 and any(request.get(key) for key in ("ownerCommand", "readTool", "stickerSelection")):
+        return None
     local = request.get("contextOnly") is True
     command = request.get("ownerCommand") is True
     read_tool = request.get("readTool") is True
@@ -1860,7 +1978,8 @@ def authorize_cloud_request(state, settings, runtime, request):
     if daily_digests is not None and (target != 'private' or local or command or read_tool or sticker
             or article is not None or rich is not None or daily_digests != state.daily_digest_context(binding)):
         return None
-    if (event.status != "pending" or event.id != request["eventId"] or request["text"] not in reply_texts(event, target)[:2]
+    asked, model_text, voice_requested = reply_texts(event, target)
+    if (event.status != "pending" or event.id != request["eventId"] or request["text"] not in (asked, model_text)
             or article != event.observation.get("article")
             or rich != (event.observation.get("rich") if quote is None else None)
             or request.get("quote") != expected_quote
@@ -1886,7 +2005,8 @@ def authorize_cloud_request(state, settings, runtime, request):
             return None
         return "rich"
     preferences = read_reply_settings(runtime)
-    if any(preferences[key] != request[key] for key in ("split", "stickers")):
+    if (preferences["stickers"] != request["stickers"] or
+            (preferences["split"] != request["split"] and not (voice_requested and request["split"] is False))):
         return None
     if article is not None:
         return "article" if target == "private" and "database" in event.observation and not request["history"] else None
@@ -1907,6 +2027,9 @@ def authorize_moment_answer(state, settings, runtime, request, draft_id):
     if not route or not re.fullmatch(r"[a-f0-9]{64}", route):
         return None
     event = state.pending(request["binding"])[0]
+    if (event.observation.get("owner_burst") or {}).get("count", 1) > 1:
+        # A joined conversation is not a standalone confirmation, even when a fragment says "发吧".
+        return None
     return state.moment_answer_context(request["binding"], draft_id, event)
 
 
@@ -1914,6 +2037,8 @@ def owner_turn_waiting(state, binding):
     queue = state.pending(binding)
     if any(database_queue_command(event.observation or {}) for event in queue):
         return True
+    if len(queue) == 1 and (queue[0].observation.get("owner_burst") or {}).get("hold"):
+        return False
     return bool(queue) and not state.queue_paused(binding) and not state.uncertain(binding)
 
 
@@ -2069,6 +2194,11 @@ def run(state, settings, path, runtime, *, state_path=None):
                         if not queue:
                             continue
                         event = queue[0]
+                        if target == "private" and event.status == "pending" and ordinary_owner_fragment(event.observation):
+                            event = state.settle_owner_input(binding, event.id, ordinary_owner_fragment,
+                                backlog=statuses[entry] == "queue_full" or getattr(state, "owner_poll_has_more", False))
+                            if event is None:
+                                continue
                         head = event.id
                         if "database" not in event.observation or not database_event_allowed(state, settings, runtime, event):
                             if target == "group" and "group_social_trigger" in event.observation:
@@ -2082,6 +2212,11 @@ def run(state, settings, path, runtime, *, state_path=None):
                         quote = chat_quote_excerpt(event.observation)
                         rich = event.observation.get("rich") if quote is None else None
                         asked, model_text, voice_requested = reply_texts(event, target)
+                        burst = event.observation.get("owner_burst") or {}
+                        if event.status == "pending" and (notice := burst_notice(event.observation)):
+                            if not state.prepare(event.id, notice, presentation={"ownerInputNotice": True, "ephemeralReply": True}):
+                                raise StateConflict("The owner input changed while preparing its notice.")
+                            event = state.pending(binding)[0]
                         if target == "group":
                             outcome, _ = event_group_policy(runtime, active_settings, event.observation)
                             if outcome != "ready":
@@ -2137,14 +2272,14 @@ def run(state, settings, path, runtime, *, state_path=None):
                         if event.status == "pending":
                             route = ({"cloudRoute": fingerprint} if fingerprint is not None
                                      else {"localModel": preferences["model"]})
-                            candidate_command = (target == "private" and not voice_requested
+                            candidate_command = (target == "private" and not voice_requested and burst.get("count", 1) == 1
                                                  and owner_command_candidate(event.observation["text"]))
                             try:
                                 owner = target == "private"
                                 history = state.history(binding, for_cloud=fingerprint is not None, owner=owner)
                                 request = {"target": target, "groupId": group_id, "binding": binding,
                                            "eventId": event.id, "text": asked, "history": history,
-                                           "split": preferences["split"], "stickers": preferences["stickers"],
+                                           "split": preferences["split"] and not voice_requested, "stickers": preferences["stickers"],
                                            **group_speaker(state, settings, bindings, target, event.observation)}
                                 context = None
                                 plan = None
@@ -2175,7 +2310,8 @@ def run(state, settings, path, runtime, *, state_path=None):
                                         model = DeskPet()
                                     context_request = {**request, **({"quote": quote} if quote is not None else {})}
                                     context = local_reply_context(runtime, context_request, preferences["model"])
-                                    model_input = {**preferences, **reference_context, **({"context": context} if context else {})}
+                                    model_input = {**preferences, "split": request["split"], **reference_context,
+                                                   **({"context": context} if context else {})}
                                     plan = model.reply_plan(event.id, target, model_text, history, model_input)
                                     local_result_request = context_request
                                 elif plan is None:
@@ -2199,8 +2335,15 @@ def run(state, settings, path, runtime, *, state_path=None):
                                                    else "cloud_model_unavailable" if fingerprint is not None else "model_unavailable")
                                 log("delivery", target=target, outcome=statuses[entry])
                                 continue
-                            presentation = {"split": preferences["split"] and not command and not plan.get("assistant"),
+                            owner_chat = (target == "private" and not command and not voice_requested and not quote
+                                          and not event.observation.get("rich") and not plan.get("knowledgeReplyToken")
+                                          and (not plan.get("assistant") or "parts" in plan))
+                            presentation = {"split": preferences["split"] and not command and (owner_chat if owner else not plan.get("assistant")),
                                             "sticker": preferences["stickers"] and plan["sticker"], **route}
+                            if owner_chat and preferences["split"]:
+                                presentation["ownerChatBubbles"] = True
+                                if "parts" in plan:
+                                    presentation["parts"] = plan["parts"]
                             if "group_social_trigger" in event.observation:
                                 presentation.update(split=False, sticker=False)
                             if voice_requested:

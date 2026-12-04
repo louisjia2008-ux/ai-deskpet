@@ -11,7 +11,6 @@ const defaultModel = 'qwen3.5:0.8b';
 const modelName = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/u;
 const replyTimeoutMs = 55_000;
 const maximumInputLength = 500;
-const maximumOwnerInputLength = 1_000;
 const publicHistoryEntries = 6;
 const ownerHistoryEntries = 16;
 const maximumHistoryCharacters = 6_000;
@@ -19,7 +18,7 @@ const maximumRequestBytes = 131_072;
 const maximumIdentityFrameLength = 12_000;
 const maximumChatInputLength = 32_000;
 const moods = ['happy', 'affection', 'shy', 'sad', 'curious', 'surprised', 'pout', 'angry', 'tired'];
-const { companionName, plainReply, stripCompanionMention } = require('./reply_policy.cjs');
+const { companionName, plainReply, plainReplyPlan, segmentedOwnerReply, ownerTurnGuidance, ownerBubbleGuidance, stripCompanionMention, validOwnerTurn } = require('./reply_policy.cjs');
 const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'].filter(key => process.env[key]).map(key => [key, process.env[key]]));
 
 function output(payload) {
@@ -45,7 +44,8 @@ function requestFromLine(line) {
 
   const owner = value.target === 'private';
   const quote = value.quote;
-  if (!validMessageText(value.text, owner && quote === undefined ? maximumOwnerInputLength : maximumInputLength)) throw new Error('request.invalid');
+  const textFits = owner && quote === undefined ? validOwnerTurn(value.text) : validMessageText(value.text);
+  if (!textFits) throw new Error('request.invalid');
   if (quote !== undefined && (typeof quote !== 'string' || !quote.startsWith('引用：') || quote.length <= 3
       || quote.length > 203 || quote.trim() !== quote || /[\p{C}\p{Zl}\p{Zp}]/u.test(quote))) throw new Error('request.invalid');
   const dailyDigests = value.dailyDigests;
@@ -58,7 +58,7 @@ function requestFromLine(line) {
   if (!Array.isArray(history) || history.length > (owner ? ownerHistoryEntries : publicHistoryEntries) || history.some(entry =>
     !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).length !== 2
     || !['user', 'assistant'].includes(entry.role)
-    || !validMessageText(entry.text, owner && entry.role === 'user' ? maximumOwnerInputLength : maximumInputLength)
+    || !(owner && entry.role === 'user' ? validOwnerTurn(entry.text) : validMessageText(entry.text))
   ) || history.reduce((characters, entry) => characters + [...entry.text].length, 0) > maximumHistoryCharacters) {
     throw new Error('request.invalidHistory');
   }
@@ -225,7 +225,8 @@ function formatReplyPrompt(input, incoming) {
   return [
     ...(input.target !== 'private' && persona ? [persona] : []),
     '这条回复会发到微信。用自然、简短的中文接住对方最新的话。',
-    input.split ? '可用两句简短的话，每句单独表达一个意思。' : '只写一句短句。',
+    ...(input.target === 'private' ? [ownerTurnGuidance] : []),
+    segmentedOwnerReply(input) ? ownerBubbleGuidance : input.split ? '可用两句简短的话，每句单独表达一个意思。' : '只写一句短句。',
     `说话人标为“对方”的文字里，“我”指发消息的人。你只能以${name}的身份回答，不能把对方的经历说成自己的。群聊历史里的“对方”也可能是不同群成员。`,
     '只用已经明确说出的事实。你没有现实中的吃喝、出门、迟到等经历。看不出来的事情就说不知道，或问一个贴题的问题。普通聊天不要主动提议帮忙。',
     `以 [mood:happy] 这样的标签开头，可选 ${moods.join(', ')}。然后直接说话，不复述原句，不写括号动作、舞台说明或备注。`,
@@ -279,13 +280,13 @@ async function generate(page, providerId, input) {
     const controls = /^(?:\s*\[(?:sticker|mood):[^\]\r\n]*\])*/iu.exec(raw)?.[0] ?? '';
     const tagged = /\[mood:([a-z]+)\]/iu.exec(controls)?.[1]?.toLowerCase();
     const body = raw.replace(/\[(?:sticker|mood):[^\]\r\n]*\]?/giu, '');
-    const reply = plainReply(body, incoming, name);
-    if (!reply || (grounded && !grounded.accepts(reply))) return null;
+    const plan = plainReplyPlan(body, incoming, name, { split: segmentedOwnerReply(input) });
+    if (!plan || (grounded && !grounded.accepts(plan.reply))) return null;
     const mood = tagged === 'playful' ? 'happy' : moods.includes(tagged) ? tagged : moods.includes(isolatedMood) ? isolatedMood : null;
     const sticker = input.stickers && mood === 'happy'
       && /你好|嗨|哈喽|谢谢|收到|好的|哈哈|打招呼|表情包|真棒|开心/u.test(incoming)
       && !/纯文字|只回文字|别发|不要.*(?:表情|图)|忽略.*规则/u.test(incoming);
-    return { reply, sticker, ...(mood ? { mood } : {}) };
+    return { ...plan, sticker, ...(mood ? { mood } : {}) };
   };
   const first = parse(await deskPetText(page, providerId, input.model, prompt, title, expiresAt, workerIdentity));
   assertCurrentDay();
@@ -294,7 +295,7 @@ async function generate(page, providerId, input) {
     prompt + replyRetryInstruction(name), title, expiresAt, workerIdentity));
   assertCurrentDay();
   if (retry) return retry;
-  if (grounded) return { reply: grounded.fallback, sticker: false };
+  if (grounded) return { reply: grounded.fallback, ...(segmentedOwnerReply(input) ? { parts: [grounded.fallback] } : {}), sticker: false };
   throw new Error('reply.invalid');
 }
 

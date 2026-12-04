@@ -144,7 +144,7 @@ const en = {
   refreshModels: 'Refresh local models',
   loadingModels: 'Reading local models…',
   split: 'Split long replies into multiple messages',
-  splitHelp: 'DeskPet may send longer text replies in several short bubbles.',
+  splitHelp: 'In your private chat, DeskPet can send a reaction and a follow-up as separate messages. Short answers stay together.',
   stickers: 'Allow stickers with replies',
   stickersHelp: 'DeskPet can choose an approved sticker when it fits the reply.',
   replySave: 'Save reply settings',
@@ -160,6 +160,7 @@ const en = {
   recoveryLayout: 'The WeChat window is open, but its layout changed. Check it in the virtual machine.',
   recoveryTray: 'WeChat is hidden in the virtual machine tray. Open the virtual machine and select the WeChat tray icon.',
   recoveryNotConfirmed: 'The window could not be confirmed. Open the virtual machine to check it.',
+  ownerTurnHelp: 'In your private chat, DeskPet waits for a pause and reads consecutive text messages together.',
   commandsHelp: 'Send /help in your bound private chat for queue, search and sticker commands. Use /cron to schedule a reminder or a task that runs at the selected time and sends its result. Keep DeskPet open.',
   stickerCommandsHelp: 'With stickers enabled, /sticker tries the virtual account’s WeChat favorites first and falls back to an approved image from the DeskPet library if needed. /sticker library uses only the DeskPet library. Group reply rules still apply.',
   memoryHelp: 'Replies use your DeskPet persona while the app is open. In Memory, enable WeChat private chat for the individual memories you want to share with this channel.',
@@ -291,7 +292,7 @@ const zh: typeof en = {
   refreshModels: '刷新本机模型',
   loadingModels: '正在读取本机模型…',
   split: '长回复分成多条消息',
-  splitHelp: '较长的文字回复可以分成几个短气泡发送。',
+  splitHelp: '主号私聊时，桌宠可以先回你一句，再单独发一个追问。简短的回答仍发一条。',
   stickers: '允许回复时发表情包',
   stickersHelp: '合适时，桌宠可选用已允许发送的表情包。',
   replySave: '保存回复设置',
@@ -307,6 +308,7 @@ const zh: typeof en = {
   recoveryLayout: '微信窗口已打开，但界面布局发生了变化，请在虚拟机中检查。',
   recoveryTray: '微信隐藏在虚拟机托盘中，请打开虚拟机并点击托盘里的微信图标。',
   recoveryNotConfirmed: '暂时无法确认微信窗口，请打开虚拟机检查。',
+  ownerTurnHelp: '主号私聊里，连发的文字会在你停顿后一起处理。想多留些时间，可以在消息结尾说「等我说完」。',
   commandsHelp: '在已绑定的主号私聊发 /help 查看队列、搜索和表情指令。发 /cron 可设置提醒或安排到点执行并回传结果的任务。请保持 DeskPet 运行。',
   stickerCommandsHelp: '开启表情回复后，在微信发 /sticker，优先使用虚拟机里该账号的收藏表情，无法使用时从 DeskPet 图库选取已授权的图片。发 /sticker library 只使用图库。群聊仍按该群的回复规则触发。',
   memoryHelp: 'DeskPet 运行时，微信回复可使用你已设置的人格。在「记忆」中，可以逐条选择主号私聊可使用的记忆。',
@@ -724,6 +726,7 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
       <ReplySettings api={api} copy={copy} reply={state.reply} busy={busy} disabled={busy !== null || upgradeRequired}
         save={value => update('reply', async () => ({ state: await api.configureReply(value), notice: 'replySaved' }))} />
       <p className="muted">{copy.memoryHelp}</p>
+      <p className="muted">{copy.ownerTurnHelp}</p>
       <p className="muted">{copy.commandsHelp}</p>
       <p className="muted">{copy.stickerCommandsHelp}</p>
       </>}

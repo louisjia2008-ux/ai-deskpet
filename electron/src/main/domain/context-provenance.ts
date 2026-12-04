@@ -6,7 +6,7 @@ export const isWeChatExcludedFromMemory = (message: ChatMessage): boolean =>
   message.wechatFriend === true || message.wechatDigest === true || message.contextTrace?.wechatDigestUntil !== undefined;
 
 export const isExcludedFromMemory = (message: ChatMessage): boolean =>
-  isWeChatExcludedFromMemory(message) || message.contextTrace?.knowledgePolicyToken !== undefined;
+  isWeChatExcludedFromMemory(message) || message.wechatDelivery?.status === 'pending' || message.contextTrace?.knowledgePolicyToken !== undefined;
 
 export const earliestWeChatDigestExpiry = (left?: string, right?: string): string | undefined =>
   left === undefined ? right : right === undefined || Date.parse(left) <= Date.parse(right) ? left : right;

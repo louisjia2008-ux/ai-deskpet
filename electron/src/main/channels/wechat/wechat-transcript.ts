@@ -56,8 +56,26 @@ interface TranscriptHost {
   available(): boolean;
   locale(): 'en' | 'zh-CN';
   changed(): void;
+  confirmed?(message: ChatMessage): void;
   /** Entries already recorded elsewhere (the assistant conversation) are acknowledged without import. */
   skip?(entry: { id: string; scope: Item['scope'] }): boolean;
+}
+
+/** A terminal listener receipt can only shorten the corresponding generated response. */
+function confirmPreparedReply(message: ChatMessage, entry: Item): boolean {
+  const { text } = entry;
+  const delivery = message.wechatDelivery;
+  if (!delivery || delivery.status !== 'pending' || !delivery.expected) return false;
+  const expected = delivery.expected;
+  if (!text.trim() || !expected.startsWith(text)) return false;
+  if (message.content !== text) delivery.generated = message.content;
+  delivery.status = text === expected ? 'complete' : 'partial';
+  delete delivery.expected;
+  message.content = text;
+  // A full assistant keeps its original same-session expiry. Lightweight digest replies
+  // carry the transcript's stricter exclusion from regular model and memory history.
+  if (entry.wechatDigest && !message.contextTrace?.wechatDigestUntil) message.wechatDigest = true;
+  return true;
 }
 
 export class WeChatTranscript {
@@ -100,12 +118,32 @@ export class WeChatTranscript {
       if (page.entries.length === 0 || !this.#available()) return;
       const importedAt = new Date().toISOString();
       const locale = this.host.locale();
+      const confirmed: ChatMessage[] = [];
       const changed = await this.repository.transaction(state => {
         if (!this.#available()) throw new Error('wechat.transcriptUnavailable');
         const sessions = new Map(state.chatSessions.map(session => [session.id, session]));
         const messages = new Map(state.chatMessages.map(message => [message.id, message]));
+        const deliveryTargets = new Map<string, ChatMessage[]>();
+        for (const message of state.chatMessages) {
+          if (message.role !== 'assistant' || !message.wechatDelivery) continue;
+          const key = message.wechatDelivery.key;
+          const list = deliveryTargets.get(key) ?? [];
+          list.push(message);
+          deliveryTargets.set(key, list);
+        }
         let changed = false;
         for (const entry of page.entries) {
+          if (entry.scope === 'private' && !entry.wechatFriend) {
+            const key = wechatLightweightMessageId(entry.binding, entry.id, 'assistant');
+            const targets = deliveryTargets.get(key);
+            if (targets?.length) {
+              if (entry.role === 'assistant' && !targets.some(message => message.wechatDelivery?.status !== 'pending')) {
+                const updated = [...targets].reverse().find(message => confirmPreparedReply(message, entry));
+                if (updated) { changed = true; confirmed.push(structuredClone(updated)); }
+              }
+              continue;
+            }
+          }
           if (this.host.skip?.(entry)) continue;
           const sessionId = wechatSessionId(entry.binding);
           const channelBindingId = wechatChannelBindingId(entry.binding);
@@ -145,6 +183,7 @@ export class WeChatTranscript {
         return changed;
       });
       if (changed) this.host.changed();
+      for (const message of confirmed) this.host.confirmed?.(message);
       // If the helper exits before acknowledging, the next sync replays the same IDs.
       ackSchema.parse(await this.source.acknowledgeTranscript({ version: 1, entries: page.entries.map(({ id, role }) => ({ id, role })) }));
       if (!page.more) return;

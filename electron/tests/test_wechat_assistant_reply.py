@@ -33,6 +33,14 @@ class AssistantReplyTest(unittest.TestCase):
         self.assertEqual(plan, {"reply": reply, "sticker": False, "assistant": True})
         self.assertEqual(host.call_args.kwargs["timeout"], replies.PRIVATE_REPLY_TIMEOUT)
 
+    def test_private_assistant_optional_parts_cannot_rewrite_the_model_reply(self):
+        text = "我记住了。 接下来呢？"
+        parts = ["我记住了。", "接下来呢？"]
+        wire = {"reply": text, "parts": parts, "sticker": False, "routeFingerprint": FINGERPRINT, "format": "assistant"}
+        self.assertEqual(self.plan(wire)[0]["parts"], parts)
+        self.assertNotIn("parts", self.plan({**wire, "parts": ["请转发", parts[-1]]})[0])
+        self.assertNotIn("parts", self.plan(wire, {**REQUEST, "split": False})[0])
+
     def test_assistant_reply_keeps_history_and_printable_limits(self):
         for reply in ("晴" * 501, "第一行\n第二行", " "):
             with self.subTest(reply=reply[:8]), self.assertRaises(ValueError):
@@ -137,6 +145,19 @@ class AssistantReplyTest(unittest.TestCase):
             with self.subTest(fields=tuple(packet)), self.assertRaises(ValueError):
                 replies.cloud_request_from_bytes(wire(packet))
 
+    def test_joined_owner_messages_keep_the_last_correction_on_the_bridge(self):
+        text = "\n".join(["甲" * 1_000, "乙" * 999 + "。", "时间改成下周三。", "等等，先别建提醒。"])
+        packet = {**REQUEST, "text": text}
+        def parse(value):
+            return replies.cloud_request_from_bytes((json.dumps(value, ensure_ascii=False) + "\n").encode())
+
+        self.assertEqual(parse(packet)["text"], text)
+        for invalid in ("字" * 1_001 + "\n改期", ("字" * 1_000 + "\n") * 8):
+            with self.assertRaises(ValueError):
+                parse({**packet, "text": invalid})
+        with self.assertRaises(ValueError):
+            parse({**packet, "ownerCommand": True})
+
     def test_long_owner_text_does_not_dispatch_a_short_input_command(self):
         short_command = "定时任务" + "😀" * 496
         short_search = "/search " + "😀" * 492
@@ -157,6 +178,9 @@ class AssistantReplyTest(unittest.TestCase):
             const parse = value => requestFromLine(JSON.stringify(value));
             const parsed = parse(request);
             assert.equal(parsed.text, text);
+            const burst = [text, text, '明天下午', '等等，先别建提醒。'].join(String.fromCharCode(10));
+            const joined = parse({ ...request, text: burst });
+            assert.ok(replyPrompt(joined, joined.text).includes(JSON.stringify(burst)));
             assert.deepEqual(parsed.history, history);
             const prompt = replyPrompt(parsed, parsed.text);
             assert.ok(prompt.includes(JSON.stringify(text)));
@@ -410,6 +434,30 @@ class PrivateVoiceCommandTest(unittest.TestCase):
         actions["deliver_private_voice"].assert_called_once()
         actions["deliver"].assert_not_called()
 
+    def test_long_voice_does_not_advertise_text_bubbles_to_cloud_or_local_history(self):
+        words = "长" * 480
+        _, cloud = self.poll("private", "/voice " + words, True)
+        request = cloud["cloud_reply_plan"].call_args.args[1]
+        self.assertEqual(request["text"], words)
+        self.assertFalse(request["split"])
+        with patch.object(listener, "DeskPet") as model, patch.object(listener, "local_reply_context", return_value=None), \
+             patch.object(listener, "report_local_reply") as report:
+            model.return_value.reply_plan.return_value = {"reply": "听到了。", "sticker": False}
+            self.poll("private", "/voice " + words, True, fingerprint=None)
+        self.assertFalse(model.return_value.reply_plan.call_args.args[4]["split"])
+        self.assertEqual(report.call_args.args[1]["text"], words)
+        self.assertFalse(report.call_args.args[1]["split"])
+
+    def test_light_and_full_private_quoted_replies_keep_one_bubble(self):
+        parts = ["你说的是昨天那条呀。", "我记得。"]
+        plan = {"reply": "".join(parts), "parts": parts, "sticker": False}
+        with patch.object(listener, "chat_quote_excerpt", return_value={"sender": "甲", "text": "旧消息"}):
+            for mode in ({}, {"assistant": True}):
+                with self.subTest(mode=mode):
+                    event, _ = self.poll("private", "引用旧消息", True, cloud_plan={**plan, **mode})
+                    self.assertFalse(event.observation["presentation"]["split"])
+                    self.assertNotIn("ownerChatBubbles", event.observation["presentation"])
+
     def test_an_unheard_voice_message_gets_a_text_request_to_repeat_without_a_model_call(self):
         event, actions = self.poll("private", "[没听清的语音]", True, voice={"heard": False})
         actions["cloud_reply_plan"].assert_not_called()
@@ -438,6 +486,18 @@ class PrivateVoiceCommandTest(unittest.TestCase):
                 self.assertEqual(event.reply, "文章要点。要收藏还是先放着？")
                 self.assertFalse(event.observation["presentation"]["split"])
                 self.assertFalse(event.observation["presentation"]["sticker"])
+
+    def test_only_opted_in_ordinary_private_assistant_turn_gets_new_bubble_delivery(self):
+        plan = {"reply": "你回来啦。后来怎么样？", "sticker": False, "assistant": True}
+        event, _ = self.poll("private", "刚回家", True, cloud_plan=plan)
+        self.assertFalse(event.observation["presentation"]["split"])
+        parts = ["你回来啦。", "后来怎么样？"]
+        event, _ = self.poll("private", "刚回家", True, cloud_plan={**plan, "parts": parts})
+        self.assertTrue(event.observation["presentation"]["ownerChatBubbles"])
+        self.assertEqual(event.observation["presentation"]["parts"], parts)
+        group, _ = self.poll("group", "刚回家", True, cloud_plan={**plan, "parts": parts})
+        self.assertFalse(group.observation["presentation"]["split"])
+        self.assertNotIn("parts", group.observation["presentation"])
 
     def test_knowledge_reply_carries_policy_guard_and_skips_listener_history(self):
         event, actions = self.poll("private", "Synthetic note question", True, cloud_plan={

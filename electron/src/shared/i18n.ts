@@ -7,6 +7,9 @@ import { minecraftEn, minecraftZhCN } from './minecraft-i18n';
 import { contextEn, contextZhCN } from './context-i18n';
 
 export const en = {
+  'chat.wechatDeliveryPending': 'WeChat delivery is awaiting confirmation.',
+  'chat.wechatDeliveryPartial': 'WeChat confirmed only this part of the reply.',
+  'chat.wechatGeneratedText': 'Full generated reply',
   'permission.rea': 'REA static application analysis',
   'permission.rea.detail': 'Analyze only a target you explicitly select, using two fixed local tools. REA runs workers, reads process ownership metadata and writes local plaintext artifacts; it does not execute the target and has no OS-enforced sandbox.',
   'permission.automation': 'Scheduled and event text tasks',
@@ -181,6 +184,7 @@ export const en = {
   'memory.forgetPending': 'Persistent deletion could not be confirmed. This process has stopped recalling the selected memory. Retry to finish deleting it; a restart may load it again if the write failed.',
   'memory.savedReply': 'Saved to long-term memory. I can use it in new conversations and after a restart. You can review or delete it on the Memory page.',
   'memory.alreadySavedReply': 'This is already in long-term memory, so I did not add a duplicate. You can review or delete it on the Memory page.',
+  'memory.wechatSaveCancelled': 'Okay, I skipped saving that memory.',
   'memory.contentPrompt': 'Please include the exact information to save, for example: “Remember that I prefer concise answers.” Nothing has been saved yet.',
   'memory.contextPrompt': 'The previous message marked the next sentence as an example. If you now want to save it, please repeat “Remember that …” with the exact information.',
   'memory.tooLong': 'Please keep each saved memory within 2,000 characters. Split this into shorter requests; nothing has been saved yet.',
@@ -414,6 +418,9 @@ export const en = {
 export type MessageKey = keyof typeof en;
 
 export const zhCN: Record<MessageKey, string> = {
+  'chat.wechatDeliveryPending': '微信送达待确认。',
+  'chat.wechatDeliveryPartial': '微信只确认送达了这部分回复。',
+  'chat.wechatGeneratedText': '查看生成的完整回复',
   'permission.rea': 'REA 静态应用分析',
   'permission.rea.detail': '仅分析你明确选择的目标，只允许两个固定本地工具。REA 运行 worker、读取进程归属元数据并写本地明文工件，不执行目标，也未获得 OS 强制沙箱保护。',
   'permission.automation': '定时与事件文本任务',
@@ -588,6 +595,7 @@ export const zhCN: Record<MessageKey, string> = {
   'memory.forgetPending': '尚未确认已持久删除；当前进程已停止召回所选记忆。请重试完成删除；若写入失败，重启后仍可能重新读取到它。',
   'memory.savedReply': '已保存到长期记忆，新对话和重启后都能继续使用。你可以在记忆页查看或删除。',
   'memory.alreadySavedReply': '这条内容已经在长期记忆中，我没有重复添加。你可以在记忆页查看或删除。',
+  'memory.wechatSaveCancelled': '好，这条就不记了。',
   'memory.contentPrompt': '请把要保存的具体内容写出来，例如：“请记住：我喜欢简洁的回答。”这次尚未保存记忆。',
   'memory.contextPrompt': '前一条消息把接下来的内容标为了示例。如果这次确实要保存，请重新发送“请记住：……”并写明具体内容。',
   'memory.tooLong': '每条聊天记忆最多保存 2000 字，请拆成较短的内容分别发送。这次尚未保存记忆。',

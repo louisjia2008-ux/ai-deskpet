@@ -163,6 +163,8 @@ export const chatMessageSchema = z
     status: z.enum(['streaming', 'complete', 'cancelled', 'failed']),
     errorCode: z.string().max(240).nullable(),
     wechatSender: z.string().max(160).optional(),
+    wechatDelivery: z.strictObject({ key: id, status: z.enum(['pending', 'partial', 'complete']),
+      expected: z.string().max(1_000).optional(), generated: z.string().max(256_000).optional() }).optional(),
     companionSource: z.enum(['desktop', 'qq', 'wechat', 'telegram']).optional(),
     wechatDigest: z.literal(true).optional(),
     wechatFriend: z.literal(true).optional(),

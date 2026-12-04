@@ -5,13 +5,12 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { answeringServiceIdentity } from '../../domain/auto-memory';
 import { z } from 'zod';
-import { companionName, plainReply } from '../../../../wechat-runtime/reply_policy.cjs';
+import { companionName, maximumOwnerTurnLength, plainReply, plainReplyPlan, segmentedOwnerReply, ownerTurnGuidance, ownerBubbleGuidance, validOwnerTurn } from '../../../../wechat-runtime/reply_policy.cjs';
 
 import { providerDefinitions, type ProviderConfig } from '../../../shared';
 import { CHARACTER_MOODS, type CharacterMood } from '../../../shared/character-reactions';
 import { cleanReplyText, QqStickerReplyFilter } from '../../../shared/qq-sticker-reply';
 import { WECHAT_REPLY_FRIEND_LIMIT, WECHAT_REPLY_GROUP_LIMIT, wechatAssistantSchema, wechatCloudSettingsSchema, wechatCloudStateSchema, wechatFriendCloudUpdateSchema, wechatFriendIdSchema, wechatGroupIdSchema, wechatGroupRulesSchema, wechatGroupRuleUpdateSchema, wechatPinnedCloudRouteSchema } from '../../../shared/wechat-channel';
-import { isWeChatOwnerTextWithinLimit, WECHAT_OWNER_PLAIN_TEXT_LIMIT } from '../../../shared/wechat-channel';
 import type { WeChatAssistant, WeChatCloudRoute, WeChatCloudSettings, WeChatCloudState, WeChatFriendCloudUpdate, WeChatGroupRule, WeChatGroupRuleUpdate, WeChatPinnedCloudRoute } from '../../../shared/wechat-channel';
 import { defaultGroupRule, groupRulesPrompt } from './wechat-group-rules';
 import { resolveContextDestination } from '../../domain/chat-context-policy';
@@ -48,7 +47,7 @@ const localResultSchema = z.strictObject({
     && !/[\p{Cc}\p{Zl}\p{Zp}]|https?:\/\//iu.test(value)),
   mood: z.enum(CHARACTER_MOODS).nullable(),
 });
-const requestTextSchema = z.string().min(1).max(WECHAT_OWNER_PLAIN_TEXT_LIMIT * 2);
+const requestTextSchema = z.string().min(1).max(maximumOwnerTurnLength * 2);
 const requestSchema = z.strictObject({
   target: z.enum(['private', 'group', 'friend']),
   groupId: scopeSchema.nullable(),
@@ -79,9 +78,9 @@ const requestSchema = z.strictObject({
     const ownerConversation = value.target === 'private'
       && !(value.ownerCommand || value.readTool || value.stickerSelection || value.article || value.rich);
     const currentFits = ownerConversation && !value.quote
-      ? isWeChatOwnerTextWithinLimit(value.text) : value.text.length <= 1_000;
+      ? validOwnerTurn(value.text) : value.text.length <= 1_000;
     return currentFits && value.history.every(item => {
-      return ownerConversation && item.role === 'user' ? isWeChatOwnerTextWithinLimit(item.text) : item.text.length <= 1_000;
+      return ownerConversation && item.role === 'user' ? validOwnerTurn(item.text) : item.text.length <= 1_000;
     });
   })
   .refine(value => (value.target === 'private' || value.history.length <= 6)
@@ -113,7 +112,7 @@ export interface WeChatReplyCompletion {
   /** Kind, address and credential of the cloud service that answered; background memory reads only with the same. */
   answeredBy?: string;
 }
-export interface WeChatAssistantReply { reply: string; sticker: boolean; stickerAsset?: string; knowledgePolicyToken?: string; privateContext?: true; assertCurrent?(): void }
+export interface WeChatAssistantReply { reply: string; parts?: string[]; sticker: boolean; stickerAsset?: string; knowledgePolicyToken?: string; privateContext?: true; assertCurrent?(): void }
 type Settings = z.infer<typeof settingsSchema>;
 type Provider = Pick<ProviderService, 'list' | 'captureBinding' | 'credentialReference'>;
 const maxPrivateFileBytes = 32_768;
@@ -173,17 +172,17 @@ function remoteProvider(provider: ProviderConfig): boolean {
   }
 }
 
-function visibleReply(text: string, input: Request, name: string): { reply: string; sticker: boolean; mood: CharacterMood | null } | null {
+function visibleReply(text: string, input: Request, name: string): { reply: string; parts?: string[]; sticker: boolean; mood: CharacterMood | null } | null {
   const incoming = input.text.trim();
   const controls = new QqStickerReplyFilter();
   const body = controls.push(text) + controls.flush();
   const mood = controls.mood;
-  const reply = plainReply(body, incoming, name, { stripMention: false, chinese: false });
-  if (!reply) return null;
+  const plan = plainReplyPlan(body, incoming, name, { stripMention: false, chinese: false, split: segmentedOwnerReply(input) });
+  if (!plan) return null;
   const sticker = input.stickers && !/纯文字|只回文字|别发|不要.*(?:表情|图)|忽略.*规则/u.test(input.text)
     && (controls.hasStickerControl ? controls.decision?.mode === 'with-text' : mood === 'happy'
       && /你好|嗨|哈喽|谢谢|收到|好的|哈哈|打招呼|表情包|真棒|开心/u.test(input.text));
-  return { reply, sticker, mood };
+  return { ...plan, sticker, mood };
 }
 
 export class WeChatCloud {
@@ -559,8 +558,8 @@ export class WeChatCloud {
   }
 
   #assistantResponse(reply: WeChatAssistantReply, input: Request, routeFingerprint: string): object {
-    const { assertCurrent, knowledgePolicyToken, privateContext, ...result } = reply;
-    const response = { ...result, ...(privateContext && input.target === 'private' ? { privateContext } : {}) };
+    const { assertCurrent, knowledgePolicyToken, privateContext, parts, ...result } = reply;
+    const response = { ...result, ...(parts && knowledgePolicyToken === undefined && segmentedOwnerReply(input) ? { parts } : {}), ...(privateContext && input.target === 'private' ? { privateContext } : {}) };
     assertCurrent?.();
     if (knowledgePolicyToken === undefined) return { ...response, routeFingerprint, format: 'assistant' };
     if (input.target !== 'private' || this.controls.knowledgePolicyToken?.() !== knowledgePolicyToken) return { error: 'reply.invalid' };
@@ -709,7 +708,7 @@ export class WeChatCloud {
             throw error;
           }
           await authorize();
-          // The listener sends `assistant` replies as one bubble with an exact copy-back receipt.
+          // The listener verifies each visible assistant bubble against the canonical answer.
           return this.#assistantResponse(reply, input, routeFingerprint);
         }
       }
@@ -728,7 +727,8 @@ export class WeChatCloud {
         ...(identity.length === 0 && context?.persona ? [context.persona] : []),
         ...(identity.length === 0 ? [`Your name is ${context?.name ?? 'DeskPet'}.`] : []),
         '这条回复会发到微信。用自然、简短的口语回复。对方说的“我”指对方。',
-        input.split ? '可以用两句简短的话。' : '只写一句短句。',
+        ...(input.target === 'private' ? [ownerTurnGuidance] : []),
+        segmentedOwnerReply(input) ? ownerBubbleGuidance : input.split ? '可以用两句简短的话。' : '只写一句短句。',
         `以 [mood:happy] 这样的标签开头，可选 ${CHARACTER_MOODS.join(', ')}，接着直接回复。`,
         '只接着对方这一句聊，照实区分对方和自己的经历。不要编造吃饭、出行、迟到或时间地点。没依据就问一句。不要写动作旁白或承诺调用工具。',
         ...(input.quote ? [WECHAT_QUOTE_GUIDANCE] : []),
@@ -772,11 +772,11 @@ export class WeChatCloud {
         this.controls.modelSucceeded?.(scope, route);
         const result = visibleReply(text, input, context?.name ?? 'DeskPet');
         if (result) {
-          const { reply, sticker, mood } = result;
-          // No check after this: what is recorded is what is delivered.
+          const { reply, parts, sticker, mood } = result;
+          // Generation is complete. The listener separately confirms the visible prefix of segmented deliveries.
           const answeredBy = answeringServiceIdentity(captured);
           await this.#completed(input, { reply, mood, route, localModel: null, destination: 'remote', ...(answeredBy ? { answeredBy } : {}) });
-          return { reply, sticker, routeFingerprint, ...(context?.recent && input.target === 'private' ? { privateContext: true } : {}) };
+          return { reply, ...(parts ? { parts } : {}), sticker, routeFingerprint, ...(context?.recent && input.target === 'private' ? { privateContext: true } : {}) };
         }
       }
       return { error: 'reply.invalid' };

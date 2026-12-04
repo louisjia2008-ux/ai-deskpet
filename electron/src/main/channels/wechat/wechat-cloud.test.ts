@@ -238,6 +238,18 @@ it('passes full owner plain text and user history through the cloud socket withi
   expect(ownerCommand).not.toHaveBeenCalled();
 });
 
+it('passes the entire burst of owner messages to a single reply, including the final correction', async () => {
+  const f = await fixture({}, true);
+  await f.bridge.configure({ private: f.route, groups: {} });
+  const text = ['😀'.repeat(1_000), '字'.repeat(1_000), '明天下午', '等等，先别建提醒。'].join('\n');
+  expect(await send(f.socket, request({ text }))).toHaveProperty('reply');
+  expect(f.inputs).toHaveLength(1);
+  expect(JSON.parse(f.inputs[0]!.messages.at(-1)!.content).latest.text).toBe(text);
+  expect(await send(f.socket, request({ text: '字'.repeat(1_001) + '\n改期' }))).toEqual(failure);
+  expect(await send(f.socket, request({ text: ('字'.repeat(1_000) + '\n').repeat(8) }))).toEqual(failure);
+  expect(f.inputs).toHaveLength(1);
+});
+
 it('accepts local reply observations only with a live listener binding and local route, with no cloud request', async () => {
   const completed = vi.fn<NonNullable<Controls['completed']>>();
   const f = await fixture({ completed });
@@ -923,4 +935,25 @@ it('sends a group turn to the group assistant with that group rule, and keeps pr
   await send(f.socket, request());
   expect(assistant).toHaveBeenCalledOnce();
   expect(groupAssistant).toHaveBeenCalledOnce();
+});
+
+it('plans normal owner chat bubbles after a daily brief, while other modes keep one reply', async () => {
+  const f = await fixture({}, true);
+  await f.bridge.configure({ private: f.route, groups: { [groupId]: f.route } });
+  const lines = ['那一杆打得挺好的。', '你当时选了几号杆呀？'];
+  f.changeEvents([{ type: 'text', text: '[mood:happy] ' + lines.join('\n') }, { type: 'done', finishReason: 'stop' }]);
+  const corrected = '本来想说长铁。\n等等，最后推杆那段比较有意思。';
+  const options = { text: corrected, split: true, dailyDigests: { items: ['今天的虚构简报。'], expiresAt: Math.floor(Date.now()/1000)+3600 } };
+  expect(await send(f.socket, request(options))).toMatchObject({ reply: lines.join(' '), parts: lines });
+  const messages = f.inputs[0]!.messages;
+  expect(messages.some(item => item.content.includes('以最后说的为准'))).toBe(true);
+  expect(JSON.parse(messages.at(-1)!.content).latest.text).toBe(corrected);
+  for (const override of [{ split: false }, { text: '这条会用微信语音条回复' }, { quote: '引用：测试球赛' }]) {
+    const answer = await send(f.socket, request({ ...options, ...override }));
+    expect(answer).toMatchObject({ reply: lines.join(' ') });
+    expect(answer).not.toHaveProperty('parts');
+  }
+  const group = await send(f.socket, request({ target: 'group', groupId, binding: groupBinding, split: true }));
+  expect(group).toMatchObject({ reply: lines.join(' ') });
+  expect(group).not.toHaveProperty('parts');
 });

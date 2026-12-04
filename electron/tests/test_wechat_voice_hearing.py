@@ -75,16 +75,18 @@ class HearOwnerVoicesTest(unittest.TestCase):
 class VoiceRequestAuthorityTest(unittest.TestCase):
     """The reply services may be sent exactly the texts the listener builds for a voice reply, and no others."""
 
-    def authorize(self, observation, text):
+    def authorize(self, observation, text, *, local_result=False, split_preference=False):
         event = SimpleNamespace(id="e" * 64, status="pending", observation={"database": {}, **observation})
         state = Mock()
         state.pending.return_value = (event,)
         state.history.return_value = []
         request = {"target": "private", "groupId": None, "binding": "b" * 64, "eventId": event.id, "text": text,
                    "history": [], "split": False, "stickers": False}
+        if local_result:
+            request.update(contextOnly=True, localModel="m", localResult={"reply": "听到了。", "mood": None})
         values = {"is_paused": False, "enrolled_groups": {}, "enrolled_bindings": {"private": "b" * 64},
-                  "database_event_allowed": True, "read_reply_settings": {"split": False, "stickers": False, "model": "m"},
-                  "read_cloud_route": "route"}
+                  "database_event_allowed": True, "read_reply_settings": {"split": split_preference, "stickers": False, "model": "m"},
+                  "read_cloud_route": None if local_result else "route"}
         with ExitStack() as stack:
             for key, value in values.items():
                 stack.enter_context(patch.object(listener, key, return_value=value))
@@ -107,6 +109,14 @@ class VoiceRequestAuthorityTest(unittest.TestCase):
         self.assertTrue(voice)
         self.assertEqual(model_text, asked)
         self.assertEqual(listener.reply_texts(SimpleNamespace(observation={"text": "/voice 晚安"}), "group")[2], False)
+
+    def test_only_a_verified_voice_may_opt_out_of_the_enabled_split_preference(self):
+        for local_result in (False, True):
+            args = {"local_result": local_result, "split_preference": True}
+            expected = "local" if local_result else "route"
+            self.assertEqual(self.authorize({"text": "今天好累", "voice": {"heard": True}}, "今天好累", **args), expected)
+            self.assertEqual(self.authorize({"text": "/voice 晚安"}, "晚安", **args), expected)
+            self.assertIsNone(self.authorize({"text": "今天好累"}, "今天好累", **args))
 
 
 class TranscribeTest(unittest.TestCase):
