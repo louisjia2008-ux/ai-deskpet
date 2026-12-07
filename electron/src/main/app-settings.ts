@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import type { Locale, Theme } from '../shared';
 import { AtomicJsonStore } from './persistence';
-import { defaultHotkeyForPlatform } from '../shared';
+import { DEFAULT_GLASS_TRANSPARENCY, defaultHotkeyForPlatform, glassTransparencySchema } from '../shared';
 import { defaultPluginSettings, pluginSettingsSchema } from '../shared/plugins';
 import type { PluginSettings } from '../shared/plugins';
 
@@ -11,6 +11,7 @@ export const settingsSchema = z
   .object({
     locale: z.enum(['system', 'en', 'zh-CN']),
     theme: z.enum(['system', 'light', 'dark']),
+    glassTransparency: glassTransparencySchema.default(DEFAULT_GLASS_TRANSPARENCY),
     hotkey: z.string().min(1).max(128),
     autoLaunch: z.boolean(),
     overlayVisible: z.boolean(),
@@ -32,7 +33,7 @@ export class AppSettingsService {
       path,
       schemaVersion: 1,
       schema: settingsSchema,
-      defaultValue: () => ({ locale: 'system', theme: 'system', hotkey: defaultHotkeyForPlatform(platform), autoLaunch: false, overlayVisible: true, activeProviderId: null, plugins: defaultPluginSettings() }),
+      defaultValue: () => ({ locale: 'system', theme: 'system', glassTransparency: DEFAULT_GLASS_TRANSPARENCY, hotkey: defaultHotkeyForPlatform(platform), autoLaunch: false, overlayVisible: true, activeProviderId: null, plugins: defaultPluginSettings() }),
     });
   }
 
@@ -45,7 +46,7 @@ export class AppSettingsService {
     return structuredClone(this.#settings);
   }
 
-  async update(patch: Partial<{ locale: Locale; theme: Theme; hotkey: string; autoLaunch: boolean; overlayVisible: boolean; activeProviderId: string | null; plugins: PluginSettings; modelRouting: ModelRouting }>): Promise<AppSettings> {
+  async update(patch: Partial<{ locale: Locale; theme: Theme; glassTransparency: number; hotkey: string; autoLaunch: boolean; overlayVisible: boolean; activeProviderId: string | null; plugins: PluginSettings; modelRouting: ModelRouting }>): Promise<AppSettings> {
     // Freeze the caller's intent now; merge it with the latest committed state
     // only when this update reaches the front of the queue.
     const frozen = structuredClone(patch);

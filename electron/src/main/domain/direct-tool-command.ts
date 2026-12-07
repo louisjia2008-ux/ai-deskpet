@@ -75,7 +75,7 @@ export const isIllustrativeCommand = (query: string): boolean => {
   return match !== null && parseDirectToolCommand(match[1]!) !== null;
 };
 
-const timerResult = z.object({ timerId: z.string().uuid(), label: z.string().max(240), seconds: z.number().int().min(1).max(86_400), dueAt: z.iso.datetime(), timeZone: z.string(), localDueAt: z.string() });
+const timerResult = z.object({ timerId: z.string().uuid(), label: z.string().max(240), seconds: z.number().int().min(1).max(86_400), dueAt: z.iso.datetime(), timeZone: z.string(), localDueAt: z.string(), delivery: z.enum(['system', 'app', 'unconfirmed']).optional() });
 const timeResult = z.object({ iso: z.iso.datetime() });
 
 // Acknowledgement is generated only from the completed tool result, including
@@ -88,7 +88,10 @@ export const directToolConfirmation = (command: Exclude<DirectToolCommand, { too
   const timer = timerResult.parse(result);
   const length = timer.seconds % 3_600 === 0 ? `${timer.seconds / 3_600} 小时`
     : timer.seconds % 60 === 0 ? `${timer.seconds / 60} 分钟` : `${timer.seconds} 秒`;
-  return `已创建「${timer.label}」计时器，时长 ${length}。到时提醒你，喵。`;
+  const delivery = timer.delivery === 'system' ? '已交给系统通知，退出桌宠后仍会提醒。'
+    : timer.delivery === 'app' ? '请保持桌宠运行；退出期间到期会在重开后补发。'
+    : timer.delivery === 'unconfirmed' ? '系统通知尚未确认，请到定时任务页核对。' : '到时提醒你，喵。';
+  return `已创建「${timer.label}」计时器，时长 ${length}。${delivery}`;
 };
 
 const scheduleListPage = z.object({

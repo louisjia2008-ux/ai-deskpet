@@ -71,7 +71,7 @@ import { ConfirmButton } from './ConfirmButton';
 import { HotkeyRecorder } from './HotkeyRecorder';
 import { ChatContextReceipts } from './ChatContextReceipts';
 import { ConversationImports } from './ConversationImports';
-import { CharacterPreviewProvider, CompanionAvatar, CompanionPanel, LiveCompanion } from './CompanionPreview';
+import { CharacterPreviewProvider, CompanionAvatar, CompanionPanel, LiveCompanion, useCompanionScale } from './CompanionPreview';
 import { consoleCopy } from './console-copy';
 import { chatInteractionCopy } from './chat-interaction-copy';
 import { DataSettings, StartupSettings } from './DataSettings';
@@ -95,6 +95,9 @@ import { formatTimerDeadline } from '../../shared/timer-time';
 import { useConsoleSnapshot } from './use-console-snapshot';
 import type { ConsoleSnapshot as Snapshot } from './use-console-snapshot';
 import { ActivityPage } from './ActivityPage';
+import { glassStyle } from '../glass';
+import { GlassSetting } from './GlassSetting';
+import { TabStrip } from './TabStrip';
 
 type View = 'artifacts' | 'media' | 'attention' | 'health' | 'doctor' | 'usage' | 'jobs' | 'coding' | 'chat' | 'conversations' | 'companion' | 'minecraft' | 'focus' | 'memory' | 'schedules' | 'activity' | 'wechat-digests' | 'wechat-followup' | 'settings';
 interface NavEntry { id: View; key?: MessageKey; label?: string; icon: JSX.Element; count?: number; group?: readonly View[] }
@@ -126,7 +129,26 @@ export const ConsoleApp = (): JSX.Element => {
 
 const MainConsoleApp = (): JSX.Element => {
   const { snapshot, error: snapshotError, refresh } = useConsoleSnapshot();
+  const theme = snapshot?.app.theme;
+  useLayoutEffect(() => {
+    if (!theme) return;
+    // Apply both sides of the palette in the same paint. Tweening light text on
+    // an already light surface makes controls briefly unreadable during a swap.
+    const swap = (): void => {
+      const root = document.documentElement;
+      root.setAttribute('data-switching-palette', '');
+      void root.offsetWidth;
+      root.removeAttribute('data-switching-palette');
+    };
+    swap();
+    if (theme !== 'system') return;
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+    scheme?.addEventListener('change', swap);
+    return () => scheme?.removeEventListener('change', swap);
+  }, [theme]);
   const [view, setView] = useState<View>('chat');
+  const pageScroll = useRef<ComponentRef<'div'>>(null);
+  useLayoutEffect(() => { if (pageScroll.current) pageScroll.current.scrollTop = 0; }, [view]);
   const [channelsOpen, setChannelsOpen] = useState(false);
   // Each group reopens on the tab last used there.
   const [lastTab, setLastTab] = useState<Record<Group, View>>({ schedules: 'schedules', updates: 'attention', tools: 'jobs' });
@@ -146,11 +168,12 @@ const MainConsoleApp = (): JSX.Element => {
   const [memoryDraftRequest, setMemoryDraftRequest] = useState<{ sessionId: string; query: string; revision: number } | null>(null);
   const [chatBusy, setChatBusy] = useState(false);
   const [narrow, setNarrow] = useState(() => window.matchMedia?.('(max-width: 1100px)').matches ?? false);
-  const [companionOpen, setCompanionOpen] = useState(() => !(window.matchMedia?.('(max-width: 1100px)').matches ?? false));
+  const [companionChoice, setCompanionOpen] = useState<boolean | null>(null);
+  const companionOpen = companionChoice ?? (!narrow && snapshot?.character.modelState === 'ready');
   useEffect(() => {
     const media = window.matchMedia?.('(max-width: 1100px)');
     if (media === undefined) return;
-    const change = (): void => { setNarrow(media.matches); setCompanionOpen(!media.matches); };
+    const change = (): void => { setNarrow(media.matches); setCompanionOpen(null); };
     media.addEventListener('change', change);
     return () => media.removeEventListener('change', change);
   }, []);
@@ -287,8 +310,8 @@ const MainConsoleApp = (): JSX.Element => {
     return <button key={item.label ?? item.id} type="button" className={current ? 'nav-item active' : 'nav-item'} aria-label={label} title={label} aria-current={current ? 'page' : undefined} onClick={() => { if (!current) go(item.id); }}>{item.icon}<span>{label}</span>{item.count ? <strong>{item.count}</strong> : null}</button>;
   };
   return (
-    <CharacterPreviewProvider state={snapshot.character} enabled={view === 'companion' || view === 'chat'}>
-    <div className="app-shell" data-theme={snapshot.app.theme} data-frameless={/Macintosh/u.test(window.navigator.userAgent)}>
+    <CharacterPreviewProvider state={snapshot.character} enabled={(view === 'companion' && companionTab === 'look') || (view === 'chat' && companionOpen)}>
+    <div className="app-shell" data-theme={snapshot.app.theme} style={glassStyle(snapshot.app.glassTransparency)} data-frameless={/Macintosh/u.test(window.navigator.userAgent)}>
       <aside className="sidebar" aria-label="Primary navigation">
         <button type="button" className="brand" aria-label="DeskPet" onClick={() => setView('chat')}><CompanionAvatar name={name} /><strong>DeskPet</strong></button>
         <nav>
@@ -310,18 +333,19 @@ const MainConsoleApp = (): JSX.Element => {
       <main className="content" id="main-content">
         {(error || snapshotError) && <div className="error-banner app-error" role="alert">{t('common.error')} <button type="button" onClick={() => { setError(false); void refresh(); }}>{t('common.retry')}</button></div>}
         <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => setView('minecraft')} /><ChatPage memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
-        {view !== 'chat' && <div className={tabs ? 'page-scroll grouped' : 'page-scroll'}>
+        {view !== 'chat' && <div ref={pageScroll} className={tabs ? 'page-scroll grouped' : 'page-scroll'}>
         {group && <header className="page-header"><h1>{[...primary, ...secondary].find(item => item.group === GROUPS[group])?.label}</h1></header>}
-        {tabs && <div className="memory-tabs page-tabs" role="tablist">{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={view === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</div>}
+        {tabs && <TabStrip key={group} className="memory-tabs page-tabs" selection={view}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={view === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
+        <div className="route-content" key={view}>
         {view === 'artifacts' && <ArtifactsPanel api={window.deskpet.chatWork} locale={locale} navigationBusy={conversationBusy} onOpenSession={selectChat} onContinue={continueArtifact} />}
         {view === 'media' && <MediaLibraryPage api={window.deskpet.media} wechat={window.deskpet.wechat} providers={snapshot.providers} locale={locale} sessionId={activeSessionId} onAttached={() => setView(current => current === 'media' ? 'chat' : current)} createSession={conversationBusy ? undefined : async () => { const session = await window.deskpet.chat.createSession({ title: zh ? '图片对话' : 'Image conversation', kind: 'normal' }); setSelectedChat(session.id); await refresh(); return session.id; }}
           discardSession={async id => { await window.deskpet.chat.removeSession(id); setSelectedChat(''); await refresh(); }} />}
         {view === 'conversations' && <ConversationManager t={t} locale={locale} busy={conversationBusy} onSelect={selectChat} onAction={conversations.act} />}
-        {view === 'companion' && <CompanionPage initialTab={companionTab} snapshot={snapshot} name={name} t={t} refresh={refresh} />}
+        {view === 'companion' && <CompanionPage tab={companionTab} setTab={setCompanionTab} snapshot={snapshot} name={name} t={t} refresh={refresh} />}
         {view === 'minecraft' && <MinecraftPage locale={locale} t={t} onDedicatedSettings={openDedicatedSettings} />}
         {view === 'focus' && <FocusPage snapshot={snapshot} t={t} refresh={refresh} />}
         {view === 'memory' && <MemoryPage conversationBusy={conversationBusy} onUseQuery={continueMemoryQuery} currentSessionTitle={memorySession?.title ?? ''} items={snapshot.memories} t={t} refresh={refresh} providers={snapshot.providers} activeProviderId={snapshot.app.activeProviderId ?? null} openBatchId={attentionTarget?.kind === 'consolidation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} currentSessionId={memorySession?.id ?? ''} locale={snapshot.app.resolvedLocale} onStartSession={async () => { if (conversationBusy) throw new Error('chat.busy'); const session = await window.deskpet.chat.createSession({ title: snapshot.app.resolvedLocale === 'zh-CN' ? '记忆审阅' : 'Memory review', kind: 'normal' }); setSelectedChat(session.id); await refresh(); }} />}
-        {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
+        {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} mac={snapshot.app.platform === 'darwin'} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
         {view === 'attention' && <>{attentionNavigationBlocked && <p role="alert">{locale === 'zh-CN' ? '请等待当前对话完成后再打开其他会话的结果。' : 'Wait for the current conversation to finish before opening another session.'}</p>}<AttentionCenter api={window.deskpet.attention} locale={locale} onOpen={openAttentionTarget} /></>}
         {view === 'usage' && <UsagePage api={window.deskpet.usage} providers={snapshot.providers} providerApi={window.deskpet.providers} locale={snapshot.app.resolvedLocale} />}
         {view === 'jobs' && <>{window.deskpet.research && <ResearchTasks api={window.deskpet.research} providers={snapshot.providers} locale={locale} onOpenSession={selectChat} />}<BackgroundJobs openJobId={attentionTarget?.kind === 'background-job' ? attentionTarget.id : undefined} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></>}
@@ -334,7 +358,7 @@ const MainConsoleApp = (): JSX.Element => {
         </HealthPanel>}
         {view === 'doctor' && <DoctorPanel api={window.deskpet.attention} locale={locale} />}
         {view === 'settings' && <SettingsPage snapshot={snapshot} t={t} refresh={refresh} initialTab={settingsTab} onOpenSession={selectChat} />}
-        </div>}
+        </div></div>}
       </main>
       {conversations.feedback}
       {conversations.dialog}
@@ -539,8 +563,9 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
   useEffect(() => {
     const dialog = drawer.current;
     if (dialog === null) return;
-    if (narrow && companionOpen && !dialog.open) dialog.showModal();
-    else if (dialog.open) dialog.close();
+    if (narrow && companionOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) dialog.close();
   }, [narrow, companionOpen]);
   const activeRun = useRef<string | null>(null);
   // Plugin workspaces can start an analysis reply before its chat is opened.
@@ -870,18 +895,35 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
     if (copyReset.current !== null) window.clearTimeout(copyReset.current);
     copyReset.current = window.setTimeout(() => { copyReset.current = null; setCopied(null); }, failed ? 4_000 : 1_600);
   };
-  const panel = <CompanionPanel state={snapshot.character} name={name} t={t} close={() => setCompanionOpen(false)} manage={manageCompanion} refresh={refresh} />;
-  const showCompanion = companionOpen && !narrow && snapshot.character.modelState === 'ready';
+  const companionToggle = useRef<HTMLButtonElement>(null);
+  const panel = <CompanionPanel state={snapshot.character} name={name} t={t} close={() => {
+    setCompanionOpen(false);
+    if (!narrow) companionToggle.current?.focus({ preventScroll: true });
+  }} manage={manageCompanion} refresh={refresh} />;
+  const showCompanion = companionOpen && !narrow;
   return <section className={showCompanion ? 'chat-layout with-companion' : 'chat-layout'}>
     <div className="chat-pane">
-      <header className="chat-header"><div className="conversation-heading"><span className="eyebrow">{t('ui.chatWith')}</span><h1>{selectedTitle}</h1></div><div className="header-actions"><button type="button" className="icon-button" disabled={archived || Boolean(wechatTranscript)} aria-label={snapshot.app.resolvedLocale === 'zh-CN' ? '委派文本任务' : 'Delegate text task'} title={snapshot.app.resolvedLocale === 'zh-CN' ? '委派文本任务' : 'Delegate text task'} onClick={() => void openDelegation()}><TreeStructure size={17} /></button><button type="button" className="icon-button" aria-expanded={delegationsOpen} aria-label={snapshot.app.resolvedLocale === 'zh-CN' ? '委派状态' : 'Delegation status'} title={snapshot.app.resolvedLocale === 'zh-CN' ? '委派状态' : 'Delegation status'} onClick={() => setDelegationsOpen(!delegationsOpen)}><ListChecks size={17} /></button><div className="session-control"><ClockCounterClockwise size={18} /><select aria-label={t('chat.new')} title={t('ui.recent')} value={sessionId} disabled={conversationBusy} onChange={(event) => selectSession(event.target.value)}><option value="">{t('chat.new')}</option>{snapshot.sessions.filter((session) => !session.deletedAt && (!session.archivedAt || session.id === sessionId)).map((session) => <option key={session.id} value={session.id}>{session.title}</option>)}</select></div>{selectedConversation && <ConversationMenu session={selectedConversation} disabled={conversationBusy} t={t} onAction={onConversationAction} />}<button type="button" className="icon-button" aria-label={t(companionOpen ? 'ui.hideCompanion' : 'ui.showCompanion')} title={t(companionOpen ? 'ui.hideCompanion' : 'ui.showCompanion')} aria-expanded={companionOpen} onClick={() => setCompanionOpen(!companionOpen)}><SidebarSimple size={18} /></button><button type="button" className="icon-button" disabled={conversationBusy} aria-label={t('ui.newSession')} title={t('ui.newSession')} onClick={() => selectSession('')}><Plus size={18} /></button></div></header>
+      <header className="chat-header"><div className="conversation-heading"><span className="eyebrow">{t('ui.chatWith')}</span><h1>{selectedTitle}</h1></div><div className="header-actions">
+        <button type="button" className="icon-button" disabled={archived || Boolean(wechatTranscript)} aria-label={snapshot.app.resolvedLocale === 'zh-CN' ? '委派文本任务' : 'Delegate text task'} title={snapshot.app.resolvedLocale === 'zh-CN' ? '委派文本任务' : 'Delegate text task'} onClick={() => void openDelegation()}><TreeStructure size={17} /></button>
+        <button type="button" className="icon-button" aria-expanded={delegationsOpen} aria-label={snapshot.app.resolvedLocale === 'zh-CN' ? '委派状态' : 'Delegation status'} title={snapshot.app.resolvedLocale === 'zh-CN' ? '委派状态' : 'Delegation status'} onClick={() => setDelegationsOpen(!delegationsOpen)}><ListChecks size={17} /></button>
+        <div className="session-control"><ClockCounterClockwise size={18} /><select aria-label={t('chat.new')} title={t('ui.recent')} value={sessionId} disabled={conversationBusy} onChange={(event) => selectSession(event.target.value)}><option value="">{t('chat.new')}</option>{snapshot.sessions.filter((session) => !session.deletedAt && (!session.archivedAt || session.id === sessionId)).map((session) => <option key={session.id} value={session.id}>{session.title}</option>)}</select></div>
+        {selectedConversation && <ConversationMenu session={selectedConversation} disabled={conversationBusy} t={t} onAction={onConversationAction} />}
+        <button ref={companionToggle} type="button" className="icon-button" aria-label={t(companionOpen ? 'ui.hideCompanion' : 'ui.showCompanion')} title={t(companionOpen ? 'ui.hideCompanion' : 'ui.showCompanion')} aria-controls="chat-companion" aria-expanded={companionOpen} onClick={() => setCompanionOpen(!companionOpen)}><SidebarSimple size={18} /></button>
+        <button type="button" className="icon-button" disabled={conversationBusy} aria-label={t('ui.newSession')} title={t('ui.newSession')} onClick={() => selectSession('')}><Plus size={18} /></button>
+      </div></header>
       {delegationsOpen && !wechatTranscript && <div className="delegation-chat-panel"><Delegations focusRevision={focusDelegationRevision} focusBatchId={focusDelegationId} key={sessionId} sessionId={sessionId} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} draft={delegationDraft?.sessionId === sessionId ? delegationDraft : null} onDraftChange={setDelegationDraft} /></div>}
       <div className="message-list" ref={messageList} aria-live="polite" onScroll={(event) => {
         const list = event.currentTarget;
         followOutput.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 40;
       }}><div className="transcript-inner">{messagesState.length === 0 && sessionId && loadedSession !== sessionId ? <p className="chat-loading muted" role="status">{t('chat.loadingHistory')}</p> : messagesState.length === 0 ? wechatTranscript ? <p className="muted">{t('conversation.wechatEmpty')}</p> : !snapshot.providers.some((provider) => provider.enabled) ? <QuickSetup locale={snapshot.app.resolvedLocale} refresh={refresh} /> : <div className="chat-welcome"><CompanionAvatar name={name} large /><h2>{t('ui.emptyTitle')}</h2><p>{t('ui.emptyDetail')}</p>{!draft.trim() && <div className="prompt-list">{['ui.promptHello', 'ui.promptDay', 'ui.promptFocus'].map((key) => <button type="button" key={key} onClick={() => setDraft(t(key))}>{t(key)}<ArrowUp size={14} /></button>)}</div>}</div> : messagesState.map((message) => <article key={message.id} className={`message ${message.role}${arriving.has(message.id) ? ' is-arriving' : ''}`} data-status={message.status} data-followup-to={message.followupToMessageId}
           onAnimationEnd={(event) => { if (event.target === event.currentTarget) arrived(message.id); }}>
-        {message.role === 'assistant' ? <CompanionAvatar name={name} /> : null}<div className="message-body">{message.role !== 'user' ? <small className="speaker-name">{message.role === 'assistant' ? name : message.role}</small> : null}{wechatTranscript ? <>{message.role === 'user' && <small className="speaker-name">{message.wechatSender ?? t(wechatTranscript === 'private' ? 'conversation.wechatPrivate' : wechatTranscript === 'friend' ? 'conversation.wechatFriend' : 'conversation.wechatGroup')}</small>}<p className="wechat-message-text">{message.content}</p></> : message.role === 'assistant' ? <ChatReply message={message} progress={progressByMessage[message.id]} animate={message.id === liveMessageId} t={t} onReveal={followLatest} /> : <>{message.followupToMessageId && <small className="chat-followup-label">{t('chat.interaction.followup')}</small>}<p>{message.content}</p></>}<ChatImages attachments={message.attachments} />{interaction?.approval?.messageId === message.id && <ChatApprovalCard key={interaction.approval.id} approval={interaction.approval} disabled={cancellingRun !== null || running !== interaction.runId} t={t} decide={decideApproval} />}{message.timerReceipts?.map((receipt) => <div className="timer-receipt" role="status" key={receipt.timerId}><strong>{t('timer.created')}: {receipt.label || t('timer.title')}</strong><time dateTime={receipt.dueAt}>{formatTimerDeadline(receipt.dueAt, receipt.timeZone)}</time></div>)}{message.memoryReceipts?.map((receipt) => <div className="memory-receipt" role="status" key={receipt.memoryId}><strong>{t(receipt.expiresAt ? 'memory.temporarySaved' : receipt.scope?.kind === 'session' ? 'memory.sessionSaved' : receipt.reused ? 'memory.alreadySaved' : 'memory.saved')}</strong><p>{receipt.text}</p><button type="button" className="secondary" onClick={manageMemory}>{t('memory.view')}</button></div>)}{message.memoryForget && <ChatMemoryForget message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => forgetMemory(message, memoryId)} view={manageMemory} />}{message.memoryEdit && <ChatMemoryEdit message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => editMemory(message, memoryId)} view={manageMemory} />}{message.role === 'assistant' && <ChatContextReceipts message={message} t={t} />}{message.status === 'failed' ? <small className="message-error" role="alert">{t(CHAT_ERROR_KEYS[message.errorCode ?? ''] ?? 'chat.runFailed')}</small> : null}{message.status === 'failed' && message.errorCode?.startsWith('tool.permission') ? <button type="button" className="secondary" onClick={managePermissions}>{t('tool.openPermissions')}</button> : null}{message.status === 'cancelled' ? <small className="message-note">{t('ui.stopped')}</small> : null}{message.role === 'assistant' && (message.status === 'failed' || message.status === 'cancelled') ? <button type="button" className="secondary" disabled={archived || conversationBusy || submitting || running !== null || modelSaving || provider === undefined} onClick={() => void retry(message.id)}>{t('chat.retry')}</button> : null}{message.role === 'assistant' && message.status === 'complete' && message.content.length > 0 ? <span className="copy-slot"><button type="button" className={copied?.id === message.id && !copied.failed ? 'copy-message is-copied' : 'copy-message'} onClick={() => void copy(message)}>{copied?.id === message.id && !copied.failed ? <Check key="done" size={12} className="copy-icon" /> : <Copy key="copy" size={12} className="copy-icon" />}{t(copied?.id === message.id && !copied.failed ? 'ui.copied' : 'ui.copy')}</button>{copied?.id === message.id && copied.failed ? <small className="copy-error" role="alert">{t('ui.copyFailed')}</small> : null}</span> : null}</div>
+        {message.role === 'assistant' ? <CompanionAvatar name={name} /> : null}<div className="message-body">{message.role !== 'user' ? <small className="speaker-name">{message.role === 'assistant' ? name : message.role}</small> : null}{wechatTranscript ? <>{message.role === 'user' && <small className="speaker-name">{message.wechatSender ?? t(wechatTranscript === 'private' ? 'conversation.wechatPrivate' : wechatTranscript === 'friend' ? 'conversation.wechatFriend' : 'conversation.wechatGroup')}</small>}<p className="wechat-message-text">{message.content}</p></> : message.role === 'assistant' ? <ChatReply message={message} progress={progressByMessage[message.id]} animate={message.id === liveMessageId} t={t} onReveal={followLatest} /> : <>{message.followupToMessageId && <small className="chat-followup-label">{t('chat.interaction.followup')}</small>}<p>{message.content}</p></>}<ChatImages attachments={message.attachments} />{interaction?.approval?.messageId === message.id && <ChatApprovalCard key={interaction.approval.id} approval={interaction.approval} disabled={cancellingRun !== null || running !== interaction.runId} t={t} decide={decideApproval} />}
+        {message.timerReceipts?.map(receipt => <div className="timer-receipt" role="status" key={receipt.timerId}>
+          <strong>{t('timer.created')}: {receipt.label || t('timer.title')}</strong>
+          <time dateTime={receipt.dueAt}>{formatTimerDeadline(receipt.dueAt, receipt.timeZone)}</time>
+          <small>{t(`timer.${receipt.delivery ?? 'app'}`)}</small>
+        </div>)}
+        {message.memoryReceipts?.map((receipt) => <div className="memory-receipt" role="status" key={receipt.memoryId}><strong>{t(receipt.expiresAt ? 'memory.temporarySaved' : receipt.scope?.kind === 'session' ? 'memory.sessionSaved' : receipt.reused ? 'memory.alreadySaved' : 'memory.saved')}</strong><p>{receipt.text}</p><button type="button" className="secondary" onClick={manageMemory}>{t('memory.view')}</button></div>)}{message.memoryForget && <ChatMemoryForget message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => forgetMemory(message, memoryId)} view={manageMemory} />}{message.memoryEdit && <ChatMemoryEdit message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => editMemory(message, memoryId)} view={manageMemory} />}{message.role === 'assistant' && <ChatContextReceipts message={message} t={t} />}{message.status === 'failed' ? <small className="message-error" role="alert">{t(CHAT_ERROR_KEYS[message.errorCode ?? ''] ?? 'chat.runFailed')}</small> : null}{message.status === 'failed' && message.errorCode?.startsWith('tool.permission') ? <button type="button" className="secondary" onClick={managePermissions}>{t('tool.openPermissions')}</button> : null}{message.status === 'cancelled' ? <small className="message-note">{t('ui.stopped')}</small> : null}{message.role === 'assistant' && (message.status === 'failed' || message.status === 'cancelled') ? <button type="button" className="secondary" disabled={archived || conversationBusy || submitting || running !== null || modelSaving || provider === undefined} onClick={() => void retry(message.id)}>{t('chat.retry')}</button> : null}{message.role === 'assistant' && message.status === 'complete' && message.content.length > 0 ? <span className="copy-slot"><button type="button" className={copied?.id === message.id && !copied.failed ? 'copy-message is-copied' : 'copy-message'} onClick={() => void copy(message)}>{copied?.id === message.id && !copied.failed ? <Check key="done" size={12} className="copy-icon" /> : <Copy key="copy" size={12} className="copy-icon" />}{t(copied?.id === message.id && !copied.failed ? 'ui.copied' : 'ui.copy')}</button>{copied?.id === message.id && copied.failed ? <small className="copy-error" role="alert">{t('ui.copyFailed')}</small> : null}</span> : null}</div>
       </article>)}{sessionId && !wechatTranscript && window.deskpet.chatWork && <ChatWorkPanel sessionId={sessionId} api={window.deskpet.chatWork} locale={snapshot.app.resolvedLocale} onOpenSession={selectSession} onContinueArtifact={onContinueArtifact} continuationDisabled={conversationBusy || archived} />}</div></div>
       <div className="composer-region">
         {unfinishedTopic?.sessionId === sessionId && !archived && <div className="chat-interaction-note" role="status">
@@ -941,19 +983,20 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
         </>}
       </div>
     </div>
-    {narrow ? <dialog className="companion-drawer" ref={drawer} aria-label={name} onCancel={() => setCompanionOpen(false)} onClose={() => setCompanionOpen(false)}>{panel}</dialog> : showCompanion ? panel : null}
+    {narrow ? <dialog id="chat-companion" className="companion-drawer" ref={drawer} aria-label={name} onCancel={() => setCompanionOpen(false)} onClose={event => { if (!event.currentTarget.open) setCompanionOpen(false); }}>{panel}</dialog>
+      : <div id="chat-companion" className="docked-companion" inert={!showCompanion} aria-hidden={!showCompanion}>{panel}</div>}
   </section>;
 };
 
 /** Everything about her in one place: look, persona, voice, diary and check-ins. */
-const CompanionPage = ({ initialTab, snapshot, name, t, refresh }: { initialTab: CompanionTab; snapshot: Snapshot; name: string; t: Translator; refresh: () => Promise<void> }): JSX.Element => {
-  const [tab, setTab] = useState<CompanionTab>(initialTab);
+const CompanionPage = ({ tab, setTab, snapshot, name, t, refresh }: { tab: CompanionTab; setTab(tab: CompanionTab): void; snapshot: Snapshot; name: string; t: Translator; refresh: () => Promise<void> }): JSX.Element => {
   // The check-in card and its advanced rules edit one policy; a save in either reloads the other.
   const [careRevision, setCareRevision] = useState({ card: 0, advanced: 0 });
   const locale = snapshot.app.resolvedLocale, zh = locale === 'zh-CN';
   const tabs: Array<[CompanionTab, string]> = [['look', zh ? '形象' : 'Look'], ['persona', zh ? '人设' : 'Persona'], ['voice', zh ? '声音' : 'Voice'], ['diary', zh ? '日记' : 'Diary'], ['care', zh ? '主动关心' : 'Check-ins']];
   return <section><Header eyebrow={t('nav.companion')} title={name} />
-    <div className="memory-tabs" role="tablist">{tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+    <TabStrip selection={tab}>{tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}</TabStrip>
+    <div className="tab-content" key={tab}>
     {tab === 'look' && <CompanionLook state={snapshot.character} name={name} t={t} refresh={refresh} />}
     {tab === 'persona' && <><PersonaSettings locale={locale} nickname={snapshot.relationship.nickname} /><CharacterSheetSettings locale={locale} /></>}
     {tab === 'voice' && <VoiceSettings locale={locale} />}
@@ -964,11 +1007,12 @@ const CompanionPage = ({ initialTab, snapshot, name, t, refresh }: { initialTab:
       <CompanionJournalSettings zh={zh} part="delivery" />
       <details className="settings-more"><summary>{zh ? '高级：问候规则与记录' : 'Advanced: check-in rules and records'}</summary><EventProactiveSettings api={window.deskpet.automation} providers={snapshot.providers} locale={locale}
         refreshKey={careRevision.card} onSaved={() => setCareRevision(current => ({ ...current, advanced: current.advanced + 1 }))} /></details>
-    </>}
+    </>}</div>
   </section>;
 };
 
 const CompanionLook = ({ state, name, t, refresh }: { state: CharacterState; name: string; t: Translator; refresh: () => Promise<void> }): JSX.Element => {
+  const { scale, change, failed } = useCompanionScale(state.scale);
   const missingCore = state.coreState !== 'ready';
   const missingModel = state.modelState === 'missing' || state.modelState === 'invalid';
   const [error, setError] = useState(false);
@@ -977,17 +1021,19 @@ const CompanionLook = ({ state, name, t, refresh }: { state: CharacterState; nam
     catch { setError(true); }
   };
   return <div>{missingCore || missingModel ? <><h2>{t('setup.title')}</h2><p className="muted">{t('setup.security')}</p></> : <p className="muted">{t('ui.companionDetail')}</p>}
-    {error ?<p role="alert" className="error-banner">{t('common.error')}</p> : null}
+    {error || failed ? <p role="alert" className="error-banner">{t('common.error')}</p> : null}
     {state.importError && <p role="alert" className="error-banner">{t(state.importError)}</p>}
     {state.pendingImportId !== null && <div role="status" className="panel"><p>{t('setup.loading')}</p><button type="button" className="secondary" onClick={() => void perform(() => window.deskpet.character.cancelImport())}>{t('setup.cancel')}</button></div>}
-    {(missingCore || missingModel) ? <div className="setup-grid"><SetupStep number="1" title={t('setup.coreTitle')} detail={t('setup.coreDetail')} ready={!missingCore}><button type="button" onClick={() => void perform(() => window.deskpet.character.importCore())}>{t('setup.chooseCore')}</button></SetupStep><SetupStep number="2" title={t('setup.modelTitle')} detail={t('setup.modelDetail')} ready={!missingModel}><button type="button" disabled={missingCore} onClick={() => void perform(() => window.deskpet.character.importModel())}>{t('setup.chooseModel')}</button></SetupStep></div> : <div className="companion-page-grid"><div className="companion-preview-card"><LiveCompanion name={name} ready={state.modelState === 'ready'} t={t} /><small>{t('ui.livePreview')}</small></div><div className="panel companion-settings"><h2>{t('ui.modelDetails')}</h2><div className="setting-row"><label htmlFor="model-scale">{t('companion.scale')} · {Math.round(state.scale * 100)}%</label><input id="model-scale" type="range" min="0.2" max="3" step="0.1" value={state.scale} onChange={(event) => void perform(() => window.deskpet.character.setScale(Number(event.target.value)))} /></div><div className="setting-row"><label htmlFor="model-expression">{t('companion.expression')}</label><select id="model-expression" value={state.expression ?? ''} onChange={(event) => void perform(() => window.deskpet.character.setExpression(event.target.value || null))}><option value="">{t('companion.defaultExpression')}</option>{state.expressions.map((expression) => <option key={expression} value={expression}>{expression === 'Watermark' ? t('ui.watermark') : expression}</option>)}</select></div><p className="muted model-name">{state.modelName}</p><div className="button-row"><button type="button" onClick={() => void perform(() => window.deskpet.character.playAction('interact'))}>{t('companion.action')}</button><button type="button" className="secondary" onClick={() => void perform(() => window.deskpet.character.setScale(1))}>{t('ui.resetScale')}</button><button type="button" className="secondary" onClick={() => void perform(() => window.deskpet.character.importModel())}>{t('setup.changeModel')}</button></div></div></div>}
+    {(missingCore || missingModel) ? <div className="setup-grid"><SetupStep number="1" title={t('setup.coreTitle')} detail={t('setup.coreDetail')} ready={!missingCore}><button type="button" onClick={() => void perform(() => window.deskpet.character.importCore())}>{t('setup.chooseCore')}</button></SetupStep><SetupStep number="2" title={t('setup.modelTitle')} detail={t('setup.modelDetail')} ready={!missingModel}><button type="button" disabled={missingCore} onClick={() => void perform(() => window.deskpet.character.importModel())}>{t('setup.chooseModel')}</button></SetupStep></div> : <div className="companion-page-grid"><div className="companion-preview-card"><LiveCompanion name={name} ready={state.modelState === 'ready'} t={t} /><small>{t('ui.livePreview')}</small></div><div className="panel companion-settings"><h2>{t('ui.modelDetails')}</h2><div className="setting-row"><label htmlFor="model-scale">{t('companion.scale')} · {Math.round(scale * 100)}%</label><input id="model-scale" type="range" min="0.2" max="3" step="0.1" value={scale} onChange={(event) => void change(event.target.valueAsNumber)} /></div><div className="setting-row"><label htmlFor="model-expression">{t('companion.expression')}</label><select id="model-expression" value={state.expression ?? ''} onChange={(event) => void perform(() => window.deskpet.character.setExpression(event.target.value || null))}><option value="">{t('companion.defaultExpression')}</option>{state.expressions.map((expression) => <option key={expression} value={expression}>{expression === 'Watermark' ? t('ui.watermark') : expression}</option>)}</select></div><p className="muted model-name">{state.modelName}</p><div className="button-row"><button type="button" onClick={() => void perform(() => window.deskpet.character.playAction('interact'))}>{t('companion.action')}</button><button type="button" className="secondary" onClick={() => void change(1)}>{t('ui.resetScale')}</button><button type="button" className="secondary" onClick={() => void perform(() => window.deskpet.character.importModel())}>{t('setup.changeModel')}</button></div></div></div>}
   </div>;
 };
 
-const SetupStep = ({ number, title, detail, ready, children }: { number: string; title: string; detail: string; ready: boolean; children: ReactNode }): JSX.Element => <article className={ready ? 'setup-step ready' : 'setup-step'}><span className="step-number">{ready ? '✓' : number}</span><div><h2>{title}</h2><p>{detail}</p>{children}</div></article>;
+const SetupStep = ({ number, title, detail, ready, children }: { number: string; title: string; detail: string; ready: boolean; children: ReactNode }): JSX.Element => <article className={ready ? 'setup-step ready' : 'setup-step'}><span className="step-number"><span key={String(ready)}>{ready ? '✓' : number}</span></span><div><h2>{title}</h2><p>{detail}</p>{children}</div></article>;
 
 const FocusPage = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void> }): JSX.Element => {
   const [title, setTitle] = useState('');
+  const [due, setDue] = useState('');
+  const [selectedTask, setSelectedTask] = useState('');
   const [minutes, setMinutes] = useState(25);
   const [focus, setFocus] = useState(snapshot.focus);
   const [error, setError] = useState(false);
@@ -1011,7 +1057,9 @@ const FocusPage = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Translator
     event.preventDefault();
     if (title.trim().length === 0) return;
     await perform(async () => {
-      await window.deskpet.tasks.upsert({ id: crypto.randomUUID(), title: title.trim(), notes: '', status: 'todo', dueAt: null });
+      const task = await window.deskpet.tasks.upsert({ id: crypto.randomUUID(), title: title.trim(), notes: '', status: 'todo', dueAt: due ? new Date(due).toISOString() : null });
+      setSelectedTask(task.id);
+      setDue('');
       setTitle('');
     });
   };
@@ -1029,6 +1077,9 @@ const FocusPage = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Translator
     }
   };
   const active = focus?.status === 'running' || focus?.status === 'paused';
+  const openTasks = snapshot.tasks.filter(task => task.status === 'todo' || task.status === 'doing');
+  const selected = openTasks.find(task => task.id === selectedTask)?.id ?? '';
+  const linked = snapshot.tasks.find(task => task.id === focus?.taskId);
   const remaining = focus === null ? minutes * 60 : Math.max(0, focus.plannedSeconds - focus.elapsedSeconds);
   const time = `${Math.floor(remaining / 60).toString().padStart(2, '0')}:${(remaining % 60).toString().padStart(2, '0')}`;
   return <section><Header eyebrow={t('nav.focus')} title={t('focus.title')} />
@@ -1036,15 +1087,21 @@ const FocusPage = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Translator
     <div className="two-column"><div className="panel focus-panel">
       <div className="focus-time" aria-label={t('focus.remaining')}>{time}</div>
       {focus?.status === 'completed' ? <p role="status">{t('focus.finished')}</p> : null}
+      {linked && <p>{linked.status === 'done' && focus?.status === 'completed'
+        ? <span role="status">{t('focus.taskCompleted')}: {linked.title}</span> : linked.title}{focus?.status === 'completed' && openTasks.includes(linked) &&
+        <button type="button" className="secondary" disabled={pendingTaskStates[linked.id] !== undefined} onClick={() => void toggleTask(linked)}>{t('focus.taskDone')}</button>}</p>}
+      {!active && <label>{t('focus.task')}<select value={selected} onChange={event => setSelectedTask(event.target.value)}>
+        <option value="">{t('focus.noTask')}</option>{openTasks.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
+      </select></label>}
       <label>{t('form.duration')}<input type="number" min="1" max="1440" disabled={active} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} /></label>
       <div className="button-row">
-        {!active ? <button type="button" onClick={() => void perform(() => window.deskpet.tasks.startFocus({ taskId: null, plannedSeconds: minutes * 60 }))}>{t('focus.start')}</button>
+        {!active ? <button type="button" onClick={() => void perform(() => window.deskpet.tasks.startFocus({ taskId: selected || null, plannedSeconds: minutes * 60 }))}>{t('focus.start')}</button>
           : focus?.status === 'running' ? <button type="button" onClick={() => void perform(() => window.deskpet.tasks.pauseFocus())}>{t('focus.pause')}</button>
             : <button type="button" onClick={() => void perform(() => window.deskpet.tasks.resumeFocus())}>{t('focus.resume')}</button>}
         <button type="button" className="secondary" disabled={!active} onClick={() => void perform(() => window.deskpet.tasks.stopFocus('completed'))}>{t('focus.complete')}</button>
       </div>
-    </div><div className="panel"><h2>{t('tasks.title')}</h2><form className="inline-form" onSubmit={(event) => void addTask(event)}><input aria-label={t('form.title')} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('form.title')} /><button type="submit">{t('tasks.add')}</button></form>
-      <ul className="simple-list">{snapshot.tasks.map((task) => <li key={task.id}><input type="checkbox" aria-label={task.title} disabled={pendingTaskStates[task.id] !== undefined} checked={(pendingTaskStates[task.id] ?? task.status) === 'done'} onChange={() => void toggleTask(task)} /><strong>{task.title}</strong></li>)}</ul>
+    </div><div className="panel"><h2>{t('tasks.title')}</h2><form className="inline-form" onSubmit={(event) => void addTask(event)}><input aria-label={t('form.title')} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('form.title')} /><label>{t('focus.due')}<input type="datetime-local" value={due} onChange={event => setDue(event.target.value)} /></label><button type="submit">{t('tasks.add')}</button></form>
+      <ul className="simple-list">{snapshot.tasks.map((task) => <li key={task.id}><input type="checkbox" aria-label={task.title} disabled={pendingTaskStates[task.id] !== undefined} checked={(pendingTaskStates[task.id] ?? task.status) === 'done'} onChange={() => void toggleTask(task)} /><strong>{task.title}</strong>{task.dueAt && <time dateTime={task.dueAt}>{new Date(task.dueAt).toLocaleString(snapshot.app.resolvedLocale)}</time>}</li>)}</ul>
     </div></div>
   </section>;
 };
@@ -1095,7 +1152,7 @@ const MemoryPage = ({ onUseQuery, conversationBusy, currentSessionTitle, items, 
     catch (cause) { setError(cause instanceof Error && cause.message.includes('repository.commitUncertain') ? 'repository.commitUncertain' : cause instanceof Error && cause.message.includes('memory.forgetPending') ? 'memory.forgetPending' : cause instanceof Error && cause.message.includes('memory.forgetStale') ? 'memory.forgetStale' : 'memory.forgetFailed'); }
     finally { setBusy(false); }
   };
-  return <section><Header eyebrow={t('nav.memory')} title={t('memory.title')} /><div className="memory-tabs" role="tablist"><button type="button" role="tab" aria-selected={tab === 'memories'} onClick={() => setTab('memories')}>{t('memory.title')}</button>{inbox && <button type="button" role="tab" aria-selected={tab === 'inbox'} onClick={() => setTab('inbox')}>{locale === 'zh-CN' ? '收件箱' : 'Inbox'}</button>}<button type="button" role="tab" aria-selected={tab === 'imports'} onClick={() => setTab('imports')}>{t('imports.tab')}</button><button type="button" role="tab" aria-selected={tab === 'consolidation'} onClick={() => setTab('consolidation')}>{locale === 'zh-CN' ? '手动整理' : 'Manual consolidation'}</button><button type="button" role="tab" aria-selected={tab === 'nightly'} onClick={() => setTab('nightly')}>{locale === 'zh-CN' ? '夜间整理' : 'Nightly tidy-up'}</button></div>{tab === 'inbox' && inbox ? <WeChatInboxPanel api={inbox} locale={locale} /> : tab === 'nightly' ? <MemorySleepPanel api={window.deskpet.memorySleep} locale={locale} onMemoryChanged={refresh}/> : tab === 'consolidation' ? <>{!currentSessionId && <button type="button" disabled={busy || conversationBusy} onClick={() => void startSession()}>{locale === 'zh-CN' ? '开始整理审阅' : 'Start consolidation review'}</button>}{error && <p role="alert">{t(error)}</p>}<MemoryConsolidation openBatchId={openBatchId} providers={providers} sessionId={currentSessionId} locale={locale} /></> : tab === 'imports' ? <ConversationImports t={t} providers={providers} activeProviderId={activeProviderId} refresh={refresh} /> : <>{window.deskpet.autoMemory && <AutoMemoryToggle api={window.deskpet.autoMemory} locale={locale} listModels={window.deskpet.providers.listModels} />}{localOnly > 0 && <div className="panel"><p>{locale === 'zh-CN' ? `有 ${localOnly} 条记忆标为仅本地，云端模型看不到。已经标为仅本地的旧对话不会因此改变。` : `${localOnly} memories are local-only, so cloud models cannot see them. Earlier conversations already marked local-only stay that way.`}</p><button type="button" disabled={busy} onClick={() => void shareAll()}>{confirmShare ? (locale === 'zh-CN' ? `确认：${localOnly} 条全部改为可发云端` : `Confirm: allow all ${localOnly} for cloud models`) : (locale === 'zh-CN' ? '全部改为可发云端' : 'Allow all for cloud models')}</button>{confirmShare && <button type="button" disabled={busy} onClick={() => setConfirmShare(false)}>{locale === 'zh-CN' ? '取消' : 'Cancel'}</button>}</div>}<div className="card-grid">{items.length === 0 ? <Empty text={t('memory.empty')} /> : items.map((item) => <article className="memory-card" key={item.id} data-memory-id={item.id}><p>{item.text}</p><div>{item.tags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div><MemoryContextControls key={`${item.id}:${item.contextMetadata?.revision ?? 0}:${currentSessionId}`} item={item} currentSessionId={currentSessionId} t={t} refresh={refresh} /><ConfirmButton label={t('common.delete')} confirmLabel={locale === 'zh-CN' ? '确认删除' : 'Delete'} cancelLabel={t('common.cancel')} disabled={busy} onConfirm={() => void remove(item)} /></article>)}</div><details className="settings-more memory-add"><summary>{locale === 'zh-CN' ? '手动添加一条记忆' : 'Add a memory yourself'}</summary><div className="panel"><form className="stack-form" onSubmit={(event) => void save(event)}><textarea aria-label={t('form.text')} value={text} onChange={(event) => setText(event.target.value)} placeholder={t('form.text')} /><input aria-label={t('form.tags')} value={tags} onChange={(event) => setTags(event.target.value)} placeholder={t('form.tags')} /><button type="submit" disabled={busy}>{t('memory.add')}</button>{error && <p role="alert">{t(error)}</p>}</form></div></details>{window.deskpet.companionRecent && <CompanionRecentPanel api={window.deskpet.companionRecent} locale={locale} />}{window.deskpet.memoryRecall && <MemoryRecallPanel api={window.deskpet.memoryRecall} sessionId={currentSessionId || undefined} sessionTitle={currentSessionTitle} memoryVersion={items.map(item => `${item.id}:${item.contextMetadata?.revision ?? 0}`).sort().join('|')} locale={locale} onUseQuery={onUseQuery} continuationDisabled={conversationBusy} />}</>}</section>;
+  return <section><Header eyebrow={t('nav.memory')} title={t('memory.title')} /><TabStrip selection={tab}><button type="button" role="tab" aria-selected={tab === 'memories'} onClick={() => setTab('memories')}>{t('memory.title')}</button>{inbox && <button type="button" role="tab" aria-selected={tab === 'inbox'} onClick={() => setTab('inbox')}>{locale === 'zh-CN' ? '收件箱' : 'Inbox'}</button>}<button type="button" role="tab" aria-selected={tab === 'imports'} onClick={() => setTab('imports')}>{t('imports.tab')}</button><button type="button" role="tab" aria-selected={tab === 'consolidation'} onClick={() => setTab('consolidation')}>{locale === 'zh-CN' ? '手动整理' : 'Manual consolidation'}</button><button type="button" role="tab" aria-selected={tab === 'nightly'} onClick={() => setTab('nightly')}>{locale === 'zh-CN' ? '夜间整理' : 'Nightly tidy-up'}</button></TabStrip><div className="tab-content" key={tab}>{tab === 'inbox' && inbox ? <WeChatInboxPanel api={inbox} locale={locale} /> : tab === 'nightly' ? <MemorySleepPanel api={window.deskpet.memorySleep} locale={locale} onMemoryChanged={refresh}/> : tab === 'consolidation' ? <>{!currentSessionId && <button type="button" disabled={busy || conversationBusy} onClick={() => void startSession()}>{locale === 'zh-CN' ? '开始整理审阅' : 'Start consolidation review'}</button>}{error && <p role="alert">{t(error)}</p>}<MemoryConsolidation openBatchId={openBatchId} providers={providers} sessionId={currentSessionId} locale={locale} /></> : tab === 'imports' ? <ConversationImports t={t} providers={providers} activeProviderId={activeProviderId} refresh={refresh} /> : <>{window.deskpet.autoMemory && <AutoMemoryToggle api={window.deskpet.autoMemory} locale={locale} listModels={window.deskpet.providers.listModels} />}{localOnly > 0 && <div className="panel"><p>{locale === 'zh-CN' ? `有 ${localOnly} 条记忆标为仅本地，云端模型看不到。已经标为仅本地的旧对话不会因此改变。` : `${localOnly} memories are local-only, so cloud models cannot see them. Earlier conversations already marked local-only stay that way.`}</p><button type="button" disabled={busy} onClick={() => void shareAll()}>{confirmShare ? (locale === 'zh-CN' ? `确认：${localOnly} 条全部改为可发云端` : `Confirm: allow all ${localOnly} for cloud models`) : (locale === 'zh-CN' ? '全部改为可发云端' : 'Allow all for cloud models')}</button>{confirmShare && <button type="button" disabled={busy} onClick={() => setConfirmShare(false)}>{locale === 'zh-CN' ? '取消' : 'Cancel'}</button>}</div>}<div className="card-grid">{items.length === 0 ? <Empty text={t('memory.empty')} /> : items.map((item) => <article className="memory-card" key={item.id} data-memory-id={item.id}><p>{item.text}</p><div>{item.tags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div><MemoryContextControls key={`${item.id}:${item.contextMetadata?.revision ?? 0}:${currentSessionId}`} item={item} currentSessionId={currentSessionId} t={t} refresh={refresh} /><ConfirmButton label={t('common.delete')} confirmLabel={locale === 'zh-CN' ? '确认删除' : 'Delete'} cancelLabel={t('common.cancel')} disabled={busy} onConfirm={() => void remove(item)} /></article>)}</div><details className="settings-more memory-add"><summary>{locale === 'zh-CN' ? '手动添加一条记忆' : 'Add a memory yourself'}</summary><div className="panel"><form className="stack-form" onSubmit={(event) => void save(event)}><textarea aria-label={t('form.text')} value={text} onChange={(event) => setText(event.target.value)} placeholder={t('form.text')} /><input aria-label={t('form.tags')} value={tags} onChange={(event) => setTags(event.target.value)} placeholder={t('form.tags')} /><button type="submit" disabled={busy}>{t('memory.add')}</button>{error && <p role="alert">{t(error)}</p>}</form></div></details>{window.deskpet.companionRecent && <CompanionRecentPanel api={window.deskpet.companionRecent} locale={locale} />}{window.deskpet.memoryRecall && <MemoryRecallPanel api={window.deskpet.memoryRecall} sessionId={currentSessionId || undefined} sessionTitle={currentSessionTitle} memoryVersion={items.map(item => `${item.id}:${item.contextMetadata?.revision ?? 0}`).sort().join('|')} locale={locale} onUseQuery={onUseQuery} continuationDisabled={conversationBusy} />}</>}</div></section>;
 };
 
 
@@ -1119,7 +1176,7 @@ const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { sna
   return <section><Header eyebrow={t('nav.settings')} title={t('nav.settings')} /><div className="settings-layout"><div className="settings-tabs" role="tablist">{SETTINGS_GROUPS.map(group => <div className="settings-tab-group" key={group.tabs[0]}>
     <span className="settings-tab-heading">{zh ? group.zh : group.en}</span>
     {group.tabs.filter(id => id !== 'minecraft' || dedicated).map(id => <button type="button" role="tab" aria-selected={tab === id} key={id} onClick={() => setTab(id)}>{id === 'minecraft' ? 'Minecraft' : t(`settings.${id}`)}</button>)}
-  </div>)}</div><div className="settings-panel">
+  </div>)}</div><div className="settings-panel" key={tab}>
     {tab === 'general' && <GeneralSettings snapshot={snapshot} t={t} refresh={refresh} />}
     {tab === 'providers' && <ProviderSettings providers={snapshot.providers} activeId={snapshot.app.activeProviderId ?? snapshot.providers.find((item) => item.enabled)?.id ?? null} t={t} refresh={refresh} />}
     {tab === 'plugins' && <PluginsSettings providers={snapshot.providers} locale={snapshot.app.resolvedLocale} onPermissions={() => setTab('permissions')} onOpenSession={onOpenSession} refresh={refresh} />}
@@ -1184,7 +1241,24 @@ const MigrationSettings = ({ t, refresh }: { t: Translator; refresh: () => Promi
   </div>;
 };
 
-const GeneralSettings = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void> }): JSX.Element => <div><h2>{t('settings.general')}</h2><div className="setting-row"><label htmlFor="language">{t('settings.language')}</label><select id="language" value={snapshot.app.locale} onChange={(event) => void window.deskpet.app.setLocale(event.target.value as AppState['locale']).then(refresh)}><option value="system">{t('settings.system')}</option><option value="en">{t('settings.english')}</option><option value="zh-CN">{t('settings.chinese')}</option></select></div><div className="setting-row"><label htmlFor="theme">{t('settings.theme')}</label><select id="theme" value={snapshot.app.theme} onChange={(event) => void window.deskpet.app.setTheme(event.target.value as AppState['theme']).then(refresh)}><option value="system">{t('settings.system')}</option><option value="light">{t('settings.light')}</option><option value="dark">{t('settings.dark')}</option></select></div><div className="setting-row"><label htmlFor="hotkey">{t('settings.hotkey')}</label><div className="setting-control"><HotkeyRecorder value={snapshot.app.hotkey} zh={snapshot.app.resolvedLocale === 'zh-CN'} onChange={async (next) => { await window.deskpet.app.setHotkey(next); await refresh(); }} /><span className={`status-pill ${snapshot.app.hotkeyRegistered ? 'succeeded' : 'failed'}`}>{snapshot.app.hotkeyRegistered ? t('capability.state.available') : t('capability.state.unavailable')}</span></div></div><StartupSettings app={snapshot.app} t={t} refresh={refresh} /><details className="settings-more"><summary>{t('settings.capabilities')}</summary><div className="capability-list">{snapshot.app.capabilities.map((item) => <CapabilityRow key={item.id} item={item} t={t} />)}</div></details></div>;
+const GeneralSettings = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void> }): JSX.Element => <div>
+  <h2>{t('settings.general')}</h2>
+  <div className="setting-row"><label htmlFor="language">{t('settings.language')}</label>
+    <select id="language" value={snapshot.app.locale} onChange={(event) => void window.deskpet.app.setLocale(event.target.value as AppState['locale']).then(refresh)}>
+      <option value="system">{t('settings.system')}</option><option value="en">{t('settings.english')}</option><option value="zh-CN">{t('settings.chinese')}</option>
+    </select></div>
+  <div className="setting-row"><label htmlFor="theme">{t('settings.theme')}</label>
+    <select id="theme" value={snapshot.app.theme} onChange={(event) => void window.deskpet.app.setTheme(event.target.value as AppState['theme']).then(refresh)}>
+      <option value="system">{t('settings.system')}</option><option value="light">{t('settings.light')}</option><option value="dark">{t('settings.dark')}</option>
+    </select></div>
+  <GlassSetting percent={snapshot.app.glassTransparency} t={t} />
+  <div className="setting-row"><label htmlFor="hotkey">{t('settings.hotkey')}</label><div className="setting-control">
+    <HotkeyRecorder value={snapshot.app.hotkey} zh={snapshot.app.resolvedLocale === 'zh-CN'} onChange={async (next) => { await window.deskpet.app.setHotkey(next); await refresh(); }} />
+    <span className={`status-pill ${snapshot.app.hotkeyRegistered ? 'succeeded' : 'failed'}`}>{snapshot.app.hotkeyRegistered ? t('capability.state.available') : t('capability.state.unavailable')}</span>
+  </div></div>
+  <StartupSettings app={snapshot.app} t={t} refresh={refresh} />
+  <details className="settings-more"><summary>{t('settings.capabilities')}</summary><div className="capability-list">{snapshot.app.capabilities.map((item) => <CapabilityRow key={item.id} item={item} t={t} />)}</div></details>
+</div>;
 
 const CapabilityRow = ({ item, t }: { item: PlatformCapability; t: Translator }): JSX.Element => <div className="capability-row"><div><strong>{item.id}</strong><small>{t(item.reasonCode)}</small></div><span className={`status-pill ${item.state}`}>{t(`capability.state.${item.state}`)}</span></div>;
 

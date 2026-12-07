@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePresence } from './use-presence';
+import { TabStrip } from './TabStrip';
 import type { ComponentRef, FormEvent, JSX, KeyboardEvent } from 'react';
 import { Archive, ArrowCounterClockwise, DotsThree, MagnifyingGlass, PencilSimple, PushPin, Trash, X } from '@phosphor-icons/react';
 
@@ -49,10 +50,14 @@ export const useConversationActions = (t: Translator, onChanged: (session: ChatS
     else void perform(action, session);
   };
   const shown = usePresence(request);
+  const feedbackKey = (request === null ? error : null) ?? notice;
+  const feedback = usePresence(feedbackKey);
+  const isError = feedback.value === 'conversation.busy' || feedback.value === 'conversation.failed';
   return {
     act, pending,
-    feedback: error !== null && request === null ? <div className="conversation-feedback error-banner" role="alert">{t(error)}<button type="button" className="icon-button" aria-label={t('conversation.dismiss')} onClick={() => setError(null)}><X size={16} /></button></div>
-      : notice !== null ? <div className="conversation-feedback" role="status">{t(notice)}<button type="button" className="icon-button" aria-label={t('conversation.dismiss')} onClick={() => setNotice(null)}><X size={16} /></button></div> : null,
+    feedback: feedback.value !== null && <div className={isError ? 'conversation-feedback error-banner' : 'conversation-feedback'}
+      role={isError ? 'alert' : 'status'} inert={feedback.leaving} aria-hidden={feedback.leaving || undefined}>
+      {t(feedback.value)}<button type="button" className="icon-button" aria-label={t('conversation.dismiss')} onClick={() => { setError(null); setNotice(null); }}><X size={16} /></button></div>,
     dialog: shown.value === null ? null : <ConversationDialog key={shown.value.opening} request={shown.value} leaving={shown.leaving} pending={pending !== null} error={error} t={t} close={() => { if (!pendingRef.current) { setRequest(null); setError(null); } }} submit={(title) => perform(shown.value!.action, shown.value!.session, title)} />,
   };
 };
@@ -85,6 +90,7 @@ export const ConversationMenu = ({ session, disabled, t, onAction }: {
   session: ChatSession; disabled: boolean; t: Translator; onAction(action: ConversationAction, session: ChatSession): void;
 }): JSX.Element => {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const popup = usePresence(disabled ? null : position);
   const root = useRef<ComponentRef<'div'>>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<ComponentRef<'div'>>(null);
@@ -109,7 +115,7 @@ export const ConversationMenu = ({ session, disabled, t, onAction }: {
   }, [position]);
   const keyDown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPosition(null); trigger.current?.focus(); return; }
-    if (event.key === 'Tab') { setPosition(null); return; }
+    if (event.key === 'Tab') { setPosition(null); trigger.current?.focus(); return; }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const buttons = Array.from(menu.current?.querySelectorAll('button') ?? []);
@@ -120,7 +126,7 @@ export const ConversationMenu = ({ session, disabled, t, onAction }: {
   const icons: Record<ConversationAction, JSX.Element> = { rename: <PencilSimple size={16} />, pin: <PushPin size={16} />, unpin: <PushPin size={16} weight="fill" />, archive: <Archive size={16} />, unarchive: <ArrowCounterClockwise size={16} />, delete: <Trash size={16} />, restore: <ArrowCounterClockwise size={16} /> };
   return <div className="conversation-menu" ref={root}>
     <button ref={trigger} type="button" className="icon-button conversation-menu-trigger" disabled={disabled} aria-label={`${t('conversation.actions')}: ${session.title}`} title={t('conversation.actions')} aria-haspopup="menu" aria-expanded={position !== null && !disabled} onClick={() => position === null ? open() : setPosition(null)} onKeyDown={(event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(); } }}><DotsThree size={20} weight="bold" /></button>
-    {position !== null && !disabled && createPortal(<div ref={menu} className="conversation-popup" style={position} role="menu" aria-label={`${t('conversation.actions')}: ${session.title}`} onKeyDown={keyDown}>{actions.map((action) => <button key={action} type="button" role="menuitem" className={action === 'delete' ? 'destructive' : ''} onClick={() => { setPosition(null); trigger.current?.focus(); onAction(action, session); }}>{icons[action]}{t(actionKeys[action])}</button>)}</div>, document.querySelector('.app-shell') ?? document.body)}
+    {popup.value !== null && createPortal(<div ref={menu} className="conversation-popup" style={popup.value} role="menu" inert={popup.leaving} aria-hidden={popup.leaving || undefined} aria-label={`${t('conversation.actions')}: ${session.title}`} onKeyDown={keyDown}>{actions.map((action) => <button key={action} type="button" role="menuitem" className={action === 'delete' ? 'destructive' : ''} onClick={() => { setPosition(null); trigger.current?.focus(); onAction(action, session); }}>{icons[action]}{t(actionKeys[action])}</button>)}</div>, document.querySelector('.app-shell') ?? document.body)}
   </div>;
 };
 
@@ -130,7 +136,7 @@ export const ConversationManager = ({ t, locale, busy, onSelect, onAction }: {
   const [scope, setScope] = useState<NonNullable<ChatSessionListOptions['scope']>>('active');
   const [query, setQuery] = useState('');
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ key: string; items: ChatSession[] } | null>(null);
+  const [result, setResult] = useState<{ key: string; scope: typeof scope; items: ChatSession[] } | null>(null);
   const [error, setError] = useState(false);
   const key = JSON.stringify([scope, query.trim(), revision]);
   const reload = useCallback(() => setRevision((current) => current + 1), []);
@@ -140,21 +146,21 @@ export const ConversationManager = ({ t, locale, busy, onSelect, onAction }: {
     setError(false);
     const timer = setTimeout(() => {
       void window.deskpet.chat.listSessions({ scope, query: query.trim() }).then((items) => {
-        if (!cancelled) setResult({ key, items });
+        if (!cancelled) setResult({ key, scope, items });
       }).catch(() => { if (!cancelled) setError(true); });
     }, query.trim().length > 0 ? 160 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [scope, query, key]);
   const loading = result?.key !== key;
-  const items = loading ? [] : result.items;
+  const items = result?.scope === scope ? result.items : [];
   return <section className="conversation-manager">
     <header className="page-header"><span>{t('nav.chat')}</span><h1>{t('conversation.manage')}</h1><p>{t('conversation.detail')}</p></header>
     <div className="conversation-search"><MagnifyingGlass size={18} /><input type="search" aria-label={t('conversation.search')} placeholder={t('conversation.search')} value={query} maxLength={240} onChange={(event) => setQuery(event.target.value)} /></div>
-    <div className="conversation-tabs" role="tablist" aria-label={t('conversation.scope')}>{(['active', 'archived', 'deleted'] as const).map((value) => <button type="button" role="tab" aria-selected={scope === value} aria-controls="conversation-list" key={value} onClick={() => setScope(value)}>{t(`conversation.${value}`)}</button>)}</div>
+    <TabStrip className="conversation-tabs" selection={scope} label={t('conversation.scope')}>{(['active', 'archived', 'deleted'] as const).map((value) => <button type="button" role="tab" aria-selected={scope === value} aria-controls="conversation-list" key={value} onClick={() => setScope(value)}>{t(`conversation.${value}`)}</button>)}</TabStrip>
     {scope !== 'active' && <p className="conversation-scope-note">{t(scope === 'archived' ? 'conversation.archivedDetail' : 'conversation.deletedDetail')}</p>}
     {busy && <p className="muted">{t('conversation.busy')}</p>}
     <div id="conversation-list" role="tabpanel" aria-label={t(`conversation.${scope}`)} aria-busy={loading && !error}>
-      {error ? <p role="alert">{t('conversation.loadFailed')} <button type="button" onClick={reload}>{t('common.retry')}</button></p> : loading ? <p role="status">{t('common.loading')}</p> : items.length === 0 ? <div className="empty-state">{t(query.trim() ? 'conversation.noMatches' : 'conversation.empty')}</div> : <ul className="conversation-list">{items.map((session) => <li key={session.id} className="conversation-row" aria-label={session.title}>
+      {error ? <p role="alert">{t('conversation.loadFailed')} <button type="button" onClick={reload}>{t('common.retry')}</button></p> : items.length === 0 ? loading ? <p role="status">{t('common.loading')}</p> : <div className="empty-state">{t(query.trim() ? 'conversation.noMatches' : 'conversation.empty')}</div> : <ul className="conversation-list" inert={loading}>{items.map((session) => <li key={session.id} className="conversation-row" aria-label={session.title}>
         <div className="conversation-row-main">{session.deletedAt ? <strong>{session.title}</strong> : <button type="button" className="conversation-open" disabled={busy} onClick={() => onSelect(session.id)}>{session.pinnedAt && <PushPin size={14} weight="fill" aria-label={t('conversation.pinned')} />}<span>{session.title}</span></button>}
           <time dateTime={session.deletedAt ?? session.archivedAt ?? session.updatedAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(session.deletedAt ?? session.archivedAt ?? session.updatedAt))}</time>
         </div>

@@ -29,13 +29,9 @@
 .chat-image-open img { display: block; width: auto; max-width: min(260px,100%); height: auto; max-height: 300px; object-fit: contain; }
 .chat-images figcaption { color: var(--muted,#64748b); font-size: .78rem; margin: 5px 0; overflow-wrap: anywhere; }
 .chat-image-unavailable { padding: 16px; border: 1px dashed var(--border,#dce2df); border-radius: 10px; color: var(--muted,#64748b); font-size: .82rem; }
-.media-preview-backdrop { position: fixed; inset: 0; z-index: 1000; background: #0a152ccc; display: grid; place-items: center; padding: 20px; }
-.media-preview { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 95vw; max-height: 95vh; padding: 16px; border-radius: 16px; background: var(--surface,#fff); }
+.media-preview-dialog { padding: 0; border: 1px solid var(--border); border-radius: 16px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow: auto; color: var(--text); background: var(--glass-floating); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--shadow-md); }
+.media-preview-dialog::backdrop { background: rgb(10 21 44 / 65%); }
+.media-preview { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
 .media-preview>img { max-width: min(85vw,900px); max-height: 72vh; object-fit: contain; }
 .media-preview>p { margin: 0; overflow-wrap: anywhere; }
 @media(max-width:700px) { .media-library .page-header { flex-wrap: wrap; } .media-grid { grid-template-columns: repeat(auto-fill,minmax(180px,1fr)); } .media-card>img { height: 160px; } .media-library-controls>label { min-width: 100%; } }
-/* The preview comes over the page from the image that opened it; the backdrop only fades. */
-.media-preview-backdrop { animation: motion-fade-in var(--motion-layer) var(--motion-ease-out) backwards; }
-.media-preview { animation: media-preview-in var(--motion-layer) var(--motion-ease-out) backwards; }
-@keyframes media-preview-in { from { opacity: 0; scale: var(--media-preview-scale, .97); } }
-@media (prefers-reduced-motion: reduce) { .media-preview { --media-preview-scale: 1; } }

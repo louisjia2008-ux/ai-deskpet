@@ -14,6 +14,7 @@ import { readMcpManifest } from './mcp-manifest';
 import type { LocalToolModel } from './mcp-local-turn';
 import { McpHttpClient } from './mcp-client';
 import { ToolFailure } from '../runtime/tool-failure';
+import { chatWorkRecords } from '../domain/chat-work-schemas';
 
 interface Host {
   bridgeVault: { getSecret(id:string):Promise<string|null>; setSecret(id:string,value:string):Promise<void>; deleteSecret(id:string):Promise<void> };
@@ -29,7 +30,7 @@ interface Host {
 const skillDigest = (text: string): string => createHash('sha256').update(text).digest('hex');
 const restrictPriorSkillUse = (state: PersistentState, id: string): void => {
   const sessions = new Set<string>();
-  for (const task of state.chatWorkTasks) if (task.skillReferences?.some(reference => reference.id === id)) {
+  for (const task of chatWorkRecords(state)) if (task.skillReferences?.some(reference => reference.id === id)) {
     task.privacy = 'local-only'; sessions.add(task.sessionId);
   }
   for (const session of state.chatSessions) if (sessions.has(session.id)) session.historyPrivacy = 'local-only';
@@ -297,7 +298,7 @@ export class DesktopExtensions implements DesktopExtensionsAPI {
     await this.repo.transaction(state => {
       this.#available();
       if (input.sourceTaskId) {
-        const task = state.chatWorkTasks.find(item => item.id === input.sourceTaskId && item.status === 'completed');
+        const task = chatWorkRecords(state).find(item => item.id === input.sourceTaskId && item.status === 'completed');
         if (!task || !state.chatSessions.some(item => item.id === task.sessionId && !item.deletedAt)) throw new Error('extensions.changed');
       }
       const current = input.id ? state.desktopExtensions.skills.find(item => item.id === input.id) : undefined;

@@ -20,6 +20,7 @@ const appState = (locale: ResolvedLocale): AppState => ({
   locale,
   resolvedLocale: locale,
   theme: 'dark',
+  glassTransparency: 55,
   hotkey: 'Alt+Space',
   hotkeyRegistered: true,
   autoLaunch: false,
@@ -70,7 +71,7 @@ const api = (locale: ResolvedLocale): DeskPetApi => ({
   jobs: { submit: vi.fn(), list: vi.fn(async () => []), get: vi.fn(), cancel: vi.fn(), onChanged: on },
   proactive: { getState: vi.fn(async () => ({ enabled: false, frequency: 'occasional' as const, status: 'off' as const, nextAt: null, attemptsToday: 0, dailyLimit: 6, sessionId: null, lastMessageAt: null })), configure: vi.fn(), noteInteraction: vi.fn(async () => undefined), onChanged: on },
   app: {
-    getState: vi.fn(async () => appState(locale)), setLocale: vi.fn(), setTheme: vi.fn(), setHotkey: vi.fn(), setAutoLaunch: vi.fn(),
+    getState: vi.fn(async () => appState(locale)), setLocale: vi.fn(), setTheme: vi.fn(), setGlassTransparency: vi.fn(), setHotkey: vi.fn(), setAutoLaunch: vi.fn(),
     showConsole: vi.fn(), setOverlayVisible: vi.fn(), getDiagnostics: vi.fn(), openLoginSettings: vi.fn(), onChanged: on,
   },
   backup: { create: vi.fn(), restore: vi.fn(), restart: vi.fn(), cancelRestore: vi.fn(), getState: vi.fn(async () => ({ restorePrepared: false })) },
@@ -550,11 +551,12 @@ describe('chat interaction regressions', () => {
   it('shows a trusted timer confirmation even when the model returns no text', async () => {
     const { emit, persisted } = chatFixture(); await openChat(); sendQuestion();
     await screen.findByRole('button', { name: 'Stop' });
-    const receipt = { timerId: crypto.randomUUID(), label: 'Stretch', seconds: 180, dueAt: '2026-10-22T10:01:30Z', timeZone: 'Asia/Shanghai' };
+    const receipt = { timerId: crypto.randomUUID(), label: 'Stretch', seconds: 180, dueAt: '2026-10-22T10:01:30Z', timeZone: 'Asia/Shanghai', delivery: 'system' as const };
     await act(async () => { emit({ type: 'timer-created', runId, messageId: assistantId, receipt }); });
     expect(screen.getByText('2026-10-22 18:01:30 (Asia/Shanghai, GMT+08:00)')).toBeInTheDocument();
     await act(async () => { emit({ type: 'finished', runId, message: { ...persisted[1] as ChatMessage, status: 'complete', content: '', timerReceipts: [receipt] } }); });
     expect(screen.getByText('Timer created: Stretch').closest('article')).toHaveAttribute('data-status', 'complete');
+    expect(screen.getByText('System notification · works after quitting')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
@@ -670,6 +672,7 @@ describe('task and focus interaction regressions', () => {
     installApi('en');
     let task: DeskTask = { id: crypto.randomUUID(), title: 'Ship the repair', notes: 'Keep this note', status: 'todo', dueAt: null, createdAt: timestamp, updatedAt: timestamp };
     vi.spyOn(window.deskpet.tasks, 'list').mockImplementation(async () => [task]);
+    vi.spyOn(window.deskpet.tasks, 'getFocus').mockResolvedValue({ id: crypto.randomUUID(), taskId: task.id, startedAt: timestamp, plannedSeconds: 60, elapsedSeconds: 60, status: 'completed' });
     const upsert = vi.spyOn(window.deskpet.tasks, 'upsert').mockImplementation(async (input) => {
       const validated = taskInputSchema.parse(input);
       task = { ...task, ...validated };
@@ -679,10 +682,12 @@ describe('task and focus interaction regressions', () => {
     await screen.findByRole('navigation');
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Schedules' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Focus' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: task.title }));
+    expect(screen.getByRole('checkbox', { name: task.title })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark this to-do done' }));
     await waitFor(() => expect(screen.getByRole('checkbox', { name: task.title })).toBeChecked());
     await waitFor(() => expect(screen.getByRole('checkbox', { name: task.title })).toBeEnabled());
     expect(upsert).toHaveBeenCalledWith({ id: task.id, title: task.title, notes: task.notes, status: 'done', dueAt: null });
+    expect(await screen.findByText(`To-do completed: ${task.title}`)).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 

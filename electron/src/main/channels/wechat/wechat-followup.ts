@@ -1,5 +1,5 @@
 import { providerFailureCode } from '../../../shared/provider-errors';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { defaultWeChatFollowupSettings, wechatFollowupItemSchema, wechatFollowupSettingsSchema } from '../../../shared/wechat-followup';
 import type { WeChatFollowupAction, WeChatFollowupItem, WeChatFollowupSettings } from '../../../shared/wechat-followup';
@@ -9,7 +9,7 @@ import type { VaultKeyProvider } from '../../persistence/encrypted-json-store';
 import { packWeChatDigestLines } from './wechat-group-digest';
 import { WeChatDigestFailure } from './wechat-digest-scheduler';
 import type { WeChatDigestContext, WeChatDigestOutput, WeChatDigestSpec } from './wechat-digest-scheduler';
-import { classifyWeChatFollowup } from './wechat-followup-evidence';
+import { classifyWeChatFollowup, followupDueAt } from './wechat-followup-evidence';
 import type { WeChatFollowupClassification, WeChatFollowupEvidenceRow } from './wechat-followup-evidence';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -20,9 +20,12 @@ const scanInterval = 3 * minute;
 const maxSnoozeAttempts = 3;
 const maxItems = 256;
 const storedItem = wechatFollowupItemSchema.extend({ groupId: hash, sources: z.array(hash).min(1).max(256),
-  done: z.boolean(), reportedAt: at.nullable(), snoozeExhausted: z.literal(true).optional() });
+  promiseId: hash.optional(),
+  todoId: z.string().uuid().optional(), todoDueAt: z.iso.datetime().nullable().optional(), todoDueSourceAt: at.optional(),
+  evidence: z.strictObject({ at, count: z.number().int().min(0).max(256) }).optional(), // Source seconds and number of replies at that second.
+  done: z.boolean(), closedByReply: z.literal(true).optional(), reportedAt: at.nullable(), snoozeExhausted: z.literal(true).optional() });
 const reportLinesSchema = z.array(z.strictObject({ item: storedItem.pick({ id: true, groupId: true, summary: true,
-  deadline: true, snoozedUntil: true }), text: z.string().max(500) })).min(1).max(3);
+  deadline: true, snoozedUntil: true, promised: true, promiseId: true }), text: z.string().max(500) })).min(1).max(3);
 const snoozeBubbleSchema = z.union([
   z.strictObject({ lines: reportLinesSchema, attempts: z.number().int().min(0).max(maxSnoozeAttempts - 1) }),
   reportLinesSchema.transform(lines => ({ lines, attempts: 0 })), // Previously queued bubbles had no counter.
@@ -37,13 +40,35 @@ type SnoozeBubble = z.infer<typeof snoozeBubbleSchema>;
 const empty = (): State => ({ binding: null, settings: defaultWeChatFollowupSettings(), revision: 0, since: {}, items: [] });
 const shortCode = (item: WeChatFollowupItem): string => item.id.slice(0, 12);
 const evidenceKey = (item: Pick<Item, 'groupId' | 'id'>): string => `${item.groupId}:${item.id}`;
+type Evidence = NonNullable<Item['evidence']>;
+const laterThan = (a: Evidence, b: Evidence): boolean => a.at > b.at || a.at === b.at && a.count > b.count;
+function sameOpenPromise(kept: Item | undefined, start: WeChatFollowupClassification['promiseStart']): boolean {
+  if (!kept?.promised || !start) return false;
+  if (kept.promiseId) return kept.promiseId === start.id;
+  // Before promise IDs, a pending/receipted batch used the untagged key.
+  // Keep it for this occurrence; a later evidenced start gets its own ID.
+  return !kept.evidence || !laterThan(start, kept.evidence);
+}
+const sameOccurrence = (item: Item, expected: ReportLine['item']): boolean =>
+  item.id === expected.id && item.groupId === expected.groupId && item.snoozedUntil === expected.snoozedUntil &&
+  item.promised === expected.promised && item.promiseId === expected.promiseId;
+function invitationDeliveryId(binding: string, lines: ReportLine[]): string {
+  // The batch and its wording are frozen in the encrypted queue. A new
+  // promise changes the key; re-reading or reformatting the same one does not.
+  const occurrences = lines.map(({ item }) => item.promiseId
+    ? [item.id, item.snoozedUntil, item.groupId, item.promiseId] : [item.id, item.snoozedUntil]);
+  return createHash('sha256').update(JSON.stringify(['wechat-followup-snooze', binding, occurrences])).digest('hex');
+}
 const tidy = (text: string, max: number): string => [...text.replace(/[\p{C}\p{Z}]+/gu, ' ').trim()].slice(0, max)
   .join('').slice(0, max).replace(/[\uD800-\uDFFF]$/u, '').trimEnd();
-const reportText = (lines: ReportLine[]): string | undefined =>
-  packWeChatDigestLines(['等你处理｜群里还没看到你的回复', ...lines.map(line => line.text), '回「展开跟进 编号」查看'])[0];
+const reportText = (lines: ReportLine[]): string | undefined => {
+  const promised = lines.some(line => line.item.promised);
+  return packWeChatDigestLines([promised ? '等你处理｜群消息与已答应的事' : '等你处理｜群里还没看到你的回复',
+    ...lines.map(line => line.text), promised ? '要记到桌面待办吗？回「记为待办 编号」' : '回「展开跟进 编号」查看'])[0];
+};
 
 export type WeChatFollowupRead = { rows: WeChatFollowupEvidenceRow[]; truncated: boolean };
-export const followupCommand = /^(?:待跟进|等你处理|(?:展开|完成)\s*跟进\s+([a-f0-9]{12})|稍后\s*跟进\s+([a-f0-9]{12})(?:\s+([0-9]{1,5}))?)$/iu;
+export const followupCommand = /^(?:待跟进|等你处理|(?:(?:展开|完成)\s*跟进|记为待办)\s+([a-f0-9]{12})|稍后\s*跟进\s+([a-f0-9]{12})(?:\s+([0-9]{1,5}))?)$/iu;
 
 interface Host {
   available(): boolean;
@@ -55,6 +80,7 @@ interface Host {
   read(binding: string, groupId: string, since: number, until: number): Promise<WeChatFollowupRead>;
   summarize(input: { binding: string; groupId: string; text: string; settings: WeChatFollowupSettings; guard: WeChatDigestContext }): Promise<string>;
   deliverOwner(input: { binding: string; deliveryId: string; text: string }): Promise<'sent' | 'retry' | 'uncertain'>;
+  addTodo?(input: { id: string; title: string; dueAt: string | null }, guard: () => Promise<void>): Promise<void>;
   now?(): number;
 }
 
@@ -62,6 +88,8 @@ export class WeChatFollowup {
   readonly #store: EncryptedJsonStore<State>;
   #state: State | null = null;
   #queue: Promise<unknown> = Promise.resolve();
+  #readSequence = 0;
+  readonly #lastAppliedRead = new Map<string, number>();
   #scan: Promise<void> | null = null;
   #cancel: AbortController | null = null;
   #nextScan = 0;
@@ -80,7 +108,11 @@ export class WeChatFollowup {
     return next;
   }
 
-  async #load(): Promise<State> { return this.#state ??= await this.#store.load(); }
+  async #load(): Promise<State> {
+    if (this.#state) return this.#state;
+    const loaded = await this.#store.load();
+    return this.#state ??= loaded; // A concurrent load/commit may have already populated the cache.
+  }
 
   async #save(state: State): Promise<void> {
     try { await this.#store.save(state); this.#state = state; }
@@ -122,6 +154,7 @@ export class WeChatFollowup {
       const since = Object.fromEntries(settings.groups.map(group => [group.id, previous.since[group.id] ?? this.#now()]));
       await this.#save({ binding, settings, since, revision: Math.max(this.#now(), saved.revision + 1),
         items: previous.items.filter(item => Object.hasOwn(since, item.groupId)) });
+      this.#lastAppliedRead.clear();
       this.#nextScan = 0;
       this.#lastFailure = null;
     });
@@ -143,20 +176,42 @@ export class WeChatFollowup {
     if (state.binding !== binding) return [];
     return state.items.filter(item => !item.done && item.at > this.#now() - historyWindow)
       .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
-      .map(({ id, groupTitle, at, summary, detail, deadline, snoozedUntil }) => ({ id, groupTitle, at, summary, detail, deadline, snoozedUntil }));
+      .map(({ id, groupTitle, at, summary, detail, deadline, snoozedUntil, promised }) =>
+        ({ id, groupTitle, at, summary, detail, deadline, snoozedUntil, ...(promised ? { promised } : {}) }));
   }
 
   async act(binding: string, action: WeChatFollowupAction, guard = () => this.#authority(binding)): Promise<void> {
+    let approvedTodo: string | undefined;
+    if (action.action === 'add-todo') {
+      // A group reply may have fulfilled the promise since the private offer.
+      await guard(); await this.#authority(binding);
+      const state = await this.#load();
+      const item = state.items.find(row => row.id === action.id && row.promised && !row.done);
+      if (state.binding !== binding || !item) throw Error('wechat.followup_not_found');
+      approvedTodo = item.todoId;
+      const now = this.#now(), signal = AbortSignal.timeout(minute);
+      const fresh = await this.#collect(state, { binding, now, dueAt: now, signal,
+        assertCurrent: async () => { signal.throwIfAborted(); await guard(); await this.#authority(binding); } }, new Set([item.groupId]));
+      if (!fresh.verified.has(evidenceKey(item))) throw Error('wechat.followup_not_found');
+    }
     return this.#exclusive(async () => {
       await this.#authority(binding);
       const state = await this.#load();
-      const item = state.binding === binding ? state.items.find(row => row.id === action.id && !row.done) : undefined;
+      const item = state.binding === binding ? state.items.find(row => row.id === action.id && !row.done && row.at > this.#now() - historyWindow) : undefined;
       if (!item) throw Error('wechat.followup_not_found');
       await guard();
       await this.#authority(binding);
+      if (action.action === 'add-todo') {
+        if (!item.promised || !item.todoId || approvedTodo && item.todoId !== approvedTodo || !this.host.addTodo) throw Error('wechat.followup_not_found');
+        // The saved id makes a retry after either store's commit harmless.
+        const title = item.deadline && !item.todoDueAt && !item.summary.includes(item.deadline)
+          ? `${item.summary}（${item.deadline}）` : item.summary;
+        await this.host.addTodo({ id: item.todoId, title, dueAt: item.todoDueAt ?? null },
+          async () => { await guard(); await this.#authority(binding); });
+      }
       const snoozedUntil = action.action === 'snooze' ? this.#now() + action.minutes * minute : null;
       await this.#save({ ...state, items: state.items.map(row => row !== item ? row :
-        { ...item, done: action.action === 'done', snoozedUntil, reportedAt: null, snoozeExhausted: undefined }) });
+        { ...item, done: action.action !== 'snooze', closedByReply: undefined, snoozedUntil, reportedAt: null, snoozeExhausted: undefined }) });
       if (snoozedUntil !== null) this.#nextScan = Math.min(this.#nextScan, snoozedUntil);
     });
   }
@@ -169,12 +224,17 @@ export class WeChatFollowup {
     const code = m[1] ?? m[2];
     if (!code) {
       if (!items.length) return '目前没有待跟进事项。';
-      const lines = items.slice(0, 4).map(item => `${shortCode(item)} ${tidy(item.groupTitle, 20)} ${tidy(item.summary, 65)}`);
+      const lines = items.slice(0, 4).map(item => `${shortCode(item)} ${item.promised ? '已答应 · ' : ''}${tidy(item.groupTitle, 20)} ${tidy(item.summary, 65)}`);
       return packWeChatDigestLines(['等你处理', ...lines, ...(items.length > 4 ? ['更多见桌宠动态。'] : [])])[0] ?? '目前没有待跟进事项。';
     }
     const matches = items.filter(item => shortCode(item) === code.toLowerCase());
     if (matches.length !== 1) return '这项待跟进已处理、过期或无法唯一确认。';
     const item = matches[0]!;
+    if (text.trim().startsWith('记为待办')) {
+      if (!item.promised) return '这条群消息还没有待确认的承诺。';
+      await this.act(binding, { id: item.id, action: 'add-todo' }, assertCurrent);
+      return '已记入桌面待办，可在专注页继续。';
+    }
     if (text.trim().startsWith('展开')) return `${item.groupTitle} ${this.#formatAt(item.at)} ${item.detail || item.summary}${item.deadline ? ` 截止 ${item.deadline}` : ''}`;
     if (text.trim().startsWith('完成')) {
       await this.act(binding, { id: item.id, action: 'done' }, assertCurrent);
@@ -200,7 +260,7 @@ export class WeChatFollowup {
     if (await this.host.paused()) throw Error('wechat.followup_paused');
     const roster = new Map((await this.host.roster()).map(row => [row.id, row.title]));
     let failures = 0;
-    const groups: Array<{ id: string; title: string; items: WeChatFollowupClassification[] }> = [];
+    const groups: Array<{ id: string; title: string; order: number; items: WeChatFollowupClassification[] }> = [];
     for (const group of state.settings.groups) {
       if (only && !only.has(group.id)) continue;
       await guard.assertCurrent();
@@ -209,10 +269,11 @@ export class WeChatFollowup {
       const start = Math.max(state.since[group.id] ?? this.#now(), this.#now() - historyWindow + 2_000);
       if (Math.ceil(start / 1_000) >= until) continue;
       try {
+        const order = ++this.#readSequence;
         const read = await this.host.read(binding, group.id, Math.ceil(start / 1_000), until);
         await guard.assertCurrent();
         if (read.truncated) { failures++; continue; }
-        groups.push({ id: group.id, title, items: classifyWeChatFollowup(read.rows) });
+        groups.push({ id: group.id, title, order, items: classifyWeChatFollowup(read.rows) });
       } catch (error) {
         await guard.assertCurrent();
         if (await this.host.paused()) throw error;
@@ -224,22 +285,42 @@ export class WeChatFollowup {
       const latest = await this.#load();
       if (latest.binding !== binding || latest.revision !== state.revision) throw Error('wechat.authorityRevoked');
       let items = latest.items.filter(item => item.at > this.#now() - historyWindow);
-      for (const group of groups) for (const item of group.items) {
+      // A successful complete read supersedes older in-flight reads of that
+      // group, even if both had the same exclusive upper bound (whole seconds).
+      const fresh = groups.filter(group => group.order > (this.#lastAppliedRead.get(group.id) ?? 0));
+      for (const group of fresh) for (const item of group.items) {
         const previous = items.filter(row => row.groupId === group.id && row.sources.some(id => item.aliases.includes(id)));
-        const kept = previous[0];
+        const evidence = item.latestReply ?? { at: item.at, count: 0 };
+        if (previous.some(row => {
+          const prior = row.evidence ?? { at: (row.todoDueSourceAt ?? row.at) / 1000, count: 0 };
+          return laterThan(prior, evidence);
+        })) continue;
+        const kept = previous.find(row => row.done && !row.closedByReply) ?? previous[0];
         const id = kept?.id ?? item.id;
         const sources = [...new Set([...item.aliases, ...previous.flatMap(row => row.sources)])].slice(0, 256);
         items = items.filter(row => !previous.includes(row));
+        if (kept?.done && !kept.closedByReply) {
+          items.push({ ...kept, sources }); // Manual completion or a receipted to-do transfer is final.
+          continue;
+        }
+        const closedByReply = item.answered && !item.promised;
+        const newPromise = !!item.promiseStart && !sameOpenPromise(kept, item.promiseStart);
+        const todoDueSourceAt = (item.dueSourceAt ?? item.at) * 1000;
         const next = { id, groupId: group.id, groupTitle: tidy(group.title, 160) || '群聊', at: kept?.at ?? item.at * 1_000,
           summary: tidy(item.summary, 140), detail: tidy(item.detail, 240), deadline: tidy(item.dueText ?? '', 100) || null,
-          sources, done: item.answered || previous.some(row => row.done), snoozedUntil: kept?.snoozedUntil ?? null,
-          reportedAt: previous.find(row => row.reportedAt !== null)?.reportedAt ?? null,
-          ...(kept?.snoozeExhausted ? { snoozeExhausted: kept.snoozeExhausted } : {}) };
+          sources, evidence, done: closedByReply, ...(closedByReply ? { closedByReply: true as const } : {}), snoozedUntil: kept?.snoozedUntil ?? null,
+          ...(item.promised ? { promised: item.promised, promiseId: newPromise ? item.promiseStart!.id : kept?.promiseId,
+            todoId: !newPromise && kept?.todoId ? kept.todoId : randomUUID(), todoDueSourceAt,
+            todoDueAt: kept?.todoDueSourceAt === todoDueSourceAt && kept.deadline === item.dueText && kept.todoDueAt !== undefined
+              ? kept.todoDueAt : followupDueAt(item.dueText ?? null, todoDueSourceAt, this.host.timezone()) } : {}),
+          reportedAt: newPromise ? null : previous.find(row => row.reportedAt !== null)?.reportedAt ?? null,
+          ...(!newPromise && kept?.snoozeExhausted ? { snoozeExhausted: kept.snoozeExhausted } : {}) };
         if (next.summary) { items.push(next); verified.add(evidenceKey(next)); }
       }
       items = items.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-maxItems);
       const next = { ...latest, items };
       if (JSON.stringify(latest.items) !== JSON.stringify(items)) await this.#save(next);
+      for (const group of fresh) this.#lastAppliedRead.set(group.id, group.order);
       return next;
     });
     return { state: current, verified, failures };
@@ -248,7 +329,7 @@ export class WeChatFollowup {
   #eligible(state: State, verified: Set<string>, now: number, snoozedOnly: boolean): Item[] {
     return state.items.filter(item => verified.has(evidenceKey(item)) && !item.done && item.reportedAt === null &&
       item.at + state.settings.waitMinutes * minute <= now &&
-      (snoozedOnly ? !item.snoozeExhausted && item.snoozedUntil !== null && item.snoozedUntil <= now
+      (snoozedOnly ? !item.snoozeExhausted && (item.snoozedUntil !== null ? item.snoozedUntil <= now : item.promised)
         : item.snoozedUntil === null || item.snoozedUntil <= now));
   }
 
@@ -258,7 +339,7 @@ export class WeChatFollowup {
     for (let start = 0; start < Math.min(items.length, 12); start += 3) {
       const batch = items.slice(start, start + 3);
       const lines: ReportLine[] = [];
-      for (const { id, groupId, groupTitle, at, summary: original, deadline, snoozedUntil } of batch) {
+      for (const { id, groupId, groupTitle, at, summary: original, deadline, snoozedUntil, promised, promiseId } of batch) {
         let summary = original;
         if (settings.groups.some(group => group.id === groupId && group.cloud)) {
           try { summary = tidy(await this.host.summarize({ binding: guard.binding, groupId, text: original, settings, guard }), 75) || summary; }
@@ -267,8 +348,8 @@ export class WeChatFollowup {
             modelError = providerFailureCode(error, '') || modelError || 'wechat.digest_model';
           }
         }
-        lines.push({ item: { id, groupId, summary: original, deadline, snoozedUntil },
-          text: `${id.slice(0, 12)} ${tidy(groupTitle, 15)} ${this.#formatAt(at)} ${tidy(summary, 60)}${deadline ? ` 截止 ${tidy(deadline, 18)}` : ''}` });
+        lines.push({ item: { id, groupId, summary: original, deadline, snoozedUntil, ...(promised ? { promised, promiseId } : {}) },
+          text: `${id.slice(0, 12)} ${promised ? '已答应 · ' : ''}${tidy(groupTitle, 15)} ${this.#formatAt(at)} ${tidy(summary, 60)}${deadline ? ` 截止 ${tidy(deadline, 18)}` : ''}` });
       }
       const message = reportText(lines);
       if (message) result.set(message, lines);
@@ -305,8 +386,7 @@ export class WeChatFollowup {
       const now = this.#now();
       if (state.binding !== input.binding || state.revision !== revision || this.host.quiet(now) || await this.host.paused()) return 'retry' as const;
       const current = lines.filter(({ item: expected }) => fresh.verified.has(evidenceKey(expected)) && state.items.some(item =>
-        item.id === expected.id && item.groupId === expected.groupId && !item.done && item.reportedAt === null && item.snoozedUntil === expected.snoozedUntil &&
-          item.summary === expected.summary && item.deadline === expected.deadline));
+        sameOccurrence(item, expected) && !item.done && item.reportedAt === null && item.summary === expected.summary && item.deadline === expected.deadline));
       if (!current.length) return fresh.failures ? 'retry' as const : 'skipped' as const;
       const text = reportText(current);
       if (!text) return 'skipped' as const;
@@ -365,8 +445,7 @@ export class WeChatFollowup {
       }
       for (const [i, { lines, attempts }] of queue.entries()) {
         if (this.host.quiet(this.#now()) || await this.host.paused()) break;
-        const deliveryId = createHash('sha256').update(JSON.stringify(['wechat-followup-snooze', binding,
-          lines.map(({ item }) => [item.id, item.snoozedUntil])])).digest('hex');
+        const deliveryId = invitationDeliveryId(binding, lines);
         const result = await this.#deliver({ binding, deliveryId, text: '' }, state.revision, lines, guard);
         const remaining = queue.slice(i + 1);
         if (result === 'retry') {
@@ -397,8 +476,7 @@ export class WeChatFollowup {
       const state = await this.#load();
       // Drop this occurrence atomically with the queue update, not the item itself.
       // A manual re-snooze or the normal daily report can still pick up the item.
-      const items = exhausted ? state.items.map(item => exhausted.some(({ item: expected }) =>
-        item.id === expected.id && item.groupId === expected.groupId && item.snoozedUntil === expected.snoozedUntil)
+      const items = exhausted ? state.items.map(item => exhausted.some(({ item: expected }) => sameOccurrence(item, expected))
         ? { ...item, snoozeExhausted: true as const } : item) : state.items;
       await this.#save({ ...state, items, snoozeQueue: queue });
     });

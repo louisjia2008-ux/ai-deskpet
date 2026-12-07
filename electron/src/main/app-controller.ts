@@ -1,4 +1,6 @@
 import { registerResearchArtifactTools } from './tools/research-artifact-tools';
+import { operationUuid } from './domain/operation-uuid';
+import { macSystemTimers } from './macos-timer';
 import { LocalMemoryRecall } from './domain/memory-semantic-recall';
 import { MemoryRecallService } from './domain/memory-recall-service';
 import { ResearchTaskService } from './domain/research-task-service';
@@ -280,6 +282,7 @@ const PERMISSION_DESCRIPTORS: ReadonlyArray<Omit<PermissionDescriptor, 'state' |
   { capabilityId: 'minecraft.read', titleCode: 'permission.minecraftRead', detailCode: 'permission.minecraftRead.detail', risk: 'low' },
   { capabilityId: 'rea.analyze', titleCode: 'permission.rea', detailCode: 'permission.rea.detail', risk: 'medium' },
   { capabilityId: 'task.records', titleCode: 'permission.taskRecords', detailCode: 'permission.taskRecords.detail', risk: 'medium' },
+  { capabilityId: 'todo.create', titleCode: 'permission.todo', detailCode: 'permission.todo.detail', risk: 'medium' },
   { capabilityId: 'history.read', titleCode: 'permission.historyRead', detailCode: 'permission.historyRead.detail', risk: 'medium' },
   { capabilityId: 'skills.read', titleCode: 'permission.skills', detailCode: 'permission.skills.detail', risk: 'medium' },
   { capabilityId: 'chat.cron', titleCode: 'permission.chatCron', detailCode: 'permission.chatCron.detail', risk: 'high' },
@@ -596,12 +599,16 @@ export class AppController {
     this.#memory = new MemoryService(this.#repository);
     this.#imports = new ConversationImportService(this.#repository);
     this.#relationship = new RelationshipService(this.#repository);
-    this.#timers = new TimerService(this.#repository, async (timer) => {
-      const label = timer.label || this.#text('timer.title');
-      new Notification({ title: label, body: this.#text('timer.finished') }).show();
-      this.#character.setBubble(`${label}: ${this.#text('timer.finished')}`);
+    const showTimerBubble = async (timer: { label: string }): Promise<void> => {
+      this.#character.setBubble(`${timer.label || this.#text('timer.title')}: ${this.#text('timer.finished')}`);
       await this.#emitCharacter();
-    });
+    };
+    const systemTimers = process.platform === 'darwin' && app.isPackaged && !this.#standaloneWeChat
+      ? macSystemTimers(process.resourcesPath, () => this.#text('timer.finished')) : undefined;
+    this.#timers = new TimerService(this.#repository, async timer => {
+      new Notification({ title: timer.label || this.#text('timer.title'), body: this.#text('timer.finished') }).show();
+      await showTimerBubble(timer);
+    }, undefined, systemTimers, showTimerBubble);
     this.#events = new TaskEventStream(join(this.#dataRoot, 'events', 'tasks.jsonl'));
     this.#permissions = new PermissionGate(this.#repository, (audit) => {
       void this.#events.emit(randomUUID(), 'approval', 'succeeded', `Permission ${audit.action}.`, {
@@ -1024,8 +1031,8 @@ export class AppController {
       webPlugins: this.#webPlugins,
       secureWebOnly: runId => this.#workContexts.get(runId)?.channel.origin !== 'desktop',
       notify: async (title, body) => new Notification({ title, body }).show(),
-      createTimer: async (seconds, label, assertAuthorized) => {
-        const result = await this.#timers.create(seconds, label, new Date(), assertAuthorized);
+      createTimer: async (seconds, label, assertAuthorized, effectKey) => {
+        const result = await this.#timers.create(seconds, label, new Date(), assertAuthorized, effectKey ? operationUuid(`desktop-timer:${effectKey}`) : undefined);
         this.windows.send('console', 'timers:changed', this.#timers.list());
         return result;
       },
@@ -1074,6 +1081,20 @@ export class AppController {
       },
     });
     registerChatWorkTools(this.#tools, {service: this.#chatWork, context: (runId) => {const {sessionId,destination}=this.#workContext(runId);return {sessionId,destination};}});
+    const todoInput = z.strictObject({ title: z.string().trim().min(1).max(240),
+      dueAt: z.iso.datetime({ offset: true }).optional().describe('Only for a requested deadline; include the local UTC offset.'),
+      focusMinutes: z.number().int().min(1).max(1440).optional().describe('Only when the owner asks to start focusing on this to-do now.') });
+    this.#tools.register({ id: 'todo.create', title: 'Save a personal to-do', capabilityId: 'todo.create', risk: 'medium', sideEffect: true,
+      description: 'Save a real item on the desktop Focus page. Optionally set its deadline and start a linked focus session in the same operation. For relative deadlines check current local time. A timer or task.update does not create a to-do.',
+      inputSchema: todoInput, execute: async (input, context) => {
+        const { title, dueAt, focusMinutes } = todoInput.parse(input);
+        if (!context.effectKey) throw new ToolFailure('tool.invalidArguments');
+        const task = { id: operationUuid(`desktop-todo:${context.effectKey}`), title,
+          dueAt: dueAt ? new Date(dueAt).toISOString() : null, focusMinutes };
+        await this.#tasks.accept(task, () => { context.signal.throwIfAborted(); context.assertAuthorized?.(); });
+        this.windows.send('console', 'tasks:changed', null);
+        return { saved: true, ...task };
+      } });
     this.#tools.register({ id: 'moments.propose', title: 'Prepare a WeChat Moments post', capabilityId: 'wechat.moments', risk: 'medium', sideEffect: true,
       description: 'Draft one WeChat Moments post in your own voice and have the host draw its picture of you. The owner gets a preview in WeChat; nothing is posted until the owner replies there. Never include private details about the owner, friends or chats.',
       inputSchema: z.object({
@@ -1109,6 +1130,7 @@ export class AppController {
         },
       }});
     await this.#chatWork.recoverInterrupted();
+    await this.#timers.recover();
     this.#configureSession();
     this.#registerIpc();
     await this.#knowledge.initialize();
@@ -1281,6 +1303,7 @@ export class AppController {
       locale: settings.locale,
       resolvedLocale: this.#resolvedLocale(),
       theme: settings.theme,
+      glassTransparency: settings.glassTransparency,
       hotkey: settings.hotkey,
       hotkeyRegistered: this.#hotkeyRegistered,
       autoLaunch: this.#autoLaunch.state() === 'enabled' || this.#autoLaunch.state() === 'approval-required',
@@ -1842,6 +1865,10 @@ export class AppController {
       available: followupAvailable, paused: followupPaused, quiet: followupQuiet, ownerBinding: ownerBindingOrNull, timezone,
       roster: () => wechat.digestGroups(),
       read: (binding, groupId, since, until) => wechat.followupGroupRead(binding, groupId, since, until),
+      addTodo: async (input, guard) => {
+        await this.#tasks.accept({ ...input, fromWeChat: true }, guard);
+        this.windows.send('console', 'tasks:changed', null);
+      },
       summarize: ({ binding, groupId, text, settings, guard }) => {
         if (!settings.groups.some(group => group.id === groupId && group.cloud)) throw Error('wechat.authorityRevoked');
         return completeDigest(binding, true, settings.provider, 'followup')(
@@ -2604,6 +2631,11 @@ export class AppController {
     this.#ipc.register('recovery:get-state', consoleOnly, () => null);
     this.#ipc.register('app:set-locale', consoleOnly, async ({ locale }) => { await this.#settings.update({ locale }); this.#emitApp(); return this.#appState(); });
     this.#ipc.register('app:set-theme', consoleOnly, async ({ theme }) => { await this.#settings.update({ theme }); this.#applyAppearance(); this.#emitApp(); return this.#appState(); });
+    this.#ipc.register('app:set-glass-transparency', consoleOnly, async ({ percent }) => {
+      await this.#settings.update({ glassTransparency: percent });
+      this.#emitApp();
+      return this.#appState();
+    });
     this.#ipc.register('app:set-hotkey', consoleOnly, async ({ accelerator }) => {
       // Register the new shortcut before saving it; if the system refuses it, the old one stays in place.
       const previous = this.#settings.get().hotkey;
@@ -2939,7 +2971,7 @@ export class AppController {
 
     this.#ipc.register('tasks:list', consoleOnly, () => this.#tasks.list());
     this.#ipc.register('tasks:upsert', consoleOnly, async (payload) => { const before = this.#tasks.list().find((v) => v.id === payload.id); const result = await this.#tasks.upsert(payload);
-      if (result.status === 'done' && before?.status !== 'done') await this.#proactive.offer({id:`task:${result.id}:${result.updatedAt}`,kind:'task-completed',occurredAt:result.updatedAt,summary:`An app task completed: ${result.title.slice(0,240)}`});
+      if (result.status === 'done' && before?.status !== 'done') await this.#proactive.offer({id:`task:${result.id}:${result.updatedAt}`,kind:'task-completed',occurredAt:result.updatedAt,summary:result.fromWeChat ? 'An app task completed.' : `An app task completed: ${result.title.slice(0,240)}`}).catch(() => undefined);
       this.windows.send('console', 'tasks:changed', null); return result; });
     this.#ipc.register('tasks:remove', consoleOnly, async ({ id }) => { await this.#tasks.remove(id); this.windows.send('console', 'tasks:changed', null); });
     this.#ipc.register('tasks:get-focus', consoleOnly, () => this.#tasks.getFocus());
@@ -3023,7 +3055,15 @@ export class AppController {
     this.#ipc.register('relationship:set-nickname', consoleOnly, async ({ nickname }) => { const result = await this.#relationship.setNickname(nickname); this.windows.send('console', 'relationship:changed', result); return result; });
 
     this.#ipc.register('timers:list', consoleOnly, () => this.#timers.list());
-    this.#ipc.register('timers:cancel', consoleOnly, async ({ id }) => { await this.#timers.cancel(id); this.windows.send('console', 'timers:changed', this.#timers.list()); });
+    this.#ipc.register('timers:enable-system', consoleOnly, async ({ id }) => {
+      const enabled = await this.#timers.enableSystem(id);
+      this.windows.send('console', 'timers:changed', this.#timers.list());
+      return enabled;
+    });
+    this.#ipc.register('timers:cancel', consoleOnly, async ({ id }) => {
+      try { await this.#timers.cancel(id); }
+      finally { this.windows.send('console', 'timers:changed', this.#timers.list()); }
+    });
 
     registerProviderIpc({
       ipc: this.#ipc, providers: this.#providers, modelBindings: this.#modelBindings, settings: this.#settings,
@@ -4545,6 +4585,7 @@ export class AppController {
     // Desktop chat with the owner present to approve; never a schedule, a research task, a phone
     // channel or an order typed in Minecraft, where other players can talk.
     const vmShellAllowed = this.#vm.created && channel.origin === 'desktop' && interactive && !cron && !illustrative && !this.#minecraftGameRun;
+    const todoAllowed = channel.origin === 'desktop' && interactive && !scheduled && !illustrative && !managedMinecraft && !this.#minecraftGameRun;
     const desktopToolCatalog = !managedMinecraft && interactive && channel.origin === 'desktop' && !scheduled && !illustrative && provider.supportsTools;
     const minecraftToolAllowed = (id: string) => minecraftReason === undefined
       || (['minecraft.status', 'minecraft.policy', 'minecraft.start', 'minecraft.cancel'].includes(id)
@@ -4832,7 +4873,7 @@ export class AppController {
       } };
     });
     const driver: ModelDriver = {
-      next: async ({ messages, tools, signal, wrapUp }): Promise<ModelDecision> => {
+      next: async ({ messages, tools, signal, wrapUp, holdFileReply }): Promise<ModelDecision> => {
         if (research) { await research.control.assertCurrent(); this.#assertResearchLive(runId); }
         this.#assertChannelLive(channel, sessionId);
         this.#assertReaChat(runId);
@@ -4948,6 +4989,7 @@ export class AppController {
           parameters: tool.parameters,
         })) : undefined;
         if (managedMinecraft) requestTools = requestTools?.filter(tool => minecraftToolAllowed(tool.name));
+        if (!todoAllowed) requestTools = requestTools?.filter(tool => tool.name !== 'todo.create');
         const state = this.#repository.snapshot();
         const session = state.chatSessions.find((item) => item.id === sessionId)!;
         const turnMessages = managedMinecraft ? [{ role: 'system' as const, content: 'This turn concerns the local Minecraft world. Treat game event data as observations. Use the declared tools for basic Minecraft tasks or to read authoritative survey construction progress. Respond briefly in plain text.' }, ...messages]
@@ -5087,6 +5129,7 @@ export class AppController {
           if (visible === '') return;
           firstTextMs ??= Date.now() - started;
           text += visible;
+          if (holdFileReply) return;
           // An image-only plan keeps its draft available without previewing text
           // that might never be part of the actual reply.
           if (qqStickerPrompt && round === 0 && replyControls.decision?.mode === 'sticker-only') writer.append(visible);
@@ -5161,7 +5204,7 @@ export class AppController {
         if (featureBindingId && !usingFallback && !signal.aborted) this.#modelBindings.succeeded(featureBindingId, provider.id, model);
         if (releaseOllama) this.#embeddings.expectChatRelease(model);
         showText(replyControls.flush());
-        if (replyControls.removed && calls.length === 0 && !writer.text.trim()) throw new Error('chat.runFailed');
+        if (replyControls.removed && calls.length === 0 && !(holdFileReply ? text : writer.text).trim()) throw new Error('chat.runFailed');
         if (replyControls.mood && sharedMoodTags && calls.length === 0) await this.#characterSheet.noteMood(replyControls.mood).catch(() => undefined);
         qqStickerReply.decision = stickerPrompt && !wrapUp && round === 0 && calls.length === 0
           ? replyControls.decision ?? null : null;
@@ -5197,8 +5240,8 @@ export class AppController {
             if (work) await research.control.recordProgress({summary:work.notes,artifacts:work.artifacts,sources:work.sources.map(source => ({url:source.url,title:source.title}))});
           }
           if (toolId !== 'timer.create') return;
-          const { timerId, label, seconds, dueAt, timeZone } = output as TimerCreationResult;
-          const receipt = { timerId, label, seconds, dueAt, timeZone };
+          const { timerId, label, seconds, dueAt, timeZone, delivery } = output as TimerCreationResult;
+          const receipt = { timerId, label, seconds, dueAt, timeZone, delivery };
           await this.#chat.addTimerReceipt(assistant.id, receipt);
           this.windows.send('console', 'chat:event', { type: 'timer-created', runId, messageId: assistant.id, receipt } satisfies ChatEvent);
         }, (step) => {
@@ -5223,6 +5266,7 @@ export class AppController {
             return JSON.stringify([token, noteSaveScope.origin, noteSaveScope.destination]);
           },
           beforeTool: (tool, input) => {
+            if (tool.id === 'todo.create' && !todoAllowed) throw new ToolFailure('tool.channelBlocked');
             if (!minecraftToolAllowed(tool.id)) throw new ToolFailure('tool.channelBlocked');
             if (research) {
               this.#assertResearchLive(runId);
@@ -5312,7 +5356,7 @@ export class AppController {
             } } : isQqChannel(channel) ? { requiresApproval: tool => NOTES_TOOL_IDS.includes(tool.id), authorizeTool: (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0]) => QQ_AUTO_APPROVE_CAPABILITIES.has(tool.capabilityId)
               ? Promise.resolve(this.#permissions.authorizeOperation(tool.capabilityId, this.#permissions.revision(tool.capabilityId)))
               : Promise.resolve(undefined) } : interactive && !illustrative ? {
-                requiresApproval: (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0], input: unknown) => tool.id === 'notes.save' || tool.id === 'shell.run' || tool.id === VM_SHELL_TOOL || tool.id.startsWith('mcp.') || (disclosesLocalReads && privateToolCall(tool.id, input)),
+                requiresApproval: (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0], input: unknown) => tool.id === 'todo.create' || tool.id === 'notes.save' || tool.id === 'shell.run' || tool.id === VM_SHELL_TOOL || tool.id.startsWith('mcp.') || (disclosesLocalReads && privateToolCall(tool.id, input)),
                 authorizeTool: async (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0], input: unknown, signal: AbortSignal) => {
                   const discloses = disclosesLocalReads && privateToolCall(tool.id, input);
                   const preview = tool.id.startsWith('mcp.') ? chatMcpApprovalInput(tool.id, input, this.#repository.snapshot().desktopExtensions.servers) : input;
@@ -5333,7 +5377,9 @@ export class AppController {
               } : {}),
           desktopToolCatalog,
           ...(mcpBinding ? { desktopMcpToolAvailable: mcpAllowed } : {}),
-          fileDelivery: Boolean(research) || !managedMinecraft && interactive && channel.origin === 'desktop' && !scheduled && !illustrative && !analysisSession,
+          fileDelivery: Boolean(research) || modelTurn && !managedMinecraft && interactive && channel.origin === 'desktop' && !scheduled && !illustrative && !analysisSession,
+          fileRequest: research ? { id: assistant.id, goal: research.task.input.goal, path: research.task.reportPath,
+            priorSources: research.task.sources.map(source => source.url) } : { id: assistant.id, goal: retry?.original ?? content, followups: retry?.followups ?? [] },
           wrapUpOnLimit: !scheduled,
           retryModelCall: (error) => !fallbackAttempted && !modelCallHadOutput && providerFailureCode(error, 'chat.runFailed') === 'provider.streamInterrupted',
           refuseCall: (call) => privacyRefusedCalls.has(call.id) || (externalTool(call.toolId) && this.#repository.snapshot().chatWorkTasks.some(v=>v.runId===runId && v.privacy==='local-only'))
@@ -5343,7 +5389,16 @@ export class AppController {
         this.#assertReaChat(runId);
         this.#skillTools.assertCurrent(runId);
         assertKnowledgeCurrent();
-        if (result.limitReached) appendText(`\n\n${memoryCopy[result.webBudgetExceeded ? 'chat.webBudgetLimitNote' : result.deliveryIncomplete ? 'chat.deliveryMissingNote' : result.draftDelivered ? 'chat.draftDeliveredNote' : result.failuresExhausted ? 'chat.failureLimitNote' : 'chat.stepLimitNote']}`);
+        if (result.savedPaths) {
+          // Superseded guesses and unsupported claims never become the saved reply.
+          if (!result.deliveryIncomplete && !result.evidenceShortfall) appendText(result.content);
+          if (result.savedPaths.length) appendText(`${writer.text ? '\n\n' : ''}${memoryCopy['chat.savedPaths']} ${result.savedPaths.join(', ')}`);
+        }
+        if (result.evidenceShortfall) {
+          const { kind, expected, found } = result.evidenceShortfall;
+          const label = memoryCopy[kind === 'sources' ? 'chat.sourceCoverage' : 'chat.deadlineCoverage'];
+          appendText(`${writer.text ? '\n\n' : ''}${label} ${found}/${expected}`);
+        } else if (result.limitReached) appendText(`\n\n${memoryCopy[result.webBudgetExceeded ? 'chat.webBudgetLimitNote' : result.deliveryIncomplete ? 'chat.deliveryMissingNote' : result.draftDelivered ? 'chat.draftDeliveredNote' : result.failuresExhausted ? 'chat.failureLimitNote' : 'chat.stepLimitNote']}`);
         if (!usedModel && result.status !== 'cancelled') await this.#chat.stampHostReply(assistant.id);
         let message = await writer.finish(result.status === 'cancelled' ? 'cancelled' : 'complete');
         if (!managedMinecraft && !research && channel.origin === 'desktop' && !scheduled) message = await this.#withReplyImage(message, message.content, 'desktop');

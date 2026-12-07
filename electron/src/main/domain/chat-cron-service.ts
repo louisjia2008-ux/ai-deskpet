@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { operationUuid } from './operation-uuid';
 import { z } from 'zod';
 import { providerFailureCode } from '../../shared/provider-errors';
 import type { ChatCronBinding, ChatCronChannelRef, ChatCronInput, ChatCronRun, ChatCronSchedule, ChatCronState, ChatCronStore, ChatCronUpdate } from '../../shared/chat-cron';
@@ -25,8 +26,7 @@ const pending = (run: ChatCronRun) => run.status === 'reserved' || run.status ==
 const instant = (value: number) => new Date(value).toISOString();
 const operationId = (key?: string) => {
   if (key === undefined) return randomUUID();
-  const digest = createHash('sha256').update(`deskpet-chat-cron:${key}`).digest('hex');
-  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+  return operationUuid(`deskpet-chat-cron:${key}`);
 };
 
 /** Durable minute-slot reservations around the existing host chat loop. This

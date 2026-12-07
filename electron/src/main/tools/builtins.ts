@@ -19,7 +19,7 @@ export interface BuiltinToolDependencies {
   webPlugins?: LocalWebPlugins;
   secureWebOnly?(runId: string): boolean;
   notify(title: string, body: string): Promise<void>;
-  createTimer(seconds: number, label: string, assertAuthorized?: () => void): Promise<{ timerId: string }>;
+  createTimer(seconds: number, label: string, assertAuthorized?: () => void, effectKey?: string): Promise<{ timerId: string }>;
   now?: () => Date;
 }
 
@@ -55,7 +55,7 @@ export const registerBuiltinTools = (registry: ToolRegistry, dependencies: Built
     execute: async (input, context) => {
       context.signal.throwIfAborted(); context.assertAuthorized?.();
       const parsed = input as { seconds: number; label: string };
-      return dependencies.createTimer(parsed.seconds, parsed.label, () => { context.signal.throwIfAborted(); context.assertAuthorized?.(); });
+      return dependencies.createTimer(parsed.seconds, parsed.label, () => { context.signal.throwIfAborted(); context.assertAuthorized?.(); }, context.effectKey);
     },
   });
   registry.register({

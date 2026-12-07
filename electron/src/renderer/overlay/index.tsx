@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 
 import '../motion.css';
+import '../glass.css';
 import './styles.css';
 import { OverlayApp } from './App';
 

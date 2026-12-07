@@ -45,6 +45,7 @@ const knowledgeFolderSchema = z.string().min(1).max(255).refine((value) =>
 
 export const localeSchema = z.enum(['system', 'en', 'zh-CN']);
 export const themeSchema = z.enum(['system', 'light', 'dark']);
+export const glassTransparencySchema = z.number().int().min(0).max(100);
 export const contextPrivacySchema = z.enum(['local-only', 'cloud-allowed']);
 export const contextScopeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('global') }).strict(),
@@ -282,6 +283,7 @@ export const invokePayloadSchemas = {
   'app:get-state': emptySchema,
   'app:set-locale': z.object({ locale: localeSchema }).strict(),
   'app:set-theme': z.object({ theme: themeSchema }).strict(),
+  'app:set-glass-transparency': z.object({ percent: glassTransparencySchema }).strict(),
   'app:set-hotkey': z.object({ accelerator: z.string().trim().min(1).max(128) }).strict(),
   'app:set-auto-launch': z.object({ enabled: z.boolean() }).strict(),
   'app:open-login-settings': emptySchema,
@@ -342,7 +344,7 @@ export const invokePayloadSchemas = {
   'chat-work:list': z.object({sessionId:idSchema}).strict(),
   'chat-work:get': z.object({sessionId:idSchema,id:idSchema}).strict(),
   'chat-work:open-artifact': z.object({sessionId:idSchema,taskId:idSchema,path:z.string().min(1).max(1024)}).strict(),
-  'chat-work:search-artifacts': z.object({ query:z.string().trim().max(200).optional(), sessionId:idSchema.optional(), offset:z.number().int().min(0).max(40_000).optional(), limit:z.number().int().min(1).max(50).optional() }).strict(),
+  'chat-work:search-artifacts': z.object({ query:z.string().trim().max(200).optional(), sessionId:idSchema.optional(), offset:z.number().int().nonnegative().optional(), limit:z.number().int().min(1).max(50).optional() }).strict(),
   'chat-work:preview-artifact': z.object({sessionId:idSchema,taskId:idSchema,path:z.string().min(1).max(1024).refine(value=>!value.startsWith('/')&&!value.includes('\\')&&!value.includes('\0')&&!/^[a-z]:/iu.test(value)&&value.split('/').every(part=>part.length>0&&part!=='.'&&part!=='..')),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
   'chat-work:export-artifact-pdf': z.object({sessionId:idSchema,taskId:idSchema,path:z.string().min(1).max(1024).refine(value=>!value.startsWith('/')&&!value.includes('\\')&&!value.includes('\0')&&!/^[a-z]:/iu.test(value)&&value.split('/').every(part=>part.length>0&&part!=='.'&&part!=='..')),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict(),
   'chat-work:search-history': z.object({sessionId:idSchema,query:z.string().trim().min(1).max(200),limit:z.number().int().min(1).max(50).optional(),targetSessionId:idSchema.optional()}).strict(),
@@ -425,6 +427,7 @@ export const invokePayloadSchemas = {
   'relationship:get': emptySchema,
   'relationship:set-nickname': z.object({ nickname: z.string().trim().max(80) }).strict(),
   'timers:list': emptySchema,
+  'timers:enable-system': z.object({ id: idSchema }).strict(),
   'timers:cancel': z.object({ id: idSchema }).strict(),
   'providers:get-routing': emptySchema,
   'providers:set-routing': modelRoutingSchema,

@@ -47,6 +47,31 @@ const memory = (): MemoryItem => ({ id: randomUUID(), text: 'Synthetic remembere
     sourceReferences: [{ kind: 'manual-user', actionId: randomUUID() }], sentCount: 0, lastSentAt: null } });
 
 describe('durable host-owned chat task records', () => {
+  it('opens new turns at the old 1000-record ceiling and preserves archived artifacts, lookup authority and retry identity after restart', async () => {
+    const f = await fixture(), source = await f.saved('source of the old report');
+    const artifact = { path: 'reports/old.md', bytes: 12, sha256: 'b'.repeat(64) };
+    await f.work.recordTool(f.runId, 'workspace.write', {}, { written: true, ...artifact });
+    await f.work.finish(f.runId, 'completed', 'old report');
+    await f.chat.updateMessage(f.assistant.id, { status: 'complete', errorCode: null, content: 'old report' });
+    await f.repository.transaction(state => {
+      state.chatWorkTasks[0]!.historyLookupReferences = [historyLookupReference(source)];
+      for (let n = 1; n < 1000; n++) state.chatWorkTasks.push({ ...f.task, id: randomUUID(), runId: randomUUID(),
+        status: n === 1 ? 'running' : 'completed', assistantMessageId: randomUUID() });
+    });
+    await f.chat.setArchived(f.session.id, true);
+    const next = await f.chat.createSession('Next conversation', 'normal');
+    const answer = await f.chat.addMessage({ sessionId: next.id, role: 'assistant', content: '', status: 'streaming', errorCode: null });
+    await Promise.all([1, 2].map(() => f.work.begin({ ...f.begin, sessionId: next.id, assistantMessageId: answer.id, runId: randomUUID() })));
+    const repo = await f.reopen(), work = new ChatWorkService(repo);
+    expect(repo.read('archivedChatWork')).toHaveLength(100);
+    expect(repo.read('chatWorkTasks')).toHaveLength(902);
+    expect(work.current(f.runId)?.artifacts).toEqual([artifact]);
+    expect((await work.begin(f.begin)).id).toBe(f.task.id);
+    expect(work.artifactEntries()).toContainEqual(expect.objectContaining({ ...artifact, archived: true }));
+    await new ChatService(repo).removeSession(source.sessionId);
+    expect(work.get(f.session.id, f.task.id)).toBeNull();
+    expect(work.artifactEntries()).toEqual([]);
+  });
   it('persists encrypted plans and host outcomes, deduplicates starts, and recovers running work as interrupted', async () => {
     const f = await fixture();
     expect(await f.work.begin(f.begin)).toEqual(f.task);

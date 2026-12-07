@@ -1,5 +1,6 @@
 import { parse } from 'parse5';
 import type { DefaultTreeAdapterMap } from 'parse5';
+import { columnHeadings, gridText, mergedTableLayout, type HtmlTableLayout } from './html-table-layout';
 import { textPage } from './text-page';
 import type { TextPageOptions } from './text-page';
 import { ToolFailure } from '../runtime/tool-failure';
@@ -15,6 +16,7 @@ export const readableHtml = (html: string, pageUrl: string): string => {
   let baseUrl = pageUrl;
   let foundBase = false;
   const chunks: Array<{ text: string; pre: boolean }> = [];
+  const gridRows = new WeakMap<Node, HtmlTableLayout>();
   const stack: Array<{ node?: Node; text?: string; pre: boolean }> = [{ node: document, pre: false }];
   while (stack.length > 0) {
     const entry = stack.pop()!;
@@ -32,6 +34,22 @@ export const readableHtml = (html: string, pageUrl: string): string => {
     if (tag === 'style' || tag === 'template' || (tag === 'script' && attr('type').trim().toLowerCase() !== 'application/ld+json')) continue;
     let before = blocks.has(tag) ? '\n' : '';
     let after = before;
+    // Keep table scope and column headings in the readable text. A blank
+    // line alone cannot distinguish a new table from spacing between rows.
+    if ('tagName' in node && tag === 'table') {
+      const grid = mergedTableLayout(node);
+      const fence = grid ? (grid.header ? gridText.start : gridText.unmapped) : '~~~tsv';
+      before = `\n${fence}\n`;
+      after = '\n~~~\n';
+      if (grid) for (const row of grid.rows) gridRows.set(row, grid);
+    }
+    if ('tagName' in node && tag === 'tr') {
+      const grid = gridRows.get(node);
+      if (grid) {
+        before = '\n' + (columnHeadings(node) ? gridText.header : gridText.row);
+        if (grid.header?.last === node) after = `\n${gridText.columns}${grid.header.labels.join('\t')}\n`;
+      } else if (columnHeadings(node)) before = '\nColumns: ';
+    }
     if (tag === 'br') before = '\n';
     if (/^h[1-6]$/u.test(tag)) { before = `\n${'#'.repeat(Number(tag[1]))} `; after = '\n'; }
     if (tag === 'title') { before = '\nTitle: '; after = '\n'; }
@@ -52,7 +70,8 @@ export const readableHtml = (html: string, pageUrl: string): string => {
     const pre = entry.pre || tag === 'pre' || tag === 'script';
     for (let index = node.childNodes.length - 1; index >= 0; index--) stack.push({ node: node.childNodes[index]!, pre });
   }
-  const normalize = (text: string) => text.replace(/[ \t]+\n/gu, '\n').replace(/\n{3,}/gu, '\n\n');
+  const normalize = (text: string) => text.replace(/[ \t]+\n/gu, '\n').replace(/\n{3,}/gu, '\n\n')
+    .replace(/~~~tsv(?:-unmapped)?\n(?:\s*(?:Columns|Table header|Table row):)*\s*\n~~~/gu, '');
   let output = ''; let normal = '';
   for (const chunk of chunks) {
     if (chunk.pre) { output += normalize(normal) + chunk.text; normal = ''; }

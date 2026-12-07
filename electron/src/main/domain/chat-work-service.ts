@@ -18,6 +18,7 @@ import { NOTES_TOOL_IDS } from '../tools/notes-tools';
 import {
   chatHistoryReadSchema, chatHistorySearchSchema, chatWorkArtifactSchema, chatWorkBeginSchema,
   chatWorkListSchema, chatWorkSourceSchema, chatWorkStatusSchema, chatWorkUpdateSchema, chatArtifactReferenceSchema,
+  chatWorkRecords, RECENT_CHAT_WORK_LIMIT,
 } from './chat-work-schemas';
 
 const uuid = z.string().uuid();
@@ -32,14 +33,14 @@ export class ChatWorkService {
 
   #notify(): void { try { this.options.changed?.(); } catch { /* Durable state remains authoritative. */ } }
   current(runId: string): ChatWorkTask | null {
-    const task = this.repository.snapshot().chatWorkTasks.find((item) => item.runId === runId);
-    return task ? structuredClone(task) : null;
+    return this.repository.read('chatWorkTasks').find(item => item.runId === runId)
+      ?? this.repository.read('archivedChatWork')?.find(item => item.runId === runId) ?? null;
   }
 
   async begin(input: ChatWorkBegin, now = new Date()): Promise<ChatWorkTask> {
     const value = chatWorkBeginSchema.parse(input);
     const task = await this.repository.transaction((state) => {
-      const existing = state.chatWorkTasks.find((item) => item.runId === value.runId);
+      const existing = chatWorkRecords(state).find((item) => item.runId === value.runId);
       if (existing) {
         if (existing.sessionId !== value.sessionId || existing.assistantMessageId !== value.assistantMessageId || existing.goal !== value.goal) throw new Error('chatWork.conflict');
         return structuredClone(existing);
@@ -47,7 +48,14 @@ export class ChatWorkService {
       const session = state.chatSessions.find((item) => item.id === value.sessionId && !item.deletedAt && !item.archivedAt);
       const assistant = state.chatMessages.find((item) => item.id === value.assistantMessageId && item.sessionId === value.sessionId && item.role === 'assistant' && item.status === 'streaming');
       if (!session || !assistant) throw new Error('chatWork.unavailable');
-      if (state.chatWorkTasks.length >= 1000) throw new Error('chatWork.capacity');
+      if (state.chatWorkTasks.length >= RECENT_CHAT_WORK_LIMIT) {
+        // Move terminal records in the same encrypted transaction as the new run.
+        const oldest = state.chatWorkTasks.filter(item => item.status !== 'running').slice(0, 100);
+        if (!oldest.length) throw new Error('chatWork.capacity');
+        (state.archivedChatWork ??= []).push(...oldest);
+        const moved = new Set(oldest.map(item => item.id));
+        state.chatWorkTasks = state.chatWorkTasks.filter(item => !moved.has(item.id));
+      }
       const task: ChatWorkTask = { ...value, id: randomUUID(), status: 'running',
         privacy: session.historyPrivacy === 'local-only' || assistant.contextTrace?.privacy === 'local-only' ? 'local-only' : value.privacy,
         plan: [], notes: '', nextStep: '', summary: '', sources: [], artifacts: [], evidenceTruncated: false, historyLookupReferences: [],
@@ -117,7 +125,7 @@ export class ChatWorkService {
         if (toolId.startsWith('history.') && typeof item.messageId === 'string' && typeof item.sessionId === 'string' && typeof item.sourceSHA256 === 'string') {
           reference = { messageId: item.messageId, sessionId: item.sessionId, contentSHA256: item.sourceSHA256 };
         } else if (toolId.startsWith('task.') && typeof item.id === 'string') {
-          const sourceTask = state.chatWorkTasks.find((candidate) => candidate.id === item.id && candidate.sessionId === task.sessionId && candidate.id !== task.id);
+          const sourceTask = chatWorkRecords(state).find((candidate) => candidate.id === item.id && candidate.sessionId === task.sessionId && candidate.id !== task.id);
           const message = sourceTask && state.chatMessages.find((candidate) => candidate.id === sourceTask.assistantMessageId);
           if (message) reference = historyLookupReference(message);
         }
@@ -158,7 +166,7 @@ export class ChatWorkService {
   async finish(runId: string, status: Exclude<ChatWorkStatus, 'running'>, summary: string, now = new Date()): Promise<ChatWorkTask | null> {
     uuid.parse(runId); chatWorkStatusSchema.exclude(['running']).parse(status); z.string().parse(summary);
     const task = await this.repository.transaction((state) => {
-      const task = state.chatWorkTasks.find((item) => item.runId === runId);
+      const task = chatWorkRecords(state).find((item) => item.runId === runId);
       if (!task) return null;
       if (task.status === 'running') { task.status = status; task.summary = summary.slice(0, 8000); task.updatedAt = now.toISOString(); }
       return structuredClone(task);
@@ -173,7 +181,7 @@ export class ChatWorkService {
       || artifact.path === reference.path) throw new Error('chat.artifactInvalid');
     await this.repository.transaction(state => {
       assertCurrent();
-      const task = state.chatWorkTasks.find(item => item.id === reference.taskId && item.sessionId === reference.sessionId);
+      const task = chatWorkRecords(state).find(item => item.id === reference.taskId && item.sessionId === reference.sessionId);
       if (!task || !this.#taskAllowed(state, task, { sessionId: reference.sessionId, destination: 'local' })) throw new Error('chat.artifactUnavailable');
       if (!task.artifacts.some(item => item.path === reference.path && item.sha256 === reference.sha256)) throw new Error('chat.artifactChanged');
       if (task.artifacts.some(item => item.path === artifact.path)) throw new Error('chat.artifactChanged');
@@ -223,7 +231,7 @@ export class ChatWorkService {
     return history.filter((message) => message.status === 'complete' && lookup(historyLookupReference(message)) !== null);
   }
 
-  #taskAllowed(state: PersistentState, task: ChatWorkTask, context: ChatWorkContext): boolean {
+  #taskAllowed(state: PersistentState, task: ChatWorkTask, context: ChatWorkContext, completeBySession?: Map<string, Set<string>>): boolean {
     if (task.sessionId !== context.sessionId || !contextPrivacyAllows(task.privacy, context.destination)) return false;
     const session = state.chatSessions.find((item) => item.id === task.sessionId && !item.deletedAt);
     if (!session || !contextPrivacyAllows(session.historyPrivacy ?? 'cloud-allowed', context.destination)) return false;
@@ -232,13 +240,22 @@ export class ChatWorkService {
     // A newly begun task has only the explicitly supplied goal, before any model
     // output exists. Unknown derived records are never eligible for model reuse.
     if (!message.contextTrace) return context.destination === 'local' && task.notes === '' && task.plan.length === 0 && task.nextStep === '' && task.summary === '' && task.sources.length === 0 && task.artifacts.length === 0;
+    if (completeBySession && message.status === 'complete') {
+      let allowed = completeBySession.get(task.sessionId);
+      if (!allowed) {
+        allowed = new Set(this.#allowed(state, task.sessionId, context).map(item => item.id));
+        completeBySession.set(task.sessionId, allowed);
+      }
+      return allowed.has(message.id);
+    }
     return this.#allowed(state, task.sessionId, context, { ...message, status: 'complete' }).some((item) => item.id === message.id);
   }
 
   list(sessionId: string, input: ChatWorkListOptions = {}): ChatWorkPage {
     const options = chatWorkListSchema.parse(input); const state = this.repository.snapshot(); this.#assertSession(state, sessionId);
     const context: ChatWorkContext = { sessionId, destination: options.destination ?? 'local' };
-    const items = state.chatWorkTasks.filter((task) => (options.status === undefined || task.status === options.status) && this.#taskAllowed(state, task, context))
+    const allowed = new Map<string, Set<string>>();
+    const items = chatWorkRecords(state).filter((task) => (options.status === undefined || task.status === options.status) && this.#taskAllowed(state, task, context, allowed))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     const offset = options.offset ?? 0, end = Math.min(items.length, offset + (options.limit ?? 20));
     return { items: structuredClone(items.slice(offset, end)), total: items.length, nextOffset: end < items.length ? end : null };
@@ -246,7 +263,7 @@ export class ChatWorkService {
 
   get(sessionId: string, id: string, destination: ChatWorkContext['destination'] = 'local'): ChatWorkTask | null {
     uuid.parse(id); const context = contextSchema.parse({ sessionId, destination }); const state = this.repository.snapshot(); this.#assertSession(state, sessionId);
-    const task = state.chatWorkTasks.find((item) => item.id === id);
+    const task = chatWorkRecords(state).find((item) => item.id === id);
     return task && this.#taskAllowed(state, task, context) ? structuredClone(task) : null;
   }
 
@@ -255,10 +272,11 @@ export class ChatWorkService {
     if (sessionId !== undefined) uuid.parse(sessionId);
     const state = this.repository.snapshot();
     const sessions = new Map(state.chatSessions.filter(session => !session.deletedAt).map(session => [session.id, session]));
-    return state.chatWorkTasks.flatMap(task => {
+    const allowed = new Map<string, Set<string>>();
+    return chatWorkRecords(state).flatMap(task => {
       const session = sessions.get(task.sessionId);
       if (!session || task.artifacts.length === 0 || (sessionId !== undefined && task.sessionId !== sessionId)
-        || !this.#taskAllowed(state, task, { sessionId: task.sessionId, destination: 'local' })) return [];
+        || !this.#taskAllowed(state, task, { sessionId: task.sessionId, destination: 'local' }, allowed)) return [];
       return task.artifacts.map(artifact => ({ ...artifact, sessionId: task.sessionId, taskId: task.id, sessionTitle: session.title,
         goal: task.goal, updatedAt: task.updatedAt, status: task.status, archived: Boolean(session.archivedAt) }));
     });

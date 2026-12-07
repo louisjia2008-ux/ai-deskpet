@@ -56,6 +56,21 @@ describe('domain services', () => {
     await expect(tasks.startFocus(null, 600)).rejects.toThrow('already active');
   });
 
+  it('creates a dated to-do and starts its focus atomically; a replay preserves later completion', async () => {
+    const { repository } = await createRepository(), tasks = new TaskService(repository);
+    const input = { id: randomUUID(), title: '提交报告', dueAt: '2026-12-05T09:00:00.000Z', focusMinutes: 25 };
+    await tasks.accept(input, () => {});
+    expect(tasks.getFocus()).toMatchObject({ taskId: input.id, plannedSeconds: 1500 });
+    await expect(tasks.accept({ ...input, id: randomUUID() }, () => {})).rejects.toThrow('already active');
+    expect(tasks.list()).toHaveLength(1);
+    await tasks.stopFocus('completed');
+    expect(tasks.list()[0]?.status).toBe('todo');
+    await tasks.upsert({ id: input.id, title: input.title, dueAt: input.dueAt, status: 'done', notes: '' });
+    await tasks.accept(input, () => {});
+    expect(tasks.list()).toMatchObject([{ status: 'done', dueAt: input.dueAt }]);
+    expect(tasks.getFocus()?.status).toBe('completed');
+  });
+
 
   it('reads live elapsed time, excludes pauses, and completes an expired focus exactly once across restart', async () => {
     const { root, repository } = await createRepository();

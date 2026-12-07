@@ -128,7 +128,7 @@ button.danger { color: #fff; background: #a0444c; }
 .copy-message { position: absolute; left: 0; bottom: -23px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; font-size: 10px; color: var(--muted); background: transparent; opacity: 0; }
 .message:hover .copy-message, .copy-message:focus-visible, .copy-message.is-copied { opacity: 1; }
 .copy-message { transition: opacity var(--motion-fast) var(--motion-ease-out); }
-.copy-message .copy-icon { animation: motion-fade-in var(--motion-fast) var(--motion-ease-out) backwards; }
+.copy-message.is-copied .copy-icon { animation: motion-fade-in var(--motion-fast) var(--motion-ease-out) backwards; }
 /* The button and its result share one slot under the reply: a failure sits beside the button, never on it. */
 .copy-slot { position: absolute; left: 0; bottom: -23px; display: inline-flex; align-items: center; gap: 8px; width: max-content; }
 .copy-slot .copy-message { position: static; }

@@ -38,7 +38,7 @@ export const MediaLibraryPage = ({ api, wechat, providers, locale, sessionId, on
   const [wechatState, setWechatState] = useState<WeChatChannelState | null>(null);
   const [batch, setBatch] = useState<BatchDraft | null>(null);
   const batchOpen = batch !== null;
-  useEffect(() => { if (batchOpen) batchPanel.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); }, [batchOpen]);
+  useEffect(() => { if (batchOpen) batchPanel.current?.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); }, [batchOpen]);
   const alive = useRef(false), working = useRef(false), batchPanel = useRef<HTMLElement>(null);
   const refresh = useCallback(async (): Promise<void> => {
     if (!api) return;

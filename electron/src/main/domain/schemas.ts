@@ -1,6 +1,6 @@
 import { defaultNightlyStore, nightlyStoreSchema } from '../../shared/nightly-memory';
 import { desktopExtensionsSchema } from '../../shared/desktop-extensions';
-import { chatWorkTaskSchema } from './chat-work-schemas';
+import { archivedChatWorkSchema, chatWorkTasksSchema } from './chat-work-schemas';
 import { researchTaskSchema } from '../../shared/research-tasks';
 import { chatCronScheduleSchema, chatCronRunSchema } from './chat-cron-schemas';
 import { automaticTriggerSchema, defaultAutomationProactive, persistentScheduleSchema, proactiveEventSchema, proactiveObservationSchema, proactivePolicySchema, usageBudgetSchema, usageEventSchema, usageRateSchema, timezoneSchema } from '../../shared/automation-schemas';
@@ -177,7 +177,7 @@ export const chatMessageSchema = z
     nightlyReviewed: z.enum(['saved','dismissed']).optional(),
     followupToMessageId: id.optional(),
     requestReceipts: z.array(chatRequestReceiptSchema).max(128).optional(),
-    timerReceipts: z.array(z.object({ timerId: id, label: z.string().max(240), seconds: z.number().int().min(1).max(86400), dueAt: timestamp, timeZone: z.string().min(1).max(128) }).strict()).max(1024).optional(),
+    timerReceipts: z.array(z.object({ timerId: id, label: z.string().max(240), seconds: z.number().int().min(1).max(86400), dueAt: timestamp, timeZone: z.string().min(1).max(128), delivery: z.enum(['system', 'app', 'unconfirmed']).optional() }).strict()).max(1024).optional(),
     memoryReceipts: z.array(z.object({ memoryId: id, text: z.string().min(1).max(2000), savedAt: timestamp, reused: z.boolean(), scope: contextScopeSchema.optional(), expiresAt: timestamp.nullable().optional() }).strict()).max(1).optional(),
     memoryForget: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('deleted'), memoryId: id, text: z.string().max(32_000), deletedAt: timestamp }).strict(),
@@ -197,6 +197,8 @@ export const taskSchema = z
     title: z.string().max(240),
     notes: z.string().max(16_000),
     status: z.enum(['todo', 'doing', 'done', 'cancelled']),
+    creationReceipt: id.optional(),
+    fromWeChat: z.literal(true).optional(),
     dueAt: timestamp.nullable(),
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -342,7 +344,8 @@ export const persistentStateSchema = z
   .object({
     version: z.literal(1),
     mediaLibrary: mediaLibrarySchema.default(defaultMediaLibrary),
-    chatWorkTasks: z.array(chatWorkTaskSchema).max(1000).default([]),
+    chatWorkTasks: chatWorkTasksSchema,
+    archivedChatWork: archivedChatWorkSchema,
     researchTasks: z.array(researchTaskSchema).max(300).default([]),
     chatCronSchedules: z.array(chatCronScheduleSchema).max(200).default([]),
     chatCronRuns: z.array(chatCronRunSchema).max(10000).default([]),
@@ -420,6 +423,8 @@ export const persistentStateSchema = z
     schedules: z.array(scheduleSchema),
     timers: z.array(z.object({
       id, label: z.string().max(240), dueAt: timestamp, createdAt: timestamp,
+      delivery: z.enum(['system', 'app', 'unconfirmed']).optional(),
+      systemCancelPending: z.literal(true).optional(),
       status: z.enum(['pending', 'completed', 'cancelled']), completedAt: timestamp.nullable(),
     }).strict()).default([]),
     providers: z.array(providerSchema),

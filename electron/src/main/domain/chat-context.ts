@@ -138,7 +138,7 @@ const systemContext = (input: ChatContextInput, useStyle: boolean): ModelTurnMes
 };
 
 const historyMessage = (message: ChatMessage): ModelTurnMessage => {
-  const receipts = message.timerReceipts?.map((item) => `Confirmed timer: ${JSON.stringify({ label: item.label, seconds: item.seconds, localDueAt: formatTimerDeadline(item.dueAt, item.timeZone) })}`).join('\n') ?? '';
+  const receipts = message.timerReceipts?.map((item) => `Confirmed timer: ${JSON.stringify({ label: item.label, seconds: item.seconds, localDueAt: formatTimerDeadline(item.dueAt, item.timeZone), deliveryAtCreation: item.delivery ?? 'app' })}`).join('\n') ?? '';
   const content = message.role === 'assistant' && !message.content && message.attachments?.length
     ? '[Sticker reply]' : message.content;
   return { role: message.role as 'user' | 'assistant', content: receipts ? `${content}\n${receipts}` : content };

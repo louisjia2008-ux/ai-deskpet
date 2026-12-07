@@ -32,6 +32,9 @@ const macSigning: MacSigning = {
 
 const config: ForgeConfig = {
   hooks: {
+    prePackage: async (_config, platform, arch) => {
+      if (platform === 'darwin') execFileSync(process.execPath, [join(__dirname, 'scripts/build-timer-notifications.mjs'), arch], { stdio: 'inherit' });
+    },
     postPackage: async (_config, result) => {
       if (result.platform !== 'darwin') return;
       if (!result.outputPaths.length) throw new Error('No macOS package was produced.');
@@ -62,7 +65,7 @@ const config: ForgeConfig = {
       './.minecraft-package/minecraft-companion-runtime',
       './.minecraft-package/minecraft-dedicated',
       './.minecraft-package/node_modules',
-      ...(process.platform === 'darwin' ? ['./migration/bin/DeskPetMigrationHelper'] : []),
+      ...(process.platform === 'darwin' ? ['./migration/bin/DeskPetMigrationHelper', './migration/bin/deskpet-timer.node'] : []),
     ],
   },
   rebuildConfig: {},

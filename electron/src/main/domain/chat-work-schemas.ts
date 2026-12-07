@@ -17,7 +17,7 @@ export const chatWorkArtifactSchema = z.object({
 }).strict();
 export const chatArtifactReferenceSchema = z.object({ sessionId: id, taskId: id, path: chatWorkArtifactSchema.shape.path, sha256 }).strict();
 export const chatArtifactSearchSchema = z.object({ query: z.string().trim().max(200).optional(), sessionId: id.optional(),
-  offset: z.number().int().min(0).max(40_000).optional(), limit: z.number().int().min(1).max(50).optional() }).strict();
+  offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(50).optional() }).strict();
 const plan = z.array(z.string().trim().min(1).max(500)).max(20);
 export const chatWorkBeginSchema = z.object({ sessionId: id, runId: id, assistantMessageId: id,
   goal: z.string().trim().min(1).max(8000), privacy: chatWorkPrivacySchema }).strict();
@@ -30,10 +30,16 @@ export const chatWorkTaskSchema = chatWorkBeginSchema.extend({
   historyLookupReferences: z.array(z.object({ sessionId: id, messageId: id, contentSHA256: sha256 }).strict()).max(256)
     .refine((references) => new Set(references.map((reference) => reference.messageId)).size === references.length).default([]),
 }).strict();
-export const chatWorkTasksSchema = z.array(chatWorkTaskSchema).max(1000).default([]);
+export const RECENT_CHAT_WORK_LIMIT = 1000;
+export const chatWorkTasksSchema = z.array(chatWorkTaskSchema).max(RECENT_CHAT_WORK_LIMIT).default([]);
+export const archivedChatWorkSchema = z.array(chatWorkTaskSchema.refine(task => task.status !== 'running')).optional();
+export function chatWorkRecords<T>(state: { chatWorkTasks?: T[] | undefined; archivedChatWork?: T[] | undefined }): T[] {
+  const recent = state.chatWorkTasks ?? [];
+  return state.archivedChatWork?.length ? recent.concat(state.archivedChatWork) : recent;
+}
 export const chatWorkListSchema = z.object({
   destination: z.enum(['local', 'remote', 'unknown']).optional(), status: chatWorkStatusSchema.optional(),
-  offset: z.number().int().min(0).max(10_000).optional(), limit: z.number().int().min(1).max(50).optional(),
+  offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(50).optional(),
 }).strict();
 export const chatHistorySearchSchema = z.object({ query: z.string().trim().min(1).max(200), targetSessionId: id.optional(),
   offset: z.number().int().min(0).max(100_000).optional(), limit: z.number().int().min(1).max(30).optional() }).strict();

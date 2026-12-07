@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX, MouseEvent, PointerEvent } from 'react';
 
-import type { CharacterReaction, CharacterState, CompanionPointer } from '../../shared';
-import { messages } from '../../shared';
+import type { AppState, CharacterReaction, CharacterState, CompanionPointer } from '../../shared';
+import { DEFAULT_GLASS_TRANSPARENCY, messages } from '../../shared';
+import { glassStyle } from '../glass';
 import { Live2DHost } from '../live2d';
 import type { ModelBox } from '../live2d';
 import { SpeechBubble } from './SpeechBubble';
@@ -33,7 +34,8 @@ export const OverlayApp = (): JSX.Element => {
   const moving = useRef(false);
   const [state, setState] = useState<CharacterState | null>(null);
   const [modelBox, setModelBox] = useState<ModelBox | null>(null);
-  const [locale, setLocale] = useState<'en' | 'zh-CN'>('en');
+  const [appearance, setAppearance] = useState<AppState | null>(null);
+  const locale = appearance?.resolvedLocale ?? 'en';
   const [loadError, setLoadError] = useState(false);
   const [modelLoaded, setModelLoaded] = useState(false);
   const [playedActions, setPlayedActions] = useState(0);
@@ -109,12 +111,11 @@ export const OverlayApp = (): JSX.Element => {
   }, []);
 
   useEffect(() => {
-    void Promise.all([window.deskpet.character.getState(), window.deskpet.app.getState()]).then(([character, app]) => {
-      receiveState(character);
-      setLocale(app.resolvedLocale);
-    });
-    const stopCharacter = window.deskpet.character.onChanged(receiveState);
-    const stopApp = window.deskpet.app.onChanged((app) => setLocale(app.resolvedLocale));
+    let initialApp = true, initialCharacter = true;
+    const stopCharacter = window.deskpet.character.onChanged(next => { initialCharacter = false; receiveState(next); });
+    const stopApp = window.deskpet.app.onChanged(next => { initialApp = false; setAppearance(next); });
+    void window.deskpet.character.getState().then(next => { if (initialCharacter) receiveState(next); });
+    void window.deskpet.app.getState().then(next => { if (initialApp) setAppearance(next); });
     const stopPointer = window.deskpet.character.onPointer((point) => {
       pointer.current = point;
       host.current?.followPointer(point.x, point.y);
@@ -136,7 +137,7 @@ export const OverlayApp = (): JSX.Element => {
     const player = new VoicePlayer();
     voice.current = player;
     const stopVoice = window.deskpet.character.onVoice((chunk) => player.receive(chunk));
-    return () => { stopCharacter(); stopApp(); stopPointer(); stopReaction(); stopVoice(); player.dispose(); voice.current = null; window.clearInterval(idle); };
+    return () => { initialApp = initialCharacter = false; stopCharacter(); stopApp(); stopPointer(); stopReaction(); stopVoice(); player.dispose(); voice.current = null; window.clearInterval(idle); };
   }, [receiveState, drainReaction, updateInteraction]);
 
   useEffect(() => {
@@ -287,7 +288,7 @@ export const OverlayApp = (): JSX.Element => {
   const ready = state?.coreState === 'ready' && (state.modelState === 'ready' || state.modelState === 'loading');
 
   return (
-    <main className={dragging ? 'overlay-root is-dragging' : 'overlay-root'} data-load-state={loadError ? 'failed' : modelLoaded ? 'ready' : 'loading'} data-actions-played={playedActions} onMouseMove={mouse} onMouseLeave={mouse} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+    <main className={dragging ? 'overlay-root is-dragging' : 'overlay-root'} style={glassStyle(appearance?.glassTransparency ?? DEFAULT_GLASS_TRANSPARENCY)} data-theme={appearance?.theme ?? 'system'} data-load-state={loadError ? 'failed' : modelLoaded ? 'ready' : 'loading'} data-actions-played={playedActions} onMouseMove={mouse} onMouseLeave={mouse} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
       onGotPointerCapture={event => {
         if (event.target instanceof Element && event.target.closest('.speech-bubble')) {
           capturedControl.current = { element: event.target, pointerId: event.pointerId };
@@ -306,7 +307,7 @@ export const OverlayApp = (): JSX.Element => {
       }}><i /></button>
       {state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} onDismiss={releaseBubble} />}
       <canvas key={modelKey ?? 'empty'} ref={canvas} onPointerDown={beginModelDrag} data-hops={hops} onAnimationEnd={() => setHops(0)} className={`${ready ? 'live2d-canvas visible' : 'live2d-canvas'}${hops > 0 ? ' is-hopping' : ''}`} aria-label={state?.modelName ?? t('nav.companion')} />
-      {!ready || loadError ? <button type="button" className="setup-card" onClick={() => void window.deskpet.app.showConsole()}><span>✦</span><strong>{loadError ? t('setup.overlayLoadFailed') : t('setup.notSet')}</strong><small>{t('setup.openSettings')}</small></button> : null}
+      {state !== null && (!ready || loadError) ? <button type="button" className="setup-card" onClick={() => void window.deskpet.app.showConsole()}><span aria-hidden="true">✦</span><strong>{loadError ? t('setup.overlayLoadFailed') : t('setup.notSet')}</strong><small>{t('setup.openSettings')}</small></button> : null}
     </main>
   );
 };

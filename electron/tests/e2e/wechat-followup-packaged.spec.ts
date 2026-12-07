@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test } from '@playwright/test';
 import type { ElectronApplication } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -70,8 +71,8 @@ test('packaged WeChat follow-ups preserve per-group consent and list controls', 
       ipcMain.handle('wechat-followup:list', () => items);
       ipcMain.handle('wechat-followup:act', (_event, { payload }: { payload: WeChatFollowupAction }) => {
         if (payload.id !== fixture.item.id) throw new Error('Unexpected synthetic follow-up action');
-        if (payload.action === 'done') items = [];
-        else items = items.map(item => ({ ...item, snoozedUntil: Date.now() + payload.minutes * 60_000 }));
+        if (payload.action === 'snooze') items = items.map(item => ({ ...item, snoozedUntil: Date.now() + payload.minutes * 60_000 }));
+        else items = [];
       });
     }, { root, executable, profile, asar, settings: defaultWeChatFollowupSettings(), group, item });
 
@@ -106,4 +107,25 @@ test('packaged WeChat follow-ups preserve per-group consent and list controls', 
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// This additional scenario keeps the original four IPC handlers and production
+// service/repository path. Its pre-start environment/transport injection is
+// isolated by a kernel sandbox; it is not a real-account or installed-daily test.
+// eslint-disable-next-line no-empty-pattern
+test('packaged original WeChat confirmation creates one durable todo through the real services', async ({}, info) => {
+  test.skip(process.platform !== 'darwin' || !process.env.DESKPET_PACKAGED_APP, 'Requires the exact signed macOS daily candidate.');
+  test.setTimeout(180_000);
+  const expectedSHA256 = process.env.DESKPET_EXPECTED_ASAR_SHA256;
+  expect(expectedSHA256).toMatch(/^[a-f0-9]{64}$/u);
+  const { runWechatRealServicesAcceptance } = createRequire(join(__dirname, '../../package.json'))('./tests/support/wechat-real-services-packaged.cjs') as {
+    runWechatRealServicesAcceptance(options: { executable: string; expectedSHA256: string; evidenceDirectory: string }): Promise<Record<string, unknown>>;
+  };
+  const result = await runWechatRealServicesAcceptance({
+    executable: process.env.DESKPET_PACKAGED_APP!, expectedSHA256: expectedSHA256!,
+    evidenceDirectory: process.env.DESKPET_WECHAT_E2E_EVIDENCE ?? join(tmpdir(), 'deskpet-wechat-real-services-e2e'),
+  });
+  expect(result).toMatchObject({ status: 'passed', originalIPCHandlersReplaced: false, beforeTodoCount: 0, afterTodoCount: 1, afterReopenCount: 1,
+    repeatCreatesNoAdditionalTodo: true, completedFocusLeavesTodo: true, partialProgressLeavesPromise: true, realWechatSent: false, environmentHOMEChanged: false });
+  await info.attach('real-wechat-service-acceptance', { body: JSON.stringify(result, null, 2), contentType: 'application/json' });
 });

@@ -181,6 +181,22 @@ export class ProfileBackupService {
         finally { guardKey.fill(0); }
       }
       state = persistentStateSchema.parse(withAutomationAuthority(state, authority));
+      // A portable profile is not evidence that this Mac scheduled a notification.
+      // Keep this device's receipts (including cancellation) rather than orphan an
+      // OS request or replay an old one as an application timer.
+      const deviceTimers = z.object({ timers: persistentStateSchema.shape.timers }).safeParse(authority);
+      const onDevice = new Map((deviceTimers.success ? deviceTimers.data.timers : []).map(timer => [timer.id, timer]));
+      state.timers = state.timers.map(timer => {
+        const current = onDevice.get(timer.id);
+        onDevice.delete(timer.id);
+        if (current && (current.delivery || timer.delivery)) return current;
+        if (timer.delivery === 'system' || timer.delivery === 'unconfirmed') {
+          if (timer.status === 'pending') timer.status = 'cancelled';
+          delete timer.systemCancelPending;
+        }
+        return timer;
+      });
+      for (const timer of onDevice.values()) if (timer.delivery === 'system' || timer.delivery === 'unconfirmed') state.timers.push(timer);
       // A backup cannot re-enable processing, promote an old draft, or restore consent.
       state.nightlyMemory = defaultNightlyStore();
       state.autoMemory.enabled = false; state.memorySleep.settings.enabled = false; state.memorySleep.lastDay = null;

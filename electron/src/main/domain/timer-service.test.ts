@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DomainRepository } from './repository';
 import { TimerService } from './timer-service';
+import type { SystemTimers } from './timer-service';
 import { createDefaultState, persistentStateSchema } from './schemas';
 import { formatTimerDeadline } from '../../shared/timer-time';
 import { ChatService } from './chat-service';
@@ -68,4 +69,88 @@ it('keeps notification failures pending and persists cancellation without later 
   const next = new TimerService(await f.reopen(), f.notify);
   expect(await next.tick(new Date(now.getTime() + 4_000))).toBe(0);
   expect(f.notify).toHaveBeenCalledTimes(2);
+});
+
+const systemFixture = () => ({
+  authorize: vi.fn<SystemTimers['authorize']>(async () => true),
+  schedule: vi.fn<SystemTimers['schedule']>(async () => true),
+  cancel: vi.fn<SystemTimers['cancel']>(async () => {}),
+  hasRequest: vi.fn<SystemTimers['hasRequest']>(async () => false),
+});
+
+it('confirms the system handoff once per operation and does not ring again on reopening', async () => {
+  const f = await fixture(), os = systemFixture();
+  const service = new TimerService(f.repository, f.notify, undefined, os);
+  const receipt = await service.create(60, 'Submit', now);
+  expect(receipt.delivery).toBe('system');
+  const reopened = new TimerService(await f.reopen(), f.notify, undefined, os);
+  await reopened.recover();
+  expect(await reopened.create(60, 'Submit', new Date(), undefined, receipt.timerId)).toEqual(receipt);
+  expect(os.schedule).toHaveBeenCalledOnce();
+  expect(await reopened.tick(new Date(Date.parse(receipt.dueAt) + 1))).toBe(1);
+  expect(reopened.list()[0]).toMatchObject({ status: 'completed', delivery: 'system' });
+  expect(f.notify).not.toHaveBeenCalled();
+});
+
+it('keeps the foreground pet bubble without submitting another notification', async () => {
+  const f = await fixture(), os = systemFixture(), bubble = vi.fn(async () => {});
+  const service = new TimerService(f.repository, f.notify, undefined, os, bubble);
+  const receipt = await service.create(1, 'Stretch');
+  await service.tick(new Date(Date.parse(receipt.dueAt) + 1));
+  expect(bubble).toHaveBeenCalledOnce();
+  expect(f.notify).not.toHaveBeenCalled();
+});
+
+it('uses app fallback on known rejection and only requests OS permission on an explicit enable', async () => {
+  const f = await fixture(), os = systemFixture(), created = new Date();
+  os.schedule.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+  const service = new TimerService(f.repository, f.notify, undefined, os);
+  const first = await service.create(1, 'Short', created), second = await service.create(60, 'Later', created);
+  expect([first.delivery, second.delivery]).toEqual(['app', 'app']);
+  expect(os.authorize).not.toHaveBeenCalled();
+  expect(await service.enableSystem(second.timerId)).toBe(true);
+  expect(os.authorize).toHaveBeenCalledWith(second.timerId);
+  await service.tick(new Date(created.getTime() + 90_000));
+  expect(f.notify).toHaveBeenCalledOnce();
+  expect(f.notify).toHaveBeenCalledWith(expect.objectContaining({ id: first.timerId }));
+});
+
+it.each([true, false])('reconciles an ambiguous submission before its deadline, present=%s', async present => {
+  const f = await fixture(), os = systemFixture();
+  os.schedule.mockRejectedValueOnce(Error('lost acknowledgement'));
+  const receipt = await new TimerService(f.repository, f.notify, undefined, os).create(600, 'Review');
+  expect(receipt.delivery).toBe('unconfirmed');
+  os.hasRequest.mockResolvedValue(present);
+  const service = new TimerService(await f.reopen(), f.notify, undefined, os);
+  await service.recover();
+  expect(os.schedule).toHaveBeenCalledTimes(present ? 1 : 2);
+  expect(os.schedule.mock.calls.every(([timer]) => timer.id === receipt.timerId && timer.dueAt === receipt.dueAt)).toBe(true);
+  expect(service.list()[0]?.delivery).toBe('system');
+});
+
+it.each([true, false])('never silently drops an overdue uncertain timer, OS has its ID=%s', async present => {
+  const f = await fixture(), os = systemFixture();
+  os.schedule.mockRejectedValueOnce(Error('lost acknowledgement'));
+  await new TimerService(f.repository, f.notify, undefined, os).create(1, 'Due', now);
+  os.hasRequest.mockResolvedValue(present);
+  const service = new TimerService(await f.reopen(), f.notify, undefined, os);
+  await service.tick();
+  expect(f.notify).toHaveBeenCalledTimes(present ? 0 : 1);
+  expect(service.list()[0]).toMatchObject({ status: 'completed', delivery: present ? 'system' : 'app' });
+});
+
+it('persists failed system cancellation, retries it on restart and never reschedules the cancelled item', async () => {
+  const f = await fixture(), os = systemFixture();
+  const service = new TimerService(f.repository, f.notify, undefined, os);
+  const receipt = await service.create(60, 'Cancelled');
+  os.cancel.mockRejectedValueOnce(Error('service unavailable'));
+  await expect(service.cancel(receipt.timerId)).rejects.toThrow('service unavailable');
+  const reopened = new TimerService(await f.reopen(), f.notify, undefined, os);
+  expect(reopened.list()[0]).toMatchObject({ status: 'cancelled', systemCancelPending: true });
+  await reopened.recover();
+  expect(reopened.list()[0]?.systemCancelPending).toBeUndefined();
+  expect(os.cancel).toHaveBeenCalledTimes(2);
+  expect(await reopened.tick(new Date(Date.parse(receipt.dueAt) + 1))).toBe(0);
+  expect(os.schedule).toHaveBeenCalledOnce();
+  expect(f.notify).not.toHaveBeenCalled();
 });

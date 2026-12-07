@@ -457,6 +457,20 @@ const backgroundModelRuntime = {
   mainSHA256: '38a43a281a41375402dbde6b9009bcf7831a735be673f25e41b377737e104444',
   asarSHA256: '717eca66b31b048688482a5695a7cf859c280d533c2bc98e55d78cc7b78c7ac6',
 };
+// Owner-authorized 2026-12-06 daily replacement of the reviewed everyday fixes.
+// Retain the installed predecessor's diary, automation and stopped-copy gates.
+const everydayFixesRuntime = {
+  sourceSHA256: 'dce68dea0baf8708ec2868d33099e98a641b0ada0f673e3abd98c640050e8bee',
+  mainSHA256: '0ab4919d835a9de18e43161443cb710848c5053ac16052d1b5c73c8435121ab2',
+  asarSHA256: '404918c27d651f80bc5cb47677e212e60e2492345d88a8ee044f0f7099e5a4f8',
+};
+// Reviewed glass controls and motion over the signed everyday build. The
+// installer separately checks owner approval of this exact ASAR before pausing.
+const glassAppearanceRuntime = {
+  sourceSHA256: '2f58489d704461f688c6d7de7d6b4c0e5d8eea4f1f49a681955e2c27c78e7a6c',
+  mainSHA256: '99ddc675ef51f0588d7357760d9bea0954e218532bb21ca8c451e6b0b605b731',
+  asarSHA256: '9c53addeefd89c7503c443ddbc107bac63a93da3c0ea4bbc51bc7bf9ca117809',
+};
 const wechatProfileWrapRuntime = {
   sourceSHA256: 'd20d3713c214720022be9197aa34d2e7295eacc90e3363b231f27f89e2020138',
   mainSHA256: 'bf2b6f5d0a608d121e75b2f6ae6c6d65537c08feb90b40924d98e3b833b14285',
@@ -592,6 +606,8 @@ const reviewedRuntimeManifest = [
   { runtime: lastingPromotionRuntime, previous: motionFollowupsRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: wechatComposerRuntime, previous: lastingPromotionRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: backgroundModelRuntime, previous: wechatComposerRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: everydayFixesRuntime, previous: backgroundModelRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: glassAppearanceRuntime, previous: everydayFixesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));

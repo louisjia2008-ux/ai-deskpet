@@ -206,6 +206,7 @@ for (const scenario of ['allow', 'deny', 'followup', 'missing-receipt'] as const
         if (scenario === 'missing-receipt') {
           expect(prematureFinals).toBe(1); expect(requests).toHaveLength(3);
           expect(final.content).toContain('no successful write receipt');
+          expect(final.content).not.toContain('CLOSEOUT_PREMATURE_CLAIM');
         }
       }
       expect(pluginReads).toEqual(scenario === 'missing-receipt' ? [sourceUrl] : [sourceUrl, ...[1, 2, 3, 4].map(index => `https://${host}/unavailable-${index}`)]);

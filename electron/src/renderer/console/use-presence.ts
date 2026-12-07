@@ -9,14 +9,12 @@ import { motionMs } from '../motion';
 export const usePresence = <T,>(value: T | null, token = '--motion-exit'): { value: T | null; leaving: boolean } => {
   const [last, setLast] = useState<T | null>(value);
   if (value !== null && value !== last) setLast(value);
-  const [gone, setGone] = useState(value === null);
   useEffect(() => {
-    if (value !== null) { setGone(false); return; }
+    if (value !== null || last === null) return;
     const exit = motionMs(token);
-    if (exit <= 0) { setGone(true); return; }
-    const timer = window.setTimeout(() => setGone(true), exit);
+    if (exit <= 0) { setLast(null); return; }
+    const timer = window.setTimeout(() => setLast(null), exit);
     return () => window.clearTimeout(timer);
-  }, [value, token]);
-  if (value !== null) return { value, leaving: false };
-  return gone || last === null ? { value: null, leaving: false } : { value: last, leaving: true };
+  }, [value, last, token]);
+  return { value: value ?? last, leaving: value === null && last !== null };
 };

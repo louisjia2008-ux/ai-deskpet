@@ -25,7 +25,7 @@ const formatter = (timezone: string): Intl.DateTimeFormat => {
   return value;
 };
 
-const localParts = (instant: number, timezone: string): LocalParts => {
+export const localParts = (instant: number, timezone: string): LocalParts => {
   const parts = formatter(timezone).formatToParts(new Date(instant));
   const get = (name: Intl.DateTimeFormatPartTypes): number => Number(parts.find((part) => part.type === name)?.value);
   return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute') };

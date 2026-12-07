@@ -6,6 +6,7 @@ import type { RiskLevel } from '../../shared';
 export interface ToolContext {
   runId: string;
   taskId: string;
+  effectKey?: string | undefined;
   signal: AbortSignal;
   /** Host-owned revocable lease; model request fields cannot supply it. */
   assertAuthorized?: () => void;

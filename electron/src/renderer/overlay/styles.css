@@ -11,17 +11,21 @@ body,
 }
 
 .overlay-root {
+  color-scheme: light dark;
   position: relative;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   overflow: hidden;
 }
+.overlay-root[data-theme=light] { color-scheme: light; }
+.overlay-root[data-theme=dark] { color-scheme: dark; }
 
 .drag-handle { position: absolute; z-index: 10; top: 7px; left: 50%; width: 54px; height: 20px; padding: 0; border: 0; background: transparent; display: grid; place-items: center; transform: translateX(-50%); -webkit-app-region: no-drag; cursor: grab; touch-action: none; }
 .drag-handle:active { cursor: grabbing; }
 .drag-handle:focus-visible { outline: 2px solid #6d95c8; border-radius: 6px; }
-.drag-handle i { width: 28px; height: 4px; border-radius: 99px; background: rgb(255 255 255 / 28%); box-shadow: 0 1px 6px rgb(0 0 0 / 25%); }
+.drag-handle i { width: 28px; height: 4px; border-radius: 99px; background: rgb(255 255 255 / 28%); box-shadow: 0 1px 6px rgb(0 0 0 / 25%); transition: background-color var(--motion-fast); }
+.drag-handle:is(:hover, :focus-visible, :active) i { background: rgb(255 255 255 / 80%); }
 .live2d-canvas { width: 100%; height: 100%; touch-action: none; -webkit-app-region: no-drag; opacity: 0; transition: opacity var(--motion-enter) var(--motion-ease-out); }.live2d-canvas.visible { opacity: 1; cursor: grab; }
 .overlay-root.is-dragging, .overlay-root.is-dragging .live2d-canvas, .overlay-root.is-dragging .drag-handle { cursor: grabbing; }
 .speech-bubble { position: absolute; z-index: 4; top: 36px; left: 50%; box-sizing: border-box; width: max-content; max-width: min(310px, calc(100% - 32px)); padding: 12px 38px 12px 15px; border: 1px solid rgb(199 215 236 / 75%); border-radius: 15px 15px 15px 4px; color: #34445b; background: rgb(255 255 255 / 95%); box-shadow: 0 10px 30px rgb(35 55 82 / 14%); transform: translateX(-50%); backdrop-filter: blur(18px); font-size: 13px; line-height: 1.45; opacity: 1; }
@@ -46,12 +50,16 @@ body,
   display: grid;
   gap: 3px;
 }
-.setup-card:hover { background: #edf3fc; }.setup-card span { color: #5079ae; }.setup-card small { color: #5d6d84; }
+.setup-card, .speech-bubble {
+  color: light-dark(#263750, #edf4ff); border-color: light-dark(#b8cce2, #53657e);
+  background: var(--glass-glint), var(--glass-floating); backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--glass-rim), 0 7px 18px rgb(12 28 50 / 17%);
+}
+.setup-card { animation: motion-enter var(--motion-enter) var(--motion-ease-out); }
+.setup-card:hover { background-color: var(--glass-base); }
+.setup-card span, .setup-card small { color: light-dark(#455f7c, #bfd1e8); }
 
-
-@media (prefers-color-scheme: dark) { .speech-bubble, .setup-card { color: #e9f1ff; background: rgb(28 36 48 / 94%); border-color: #344153; }.setup-card:hover { background: #243247; }.setup-card small { color: #a2b1c5; } }
-
-.speech-bubble-reply { display: block; margin-top: 9px; padding: 5px 12px; border: 1px solid #c8d7ec; border-radius: 8px; background: #edf3fc; color: #304d75; font: inherit; cursor: pointer; }
+.speech-bubble-reply { display: block; margin-top: 9px; padding: 5px 12px; border: 1px solid light-dark(#c8d7ec, #51627a); border-radius: 8px; background: light-dark(#edf3fc, #28374b); color: inherit; font: inherit; cursor: pointer; }
 .speech-bubble-reply:focus-visible { outline: 2px solid #496fad; outline-offset: 2px; }
 
 /* A tap gets a small hop from her feet; with reduced motion the tap is not turned into a hop at all. */
@@ -82,12 +90,11 @@ body,
   .overlay-root { --bubble-fade: 80ms; --bubble-scale: 1; }
 }
 
-
 .bubble-voice-actions, .bubble-voice-actions .microphone-control, .bubble-voice-draft > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bubble-voice-actions { margin-top: 7px; }
 .bubble-voice-actions:empty { display: none; }
 .bubble-voice-actions button, .bubble-voice-draft button { margin: 0; display: inline-flex; align-items: center; gap: 3px; padding: 4px 7px; border: 1px solid currentColor; border-radius: 8px; color: inherit; background: transparent; font: inherit; cursor: pointer; touch-action: none; }
-.bubble-voice-actions .recording { color: #b43849; }
+.bubble-voice-actions .recording { color: light-dark(#a33142, #ffb2bc); }
 .bubble-voice-draft { margin-top: 7px; }
 .bubble-voice-draft textarea { display: block; width: 100%; min-width: 125px; box-sizing: border-box; margin-bottom: 4px; font: inherit; color: inherit; background: transparent; resize: none; }
 .speech-bubble small { display: block; margin-top: 4px; }

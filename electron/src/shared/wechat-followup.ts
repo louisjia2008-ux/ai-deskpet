@@ -23,11 +23,13 @@ export const wechatFollowupItemSchema = z.strictObject({
   detail: z.string().trim().max(1_600),
   deadline: z.string().trim().min(1).max(160).nullable(),
   snoozedUntil: epochMs.nullable(),
+  promised: z.literal(true).optional(),
 });
 export type WeChatFollowupItem = z.infer<typeof wechatFollowupItemSchema>;
 
 export const wechatFollowupActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ id: followupId, action: z.literal('done') }),
+  z.strictObject({ id: followupId, action: z.literal('add-todo') }),
   z.strictObject({ id: followupId, action: z.literal('snooze'), minutes: z.number().int().min(5).max(10_080) }),
 ]);
 export type WeChatFollowupAction = z.infer<typeof wechatFollowupActionSchema>;

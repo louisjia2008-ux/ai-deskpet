@@ -49,13 +49,30 @@ it('changes waiting and delivery times while requiring independent cloud consent
   expect(screen.getByText('跟进设置已保存。')).toHaveAttribute('role', 'status');
 });
 
+it('offers a desktop to-do only for a promise and confirms it only after the host saves it', async () => {
+  const item = { id: 'e'.repeat(64), groupTitle: first.title, at: Date.UTC(2026, 0, 1),
+    summary: '明天交报告', detail: '合成上下文', deadline: '明天', snoozedUntil: null, promised: true as const };
+  const api = { list: vi.fn<WeChatFollowupAPI['list']>().mockResolvedValue([item]),
+    act: vi.fn<WeChatFollowupAPI['act']>().mockRejectedValueOnce(Error('not saved')).mockResolvedValue(undefined) };
+  render(<WeChatFollowupList api={api} locale="zh-CN" />);
+  const add = await screen.findByRole('button', { name: '记为桌面待办' });
+  expect(api.act).not.toHaveBeenCalled();
+  fireEvent.click(add);
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.queryByText('已记入专注页的待办。')).not.toBeInTheDocument();
+  api.list.mockResolvedValue([]);
+  fireEvent.click(add);
+  expect(await screen.findByText('已记入专注页的待办。')).toBeVisible();
+  expect(api.act).toHaveBeenLastCalledWith({ id: item.id, action: 'add-todo' });
+});
+
 it('displays explicit deadlines and lets the owner expand, snooze, and handle an item', async () => {
   let items: WeChatFollowupItem[] = [{ id: 'c'.repeat(64), groupTitle: first.title, at: Date.UTC(2026, 0, 1),
     summary: '合成待跟进事项', detail: '合成消息上下文', deadline: '周五 17:00', snoozedUntil: null }];
   const api = {
     list: vi.fn<WeChatFollowupAPI['list']>(async () => items),
     act: vi.fn<WeChatFollowupAPI['act']>(async action => {
-      items = action.action === 'done' ? [] : items.map(item => ({ ...item, snoozedUntil: item.at + action.minutes * 60_000 }));
+      items = action.action === 'snooze' ? items.map(item => ({ ...item, snoozedUntil: item.at + action.minutes * 60_000 })) : [];
     }),
   };
   render(<WeChatFollowupList api={api} locale="zh-CN" />);

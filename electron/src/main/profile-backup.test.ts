@@ -49,6 +49,18 @@ const fixture = async () => {
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 
 describe('encrypted full profile backup', () => {
+  it('keeps device notification and cancellation receipts when restoring an older backup', async () => {
+    const f = await fixture(), at = new Date().toISOString();
+    const timer = { id: randomUUID(), label: 'Synthetic', createdAt: at, dueAt: at, status: 'pending' as const, completedAt: null, delivery: 'system' as const };
+    const newer = { ...timer, id: randomUUID() }, foreign = { ...timer, id: randomUUID() };
+    await f.repository.transaction(state => state.timers.push(timer, foreign));
+    await f.service.create(f.backup, password);
+    await f.repository.transaction(state => { state.timers = [{ ...timer, status: 'cancelled', systemCancelPending: true }, newer]; });
+    await f.service.prepareRestore(f.backup, password);
+    await applyPendingProfileRestore(f.source);
+    const restored = new DomainRepository(join(f.source, 'profile.enc.json'), f.vault); await restored.initialize();
+    expect(restored.read('timers')).toEqual([{ ...timer, status: 'cancelled', systemCancelPending: true }, { ...foreign, status: 'cancelled' }, newer]);
+  });
   it('keeps a backed-up consent to public Moments interactions out of the restored profile', async () => {
     const f = await fixture();
     const path = join(f.source, 'managed', 'wechat-moment-automation.enc.json');

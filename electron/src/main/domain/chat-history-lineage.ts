@@ -6,10 +6,11 @@ import type { ContextDestination } from './chat-context-policy';
 import { consolidationDependenciesCurrent } from './consolidation-state';
 import { isExcludedFromMemory } from './context-provenance';
 import { recentTraceAllowed } from './companion-recent-state';
+import { chatWorkRecords } from './chat-work-schemas';
 
 export type HistoryLookupReference = NonNullable<ContextTrace['historyLookupReferences']>[number];
 export type HistoryLookupState = Pick<PersistentState, 'profileId' | 'memories' | 'memoryTombstones' | 'memorySleep' | 'chatMessages' | 'chatSessions' | 'conversationImports' | 'consolidationBatches'>
-  & Partial<Pick<PersistentState, 'automationTriggers' | 'chatWorkTasks' | 'companionRecent'>>;
+  & Partial<Pick<PersistentState, 'automationTriggers' | 'chatWorkTasks' | 'archivedChatWork' | 'companionRecent'>>;
 
 export const historyLookupReference = (message: ChatMessage): HistoryLookupReference => ({
   sessionId: message.sessionId, messageId: message.id, contentSHA256: createHash('sha256').update(message.content).digest('hex'),
@@ -31,7 +32,7 @@ export const createHistoryLookupResolver = (input: {
   const sessions = new Map(state.chatSessions.map((session) => [session.id, session]));
   const memories = new Map((sessionId === null ? [] : projectContextMemories(state.memories.filter((memory) => !input.suppressed?.has(memory.id)), sessionId, destination)).map((memory) => [memory.id, memory]));
   const tasksByMessage = new Map<string, NonNullable<HistoryLookupState['chatWorkTasks']>>();
-  for (const task of state.chatWorkTasks ?? []) {
+  for (const task of chatWorkRecords(state)) {
     const group=tasksByMessage.get(task.assistantMessageId);
     if (group) group.push(task); else tasksByMessage.set(task.assistantMessageId,[task]);
   }

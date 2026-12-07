@@ -1,6 +1,6 @@
 export interface CsvPreview { rows: string[][]; truncated: boolean }
 
-/** CSV is displayed as text only: formulas and HTML never execute. */
+/** Parse bounded text cells without evaluating formulas or markup. */
 export const parseArtifactCsv = (source: string, maxRows = 201, maxColumns = 50): CsvPreview => {
   const rows: string[][] = [];
   const text = source.replace(/^\uFEFF/u, '');

@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo } from 'react';
 import type { JSX } from 'react';
 import type { ChatArtifactPreview } from '../../shared/chat-work';
 import { ChatMarkdown } from './ChatMarkdown';
-import { parseArtifactCsv } from './artifact-csv';
+import { parseArtifactCsv } from '../../shared/artifact-csv';
 import './artifacts.css';
 
 const PdfPreview = lazy(async () => { const module = await import('./ArtifactPdfPreview'); return { default: module.ArtifactPdfPreview }; });

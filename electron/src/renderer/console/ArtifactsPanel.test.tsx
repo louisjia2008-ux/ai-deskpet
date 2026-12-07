@@ -4,7 +4,7 @@ import type { ChatArtifactEntry, ChatArtifactPreview } from '../../shared/chat-w
 import type { ChatWorkPanelApi } from '../../shared/chat-work-api';
 import { ArtifactsPanel, artifactContinuationPrompt, artifactReference } from './ArtifactsPanel';
 import { ArtifactPreview } from './ArtifactPreview';
-import { parseArtifactCsv } from './artifact-csv';
+import { parseArtifactCsv } from '../../shared/artifact-csv';
 
 const artifact: ChatArtifactEntry = { sessionId: 'session-one', taskId: 'task-one', path: 'reports/result.md', sha256: 'a'.repeat(64), bytes: 20,
   sessionTitle: 'A report conversation', goal: 'Compare the fixture sources', updatedAt: '2026-11-10T01:00:00Z', status: 'completed', archived: false };

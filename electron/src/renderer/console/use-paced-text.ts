@@ -13,12 +13,14 @@ export const usePacedText = (text: string, animate: boolean): { text: string; pe
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (!animate) return;
     const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (query === undefined) return;
     const change = (): void => setReducedMotion(query.matches);
+    change();
     query.addEventListener('change', change);
     return () => query.removeEventListener('change', change);
-  }, []);
+  }, [animate]);
 
   useEffect(() => {
     target.current = text;

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { ComponentRef } from 'react';
 import { defaultMediaSettings } from '../../shared/media';
 import type { MediaAPI, MediaAsset } from '../../shared/media';
 import { ChatImages, localMediaUrl } from './ChatImages';
@@ -18,6 +19,15 @@ afterEach(() => { cleanup(); if (originalDeskpet) Object.defineProperty(window, 
 
 describe('chat image attachments', () => {
   it('renders a bounded local URL, ignores supplied remote URLs and allows closing a local preview', async () => {
+    const prototype = window.HTMLDialogElement.prototype;
+    for (const key of ['showModal', 'close'] as const) {
+      const original = Object.getOwnPropertyDescriptor(prototype, key);
+      onTestFinished(() => { if (original) Object.defineProperty(prototype, key, original); else Reflect.deleteProperty(prototype, key); });
+    }
+    Object.defineProperties(prototype, {
+      showModal: { configurable: true, value(this: ComponentRef<'dialog'>) { this.open = true; } },
+      close: { configurable: true, value(this: ComponentRef<'dialog'>) { this.open = false; } },
+    });
     const image = { ...asset(), url: 'https://untrusted.example/private.png' }; install([image]);
     render(<ChatImages attachments={[{ assetId: image.id, alt: '收到啦' }]} />);
     const thumbnail = await screen.findByRole('img', { name: '收到啦' });
@@ -25,7 +35,7 @@ describe('chat image attachments', () => {
     expect(thumbnail).toHaveAttribute('src', expected); expect(thumbnail).toHaveAttribute('loading', 'lazy');
     const open = screen.getByRole('button', { name: '放大图片：收到啦' }); open.focus(); fireEvent.click(open);
     expect(screen.getByRole('dialog', { name: '图片预览：开心挥手' })).toBeVisible(); expect(screen.getByRole('img', { name: '开心挥手' })).toHaveAttribute('src', expected);
-    expect(screen.getByRole('button', { name: '关闭预览' })).toHaveFocus(); fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: '关闭预览' })).toHaveFocus(); fireEvent(screen.getByRole('dialog'), new window.Event('cancel', { cancelable: true }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); expect(open).toHaveFocus();
     expect(document.querySelector('img[src^="https:"]')).toBeNull();
   });

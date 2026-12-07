@@ -42,6 +42,7 @@ export type ApiVersion = typeof API_VERSION;
 export type Locale = 'system' | 'en' | 'zh-CN';
 export type ResolvedLocale = Exclude<Locale, 'system'>;
 export type Theme = 'system' | 'light' | 'dark';
+export const DEFAULT_GLASS_TRANSPARENCY = 55;
 export type AutoLaunchState = 'enabled' | 'disabled' | 'approval-required' | 'unavailable' | 'error';
 export type WindowRole = 'console' | 'overlay';
 export type CapabilityState = 'available' | 'degraded' | 'unavailable';
@@ -80,6 +81,7 @@ export interface AppState {
   locale: Locale;
   resolvedLocale: ResolvedLocale;
   theme: Theme;
+  glassTransparency: number;
   hotkey: string;
   hotkeyRegistered: boolean;
   autoLaunch: boolean;
@@ -178,6 +180,7 @@ export interface ChatSessionListOptions {
 }
 
 export interface TimerReceipt {
+  delivery?: 'system' | 'app' | 'unconfirmed' | undefined;
   timerId: string;
   label: string;
   seconds: number;
@@ -290,6 +293,7 @@ export type ChatEvent =
   | { type: 'failed'; runId: string; messageId: string; errorCode: string };
 
 export interface DeskTask {
+  fromWeChat?: true | undefined;
   id: string;
   title: string;
   notes: string;
@@ -471,6 +475,8 @@ export interface RelationshipState {
 }
 
 export interface ChatTimer {
+  delivery?: TimerReceipt['delivery'];
+  systemCancelPending?: true | undefined;
   id: string;
   label: string;
   dueAt: string;
@@ -667,6 +673,7 @@ export interface DeskPetApi {
     getState(): Promise<AppState>;
     setLocale(locale: Locale): Promise<AppState>;
     setTheme(theme: Theme): Promise<AppState>;
+    setGlassTransparency(percent: number): Promise<AppState>;
     setHotkey(accelerator: string): Promise<AppState>;
     setAutoLaunch(enabled: boolean): Promise<AppState>;
     openLoginSettings(): Promise<void>;
@@ -779,6 +786,7 @@ export interface DeskPetApi {
   };
   timers: {
     list(): Promise<ChatTimer[]>;
+    enableSystem?(id: string): Promise<boolean>;
     cancel(id: string): Promise<void>;
     onChanged(listener: (items: ChatTimer[]) => void): Unsubscribe;
   };

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import type { DeskTask, FocusSession } from '../../shared';
 import type { DomainRepository } from './repository';
-import type { PersistentFocus } from './schemas';
+import type { PersistentFocus, PersistentState } from './schemas';
+import { operationUuid } from './operation-uuid';
 
 const publicFocus = (focus: PersistentFocus): FocusSession => ({
   id: focus.id,
@@ -20,11 +21,40 @@ const addRunningElapsed = (focus: PersistentFocus, now: Date): void => {
   }
 };
 
+function beginFocus(state: PersistentState, taskId: string | null, plannedSeconds: number, now: Date): FocusSession {
+  if (state.focus?.status === 'running' || state.focus?.status === 'paused') throw new Error('A focus session is already active.');
+  if (taskId && !state.tasks.some(task => task.id === taskId && (task.status === 'todo' || task.status === 'doing'))) {
+    throw new Error('No open task with that ID.');
+  }
+  state.focus = { id: randomUUID(), taskId, startedAt: now.toISOString(), lastResumedAt: now.toISOString(),
+    plannedSeconds, elapsedSeconds: 0, status: 'running' };
+  return publicFocus(state.focus);
+}
+
 export class TaskService {
   constructor(private readonly repository: DomainRepository) {}
 
   list(): DeskTask[] {
     return this.repository.read('tasks');
+  }
+
+  /** One approved handoff creates the to-do and optional focus together. Replays
+   * never reopen a completed to-do or restart a finished focus session. */
+  async accept(input: { id: string; title: string; dueAt: string | null; focusMinutes?: number | undefined; fromWeChat?: true },
+    guard: () => void | Promise<void>): Promise<void> {
+    const receipt = operationUuid(JSON.stringify([input.title, input.dueAt, input.focusMinutes ?? null, !!input.fromWeChat]));
+    await this.repository.transaction(async state => {
+      await guard();
+      const existing = state.tasks.find(task => task.id === input.id);
+      if (existing) {
+        if (existing.creationReceipt !== receipt) throw new Error('Task creation conflict.');
+        return;
+      }
+      const now = new Date();
+      state.tasks.push({ id: input.id, title: input.title, dueAt: input.dueAt, status: 'todo', notes: '',
+        createdAt: now.toISOString(), updatedAt: now.toISOString(), creationReceipt: receipt, ...(input.fromWeChat ? { fromWeChat: true } : {}) });
+      if (input.focusMinutes) beginFocus(state, input.id, input.focusMinutes * 60, now);
+    });
   }
 
   async upsert(
@@ -69,22 +99,7 @@ export class TaskService {
   }
 
   async startFocus(taskId: string | null, plannedSeconds: number, now = new Date()): Promise<FocusSession> {
-    return this.repository.transaction((state) => {
-      if (state.focus?.status === 'running' || state.focus?.status === 'paused') {
-        throw new Error('A focus session is already active.');
-      }
-      const focus: PersistentFocus = {
-        id: randomUUID(),
-        taskId,
-        startedAt: now.toISOString(),
-        lastResumedAt: now.toISOString(),
-        plannedSeconds,
-        elapsedSeconds: 0,
-        status: 'running',
-      };
-      state.focus = focus;
-      return publicFocus(focus);
-    });
+    return this.repository.transaction(state => beginFocus(state, taskId, plannedSeconds, now));
   }
 
   async pauseFocus(now = new Date()): Promise<FocusSession> {

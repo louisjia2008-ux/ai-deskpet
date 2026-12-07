@@ -298,6 +298,7 @@ const api: DeskPetApi = {
     getState: () => invoke('app:get-state', {}),
     setLocale: (locale) => invoke('app:set-locale', { locale }),
     setTheme: (theme) => invoke('app:set-theme', { theme }),
+    setGlassTransparency: (percent) => invoke('app:set-glass-transparency', { percent }),
     setHotkey: (accelerator) => invoke('app:set-hotkey', { accelerator }),
     setAutoLaunch: (enabled) => invoke('app:set-auto-launch', { enabled }),
     openLoginSettings: () => invoke('app:open-login-settings', {}),
@@ -422,6 +423,7 @@ const api: DeskPetApi = {
   },
   timers: {
     list: () => invoke('timers:list', {}),
+    enableSystem: id => invoke('timers:enable-system', { id }),
     cancel: (id) => invoke('timers:cancel', { id }),
     onChanged: (listener) => on<ChatTimer[]>('timers:changed', listener),
   },

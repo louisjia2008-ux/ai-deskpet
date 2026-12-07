@@ -40,6 +40,8 @@ export interface ModelDriver {
     signal: AbortSignal;
     /** The step budget is spent: declare no tools and report progress as text. */
     wrapUp?: boolean;
+    /** Show the final text only after the host has checked the requested file. */
+    holdFileReply?: boolean;
   }): Promise<ModelDecision>;
 }
 
@@ -58,6 +60,8 @@ export interface AgentRunResult {
   deliveryIncomplete?: boolean;
   /** A limited research run saved a draft, but did not finish the full task. */
   draftDelivered?: boolean;
+  evidenceShortfall?: { kind: 'deadlines' | 'sources'; expected: number; found: number };
+  savedPaths?: string[];
 }
 
 export type AgentRunProgress =
@@ -73,6 +77,7 @@ export interface AgentRunControls {
   desktopMcpToolAvailable?: (id: string) => boolean;
   /** Desktop-only: reserve a bounded, normally approved file delivery phase. */
   fileDelivery?: boolean;
+  fileRequest?: { id: string; goal: string; followups?: readonly string[]; path?: string; priorSources?: readonly string[] };
   beforeTool?: (tool: ToolDescriptor, input: unknown) => void;
   /** Durable effect replay is only valid under the same host authority snapshot. */
   effectScope?: (tool: ToolDescriptor) => string | undefined;
@@ -153,11 +158,23 @@ export class AgentRuntime {
     this.#controllers.set(requestedRunId, controller);
     const catalog = controls.desktopToolCatalog ? new DesktopToolCatalog(controls.desktopMcpToolAvailable) : null;
     const messages: ModelTurnMessage[] = [...structuredClone(context), { role: 'user', content: userInput }];
-    const delivery = controls.fileDelivery ? new FileDelivery(userInput) : null;
+    const file = controls.fileRequest;
+    const delivery = controls.fileDelivery ? new FileDelivery(file?.goal ?? userInput, file?.id ?? requestedRunId, file?.path, file?.priorSources) : null;
+    for (const text of file?.followups ?? []) delivery?.followup(text);
+    const fileHint: ModelTurnMessage = { role: 'system', content: '' };
+    const refreshHint = (): void => {
+      const index = messages.indexOf(fileHint);
+      if (index >= 0) messages.splice(index, 1);
+      fileHint.content = delivery?.guidance ?? '';
+      if (fileHint.content) messages.unshift(fileHint);
+    };
+    refreshHint();
     let closeout: 'failures' | 'steps' | 'missing-file' | null = null;
     let closeoutTurns = 0;
     let deliveryCorrectionUsed = false;
+    let evidenceCorrectionUsed = false;
     const closeoutMessage: ModelTurnMessage = { role: 'system', content: '' };
+    const evidenceMessage: ModelTurnMessage = { role: 'system', content: '' };
     const beginCloseout = async (reason: NonNullable<typeof closeout>): Promise<void> => {
       closeout = reason;
       closeoutTurns = 0;
@@ -168,10 +185,16 @@ export class AgentRuntime {
       messages.push(closeoutMessage);
       await this.events.emit(requestedRunId, 'state', 'running', 'Bounded file delivery started.', { reason, missingPaths: delivery?.missing ?? [] });
     };
-    const deliveryResult = (): Pick<AgentRunResult, 'limitReached' | 'failuresExhausted' | 'deliveryIncomplete' | 'draftDelivered'> => {
-      if (delivery?.required && delivery.missing.length > 0) return { limitReached: true, deliveryIncomplete: true, ...(closeout === 'failures' ? { failuresExhausted: true } : {}) };
-      if (closeout === 'failures' || closeout === 'steps') return { limitReached: true, draftDelivered: true, ...(closeout === 'failures' ? { failuresExhausted: true } : {}) };
-      return {};
+    const checkedReply = (content: string): Omit<AgentRunResult, 'runId' | 'status' | 'iterations'> => {
+      if (!delivery?.required) return { content };
+      const savedPaths = delivery.savedPaths;
+      // The host renders the receipt and shortfall. Do not return a model's
+      // unchecked completion claim to any caller, including at the step limit.
+      if (delivery.missing.length > 0) return { content: '', savedPaths, limitReached: true, deliveryIncomplete: true, ...(closeout === 'failures' ? { failuresExhausted: true } : {}) };
+      const shortfall = delivery.shortfall;
+      if (shortfall) return { content: '', savedPaths, limitReached: true, draftDelivered: true, evidenceShortfall: shortfall };
+      if (closeout === 'failures' || closeout === 'steps') return { content, savedPaths, limitReached: true, draftDelivered: true, ...(closeout === 'failures' ? { failuresExhausted: true } : {}) };
+      return { content, savedPaths };
     };
     let recoveredFailures = 0;
     let failuresExhausted = false;
@@ -207,9 +230,12 @@ export class AgentRuntime {
       for (const message of pending) changedDelivery = delivery?.followup(message.content) === true || changedDelivery;
       if (changedDelivery) {
         // A changed/cancelled target invalidates the old closing instruction.
-        const index = messages.indexOf(closeoutMessage);
-        if (index >= 0) messages.splice(index, 1);
-        closeout = null; closeoutTurns = 0;
+        for (const hint of [closeoutMessage, evidenceMessage]) {
+          const index = messages.indexOf(hint);
+          if (index >= 0) messages.splice(index, 1);
+        }
+        closeout = null; closeoutTurns = 0; deliveryCorrectionUsed = false; evidenceCorrectionUsed = false;
+        refreshHint();
       }
       messages.push(...pending);
       await this.events.emit(requestedRunId, 'state', 'running', 'User follow-up accepted at a step boundary.', { count: pending.length });
@@ -243,6 +269,14 @@ export class AgentRuntime {
     /** Answers a call that must not run: a host refusal, or a repeat of a call that
      * already failed. Returns true when the call was answered here. */
     const refuse = async (call: ToolCall): Promise<boolean> => {
+      const write = call.toolId === 'workspace.write' && call.input && typeof call.input === 'object' && 'path' in call.input
+        ? delivery?.writeRefusal(call.input.path) : null;
+      if (write) {
+        const failure = new ToolFailure('tool.notRequested');
+        if (!controls.wrapUpOnLimit) throw failure;
+        await returnFailure(failure, call, refusedCallResult(failure, write));
+        return true;
+      }
       if (!controls.wrapUpOnLimit) {
         const refusal = controls.refuseCall?.(call);
         if (refusal) throw refusal.failure;
@@ -272,7 +306,7 @@ export class AgentRuntime {
         const registered = this.tools.describe();
         const descriptors = closeout ? registered.filter(tool => tool.id === 'workspace.write' || tool.id === 'task.update') : catalog?.describe(registered) ?? registered;
         if (closeout) closeoutTurns += 1;
-        const decision = await askModel({ messages: structuredClone(messages), tools: descriptors, signal: controller.signal });
+        const decision = await askModel({ messages: structuredClone(messages), tools: descriptors, signal: controller.signal, holdFileReply: delivery?.required === true });
         throwIfAborted(controller.signal);
         if (decision.type === 'final') {
           const pending = await followups();
@@ -287,12 +321,19 @@ export class AgentRuntime {
             await beginCloseout('missing-file');
             continue;
           }
+          const shortfall = delivery?.shortfall;
+          if (shortfall && !evidenceCorrectionUsed && !closeout && iteration < this.maxIterations) {
+            evidenceCorrectionUsed = true;
+            evidenceMessage.content = `The file exists, but only ${shortfall.found}/${shortfall.expected} requested ${shortfall.kind} are supported by citations to opened pages. ${delivery?.guidance} Verify missing entries and update the file; if unavailable, report partial delivery and say what is missing.`;
+            messages.push(evidenceMessage);
+            continue;
+          }
           if (controls.onFinishing?.() === false) {
             if (decision.content) messages.push({ role: 'assistant', content: decision.content });
             continue;
           }
           await this.events.emit(requestedRunId, 'model', 'succeeded', 'Agent produced a final response.');
-          return { runId: requestedRunId, status: 'succeeded', content: decision.content, iterations: iteration, ...deliveryResult() };
+          return { runId: requestedRunId, status: 'succeeded', iterations: iteration, ...checkedReply(decision.content) };
         }
 
         const callIds = new Set(decision.calls.map((call) => call.id));
@@ -415,7 +456,7 @@ export class AgentRuntime {
                 const afterExecutionWait = await followups().catch((error: unknown) => { throw new FollowupReadError(error); });
                 if (afterExecutionWait.length > 0) throw new FollowupSupersededError(afterExecutionWait);
                 controls.beforeTool?.(descriptors.find(item=>item.id===tool.id)!, input);
-                return tool.execute(input, { runId: requestedRunId, taskId: call.id, signal, assertAuthorized: () => {lease.assertCurrent();controls.beforeTool?.(descriptors.find(item=>item.id===tool.id)!, input);} });
+                return tool.execute(input, { runId: requestedRunId, taskId: call.id, effectKey: call.effectKey, signal, assertAuthorized: () => {lease.assertCurrent();controls.beforeTool?.(descriptors.find(item=>item.id===tool.id)!, input);} });
               };
               if (tool.sideEffect) {
                 if (!call.effectKey) throw new ToolFailure('tool.invalidArguments');
@@ -447,7 +488,7 @@ export class AgentRuntime {
             }
           } finally { lease.release(); }
           await onToolResult?.(tool.id, output, input);
-          delivery?.record(tool.id, output);
+          delivery?.record(tool.id, output, input);
           messages.push({ role: 'tool', toolCallId: call.id, hostToolResult: 'success', content: JSON.stringify(output) });
           await this.events.emit(requestedRunId, tool.sideEffect ? 'effect' : 'tool', 'running', `Tool ${tool.id} completed.`, {
             toolId: tool.id,
@@ -462,12 +503,12 @@ export class AgentRuntime {
       await appendFollowups(await followups());
       if (webBudgetExceeded) messages.push({ role: 'system', content: 'The host stopped this task because its combined web search and page-read allowance is exhausted. No tools are available. Return a partial progress report in the user\'s language using only the tool results already received. Distinguish successfully read pages from search snippets and failed reads, and explicitly list unverified claims. Do not describe this as a channel permission failure or as completed research.' });
       onProgress?.({ type: 'model', iteration: iterationsCompleted + 1 });
-      const report = await askModel({ messages: structuredClone(messages), tools: [], signal: controller.signal, wrapUp: true });
+      const report = await askModel({ messages: structuredClone(messages), tools: [], signal: controller.signal, wrapUp: true, holdFileReply: delivery?.required === true });
       throwIfAborted(controller.signal);
       // Input arriving during this last call has no step left to be honoured in.
       if (report.type !== 'final' || !report.content.trim() || (await followups()).length > 0 || controls.onFinishing?.() === false) throw new AgentLimitError();
       await this.events.emit(requestedRunId, 'model', 'succeeded', webBudgetExceeded ? 'Agent reported progress at its web-call limit.' : failuresExhausted ? 'Agent reported progress after repeated failures.' : 'Agent reported progress at its step limit.');
-      return { runId: requestedRunId, status: 'succeeded', content: report.content, iterations: iterationsCompleted, limitReached: true, ...(webBudgetExceeded ? { webBudgetExceeded } : {}), ...(failuresExhausted ? { failuresExhausted } : {}), ...deliveryResult() };
+      return { runId: requestedRunId, status: 'succeeded', iterations: iterationsCompleted, limitReached: true, ...(webBudgetExceeded ? { webBudgetExceeded } : {}), ...(failuresExhausted ? { failuresExhausted } : {}), ...checkedReply(report.content) };
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         await this.events.emit(requestedRunId, 'state', 'cancelled', 'Agent run cancelled.');

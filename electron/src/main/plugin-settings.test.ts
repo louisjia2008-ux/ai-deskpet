@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AppSettingsService } from './app-settings';
+import { DEFAULT_GLASS_TRANSPARENCY } from '../shared/contracts';
 import { defaultPluginSettings, localPluginUrlSchema, pluginConfigurationSchema } from '../shared/plugins';
 import { authorizeIpcRequest } from './ipc-policy';
 
@@ -15,11 +16,13 @@ describe('plugin settings compatibility and IPC', () => {
       const old = { locale: 'zh-CN', theme: 'dark', hotkey: 'CommandOrControl+Shift+D', autoLaunch: false, overlayVisible: true, activeProviderId: null };
       await writeFile(path, JSON.stringify({ schemaVersion: 1, data: old }));
       const service = new AppSettingsService(path); await service.initialize();
-      expect(service.get()).toMatchObject({ ...old, plugins: defaultPluginSettings() });
+      expect(service.get()).toMatchObject({ ...old, plugins: defaultPluginSettings(), glassTransparency: DEFAULT_GLASS_TRANSPARENCY });
       const plugins = defaultPluginSettings(); plugins.web.enabled = true; plugins.rea.enabled = false;
-      await service.update({ plugins });
+      await Promise.all([service.update({ plugins }), service.update({ glassTransparency: 0 })]);
       const reloaded = new AppSettingsService(path); await reloaded.initialize();
-      expect(reloaded.get()).toEqual({ ...old, plugins });
+      expect(reloaded.get()).toEqual({ ...old, plugins, glassTransparency: 0 });
+      for (const invalid of [-1, 100.1, 101, NaN]) await expect(reloaded.update({ glassTransparency: invalid })).rejects.toThrow();
+      expect(reloaded.get().glassTransparency).toBe(0);
       expect(await readFile(path, 'utf8')).not.toContain('crawl4aiToken');
     } finally { await rm(root, { recursive: true, force: true }); }
   });

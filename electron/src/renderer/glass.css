@@ -1,0 +1,20 @@
+/* Frost belongs to the stationary chrome and the frontmost layer. Reading surfaces
+   use a plain tint, so scrolling another screenful never creates more blur passes. */
+.app-shell, .overlay-root {
+  --glass-frost: blur(18px) saturate(1.22);
+  --glass-level: var(--preview-transmission, var(--glass-transmission));
+  --glass-backdrop: var(--preview-filter, var(--glass-filter));
+  --glass-base: light-dark(#f8fbff, #1b2638);
+  --glass-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .60), transparent);
+  --glass-floating: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .24), transparent);
+  --glass-edge: light-dark(rgb(255 255 255 / 82%), rgb(220 235 255 / 20%));
+  --glass-glint: linear-gradient(155deg, light-dark(#ffffff6b, #cbe2ff14), transparent 36%);
+  --glass-rim: inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 light-dark(#6885a316, #070f1c59);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .app-shell, .overlay-root {
+    --glass-level: 0%;
+    --glass-backdrop: none;
+    --glass-glint: none;
+  }
+}

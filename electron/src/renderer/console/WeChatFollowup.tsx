@@ -8,7 +8,7 @@ import type { WeChatFollowupAction, WeChatFollowupAPI, WeChatFollowupItem, WeCha
 const copy = {
   en: {
     title: 'Group mentions', time: 'Daily delivery time (local time)', wait: 'Minutes to wait for a reply',
-    description: 'Follow mentions that tag your WeChat account in the selected groups. If DeskPet has not seen you answer, she sends the summary only to your private chat.',
+    description: 'Follow mentions in the selected groups. Unanswered requests and offers to save something you promised go only to your private chat. You decide what becomes a desktop to-do.',
     groupLabel: 'Groups to follow', noGroups: 'There are no groups to select.', reachedLimit: 'You can select up to 12 groups.',
     cloud: 'Allow cloud processing', cloudHelp: 'Cloud processing sends chat excerpts from that group to the selected service. Each new group starts with this off.',
     provider: 'Cloud service for follow-ups', followPrivate: 'Use the service approved for the owner’s private chat', missingProvider: 'Saved service unavailable',
@@ -19,10 +19,11 @@ const copy = {
     listLoading: 'Loading pending follow-ups…', listError: 'Could not read pending follow-ups.', empty: 'No group mentions waiting for you.',
     deadline: 'Deadline', until: 'Snoozed until', details: 'Show context', done: 'Mark handled', snooze: 'Snooze for an hour',
     actionError: 'Could not update this follow-up. Refresh to try again.', handled: 'Follow-up marked handled.', snoozed: 'Follow-up snoozed for an hour.',
+    promised: 'You replied and promised to take action.', addTodo: 'Save as a desktop to-do', added: 'Saved to Focus → To-dos.',
   },
   'zh-CN': {
     title: '群里 @ 你', time: '每天发送时间（本机时间）', wait: '等待回复（分钟）',
-    description: '在所选群里，有人 @ 你的微信账号时，她会留意你有没有回应。还没看到回应的事项只汇报到主人私聊。',
+    description: '在所选群里，她会留意 @ 你但还没回应的事。看到你答应稍后处理时，只在私聊问要不要记为桌面待办，由你确认。',
     groupLabel: '选择要跟进的群', noGroups: '暂时没有可选择的群。', reachedLimit: '最多可选择 12 个群。',
     cloud: '允许发送给云端模型', cloudHelp: '开启后会把该群的相关消息片段发给选定模型。新选中的群默认关闭。',
     provider: '跟进使用的云端服务', followPrivate: '沿用主人私聊已授权的云端服务', missingProvider: '已保存的服务不可用',
@@ -32,6 +33,7 @@ const copy = {
     loading: '正在读取跟进设置…', listLoading: '正在读取待跟进事项…', listError: '未能读取待跟进事项。', empty: '暂时没有等待你处理的群消息。',
     deadline: '截止时间', until: '延后提醒至', details: '展开上下文', done: '标为已处理', snooze: '延后 1 小时',
     actionError: '未能更新这条待跟进事项，请刷新后重试。', handled: '已标为处理。', snoozed: '已延后一个小时。',
+    promised: '你已回复，并答应稍后处理。', addTodo: '记为桌面待办', added: '已记入专注页的待办。',
   },
 };
 
@@ -156,7 +158,7 @@ export function WeChatFollowupList({ api, locale }: {
   const [items, setItems] = useState<WeChatFollowupItem[] | null>(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<'listError' | 'actionError' | null>(null);
-  const [notice, setNotice] = useState<'handled' | 'snoozed' | null>(null);
+  const [notice, setNotice] = useState<'handled' | 'snoozed' | 'added' | null>(null);
   const [working, setWorking] = useState(false);
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -175,7 +177,7 @@ export function WeChatFollowupList({ api, locale }: {
     setNotice(null);
     try {
       await api.act(action);
-      setNotice(action.action === 'done' ? 'handled' : 'snoozed');
+      setNotice(action.action === 'add-todo' ? 'added' : action.action === 'done' ? 'handled' : 'snoozed');
       setRevision(value => value + 1);
     } catch {
       setError('actionError');
@@ -195,10 +197,12 @@ export function WeChatFollowupList({ api, locale }: {
       <h3>{item.groupTitle}</h3>
       <time dateTime={new Date(item.at).toISOString()}>{date.format(item.at)}</time>
       <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.summary}</p>
+      {item.promised && <p>{t.promised}</p>}
       {item.deadline && <p><strong>{t.deadline}</strong> {item.deadline}</p>}
       {item.snoozedUntil !== null && <p><strong>{t.until}</strong> <time dateTime={new Date(item.snoozedUntil).toISOString()}>{date.format(item.snoozedUntil)}</time></p>}
       {item.detail && <details><summary>{t.details}</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.detail}</p></details>}
       <div className="button-row">
+        {item.promised && <button type="button" disabled={working} onClick={() => void act({ id: item.id, action: 'add-todo' })}>{t.addTodo}</button>}
         <button type="button" className="secondary" disabled={working} onClick={() => void act({ id: item.id, action: 'done' })}>{t.done}</button>
         <button type="button" className="secondary" disabled={working}
           onClick={() => void act({ id: item.id, action: 'snooze', minutes: 60 })}>{t.snooze}</button>

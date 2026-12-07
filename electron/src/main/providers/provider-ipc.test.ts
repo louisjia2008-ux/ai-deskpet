@@ -14,7 +14,7 @@ const fixture = () => {
   };
   const local: ProviderConfig = { id: 'local', name: 'Local', enabled: true, kind: 'ollama', baseUrl: 'http://localhost:11434', model: 'm', supportsTools: true, secretState: 'missing', localExecutionConfirmed: true };
   const remote: ProviderConfig = { ...local, id: 'remote', name: 'Remote', kind: 'openai', baseUrl: 'https://fixture.invalid' };
-  const settings: AppSettings = { locale: 'en', theme: 'dark', hotkey: 'Alt+Space', autoLaunch: false, overlayVisible: true,
+  const settings: AppSettings = { locale: 'en', theme: 'dark', glassTransparency: 55, hotkey: 'Alt+Space', autoLaunch: false, overlayVisible: true,
     activeProviderId: null, plugins: defaultPluginSettings() };
   const providers = { list: vi.fn(() => [local, remote]), setModel: vi.fn(async () => local), upsert: vi.fn(async () => local),
     remove: vi.fn(async () => undefined), clearSecret: vi.fn(async () => local), discoverModels: vi.fn(async () => []) };
