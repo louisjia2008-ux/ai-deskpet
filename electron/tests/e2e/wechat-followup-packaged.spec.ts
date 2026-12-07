@@ -8,8 +8,9 @@ import { dirname, join, resolve } from 'node:path';
 import { defaultWeChatFollowupSettings } from '../../src/shared/wechat-followup';
 import type { WeChatFollowupAction, WeChatFollowupItem, WeChatFollowupSettings } from '../../src/shared/wechat-followup';
 
-// The positive UI scenario uses synthetic IPC in an isolated profile. Source matching,
-// scheduler delivery and permission revocation are exercised without a running listener.
+// The controls-only scenario below uses synthetic IPC in an isolated profile.
+// It does not prove follow-up service or to-do creation; the separate real-service
+// scenario at the end retains the original handlers under a kernel boundary.
 // eslint-disable-next-line no-empty-pattern
 test('packaged WeChat follow-ups preserve per-group consent and list controls', async ({}) => {
   test.skip(process.platform !== 'darwin' || !process.env.DESKPET_PACKAGED_APP, 'An exact packaged macOS executable is required.');
