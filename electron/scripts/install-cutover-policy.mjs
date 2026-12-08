@@ -478,6 +478,13 @@ const glassFrameSheetRuntime = {
   mainSHA256: '88f7ec00a06975a65f4d71e6e589bc57cce3e6a4bcd175151d4324826097dccb',
   asarSHA256: 'd6ab02d8155620f6636f9b9b825c78e2ea5d8f2c9f9e778c3880b9067455405f',
 };
+// Owner-requested 2026-12-08 WeChat fix: a failed Moments post left its composer
+// over the chat and blocked every send. WeChat runtime change only (moments, listener).
+const momentsCleanupRuntime = {
+  sourceSHA256: '316950e6c9f6df175b87290267f455cf9c63705fb149ecbabf2bd65ec6e8be20',
+  mainSHA256: 'ff5d658092c2ccbad429be3bb30ad7803c6d99e28695d04429e145747faa2927',
+  asarSHA256: '79b322dee843d2bdbc8fab01a76bd4188a20c0e61c33faa0840ec7f7436e439b',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -676,6 +683,7 @@ const reviewedRuntimeManifest = [
   { runtime: skyReviewRoundRuntime, previous: skyGlassPagesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: skyCopyPassRuntime, previous: skyReviewRoundRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: skyDragBarRuntime, previous: skyCopyPassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: momentsCleanupRuntime, previous: skyDragBarRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
