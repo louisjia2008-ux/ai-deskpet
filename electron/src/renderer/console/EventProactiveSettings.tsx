@@ -107,6 +107,6 @@ export const EventProactiveSettings = ({ api, locale, refreshKey = 0, onSaved }:
       const opened = await api.triggerResult(trigger.id); setVisibleResult({ id: opened.triggerId, text: opened.result ?? (zh ? '尚无可查看结果。' : 'No result available.') });
     })}>{zh ? '明确查看结果' : 'View result explicitly'}</button>}</td></tr>)}</tbody></table></div>}
     {visibleResult && <article aria-label={zh ? '已明确打开的主动结果' : 'Explicitly opened check-in result'} data-result-trigger-id={visibleResult.id}><pre>{visibleResult.text}</pre><button type="button" className="secondary" onClick={() => setVisibleResult(null)}>{zh ? '隐藏结果' : 'Hide result'}</button></article>}
-    <p className="muted">{zh ? '应用退出时不运行。事件身份保留用于去重；达到接收上限会停止接收。可能已经派发但结果未知的请求不会自动重试。' : 'Does not run after App exit. Event identities are retained for deduplication; intake stops at capacity. Possibly dispatched requests with unknown results are never automatically retried.'}</p>
+    <p className="muted">{zh ? 'DeskPet 关着时不运行。同一件事只处理一次；收到的数量到上限后会暂停接收。没确认发出去的请求不会自动重试。' : 'Does not run after App exit. Event identities are retained for deduplication; intake stops at capacity. Possibly dispatched requests with unknown results are never automatically retried.'}</p>
   </section>;
 };

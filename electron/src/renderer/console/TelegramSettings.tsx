@@ -31,8 +31,8 @@ const zh: typeof en = {
   candidate: '申请配对的账号', verify: '确认手机上的本人账号 ID 与这里一致后再批准。', confirm: '批准这个 Telegram 账号',
   owner: '已配对账号', none: '尚未配对', unbind: '解除 Telegram 配对',
   diagnostics: '连接检查', diagnosticsHelp: '最近从 Telegram 收到的事件，以及校验未通过的字段。', noEvents: '尚未收到事件。',
-  accepted: '已接受', rejected: '已拒绝', field: '字段', inbox: '排队中的消息', outbox: '等待投递', uncertain: '投递结果未知',
-  retry: '重试已知失败的投递', uncertainHelp: '请在手机上核对结果未知的投递，桌宠不会自动重发。',
+  accepted: '已接受', rejected: '已拒绝', field: '字段', inbox: '排队中的消息', outbox: '等待发送', uncertain: '不确定是否送达',
+  retry: '重发明确失败的消息', uncertainHelp: '有消息没确认送达，请在手机上看一眼；桌宠不会自动重发。',
 };
 
 type PairingCode = { code: string; expiresAt: string };

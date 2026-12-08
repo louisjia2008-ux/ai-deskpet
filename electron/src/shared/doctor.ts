@@ -40,7 +40,7 @@ export interface DoctorRunbookEntry { causes: string[]; actions: string[] }
 
 export const DOCTOR_SELF_TEST_STAGES = ['lock', 'open', 'title', 'paste', 'click', 'ocrReceipt', 'dbReceipt'] as const;
 export const DOCTOR_SELF_TEST_STAGE_LABELS: Record<typeof DOCTOR_SELF_TEST_STAGES[number], string> = {
-  lock: '桌面锁', open: '打开会话', title: '目标标题', paste: '粘贴', click: '点击发送', ocrReceipt: '界面回执', dbReceipt: '数据库回执',
+  lock: '桌面锁', open: '打开会话', title: '目标标题', paste: '粘贴', click: '点击发送', ocrReceipt: '界面上的发送记录', dbReceipt: '微信记录里的确认',
 };
 const doctorSelfTestFields = z.strictObject({
   status: z.enum(['passed', 'failed', 'uncertain', 'busy', 'paused', 'skipped']),
@@ -163,7 +163,7 @@ export interface DoctorStatus {
 }
 
 export const DOCTOR_FEATURES: Record<string, string> = {
-  asr: '本地语音识别', diary: '日记', proactive: '主动消息', 'wechat-moments': '朋友圈', 'wechat-cron': '微信定时投递', 'wechat-group-digest': '群聊每日精华', 'wechat-followup': '群里 @ 你', 'wechat-official-brief': '公众号简报', 'wechat-friends-moments': '好友朋友圈摘要', 'wechat-friend-reply': '微信好友回复',
+  asr: '本地语音识别', diary: '日记', proactive: '主动消息', 'wechat-moments': '朋友圈', 'wechat-cron': '微信定时消息', 'wechat-group-digest': '群聊每日精华', 'wechat-followup': '群里 @ 你', 'wechat-official-brief': '公众号简报', 'wechat-friends-moments': '好友朋友圈摘要', 'wechat-friend-reply': '微信好友回复',
   'auto-memory': '自动记忆', 'companion-recent': '最近对话摘要', 'memory-sleep': '夜间记忆整理', schedules: '定时任务', wechat: '微信', qq: 'QQ', telegram: 'Telegram',
   knowledge: '知识库', minecraft: 'Minecraft 专用服', system: '系统', app: '桌宠', provider: '聊天模型',
 };
@@ -179,7 +179,7 @@ export const DOCTOR_CODES: Record<string, string> = {
   'wechat.friend_send_uncertain': '好友回复目前未确认送达。不会重复发送。',
   'wechat.friend_binding_invalid': '无法确认好友会话绑定。',
   'wechat.friend_database_unavailable': '无法读取好友的已绑定会话。',
-  'wechat.friend_reply_unavailable': '暂时无法生成或投递好友回复。',
+  'wechat.friend_reply_unavailable': '暂时没法写好或发出好友回复。',
 
   'wechat.rich_reply_unavailable': '微信暂时无法处理富消息。',
   'wechat.selfTestFailed': '微信发送自检连续两次失败。',
@@ -190,7 +190,7 @@ export const DOCTOR_CODES: Record<string, string> = {
   'wechat.vmLogGrowth': '微信虚拟机日志过大或最近一天增长过快。',
   'wechat.vmUnreachable': '连续两次读不到微信虚拟机的体检数据。',
   'wechat.uncertain': '有回复不确定是否发出去了，请在微信核对。',
-  'wechat.cronDeliveryFailed': '定时回复投递失败。', 'wechat.cronDeliveryUncertain': '定时回复可能已发送，请在微信确认。',
+  'wechat.cronDeliveryFailed': '定时回复没发出去。', 'wechat.cronDeliveryUncertain': '定时回复可能已发送，请在微信确认。',
   'wechat.momentWindowBusy': '微信窗口被其他操作占用，朋友圈操作未完成。',
   'wechat.momentListenerPaused': '微信监听已暂停，朋友圈操作未完成。',
   'wechat.momentWindowError': '打开微信窗口时出错，朋友圈操作未完成。',

@@ -28,7 +28,7 @@ const text = {
     title: '任务、历史与定时', tasks: '任务记录', schedules: '本对话的定时任务', history: '搜索对话历史',
     refresh: '刷新', loading: '加载中…', empty: '本对话还没有任务记录。', noSchedules: '本对话还没有定时任务。',
     failure: '操作未完成，请刷新查看最新保存状态。', plan: '计划', notes: '笔记', next: '下一步', result: '结果',
-    sources: '已读取的来源', noSources: '尚无来源读取记录。', artifacts: '已创建的文件', noArtifacts: '尚无创建文件记录。', truncated: '此记录有容量上限，部分较早的证据条目未保留。',
+    sources: '已读取的来源', noSources: '尚无来源读取记录。', artifacts: '已创建的文件', noArtifacts: '尚无创建文件记录。', truncated: '记录有数量上限，较早的部分没有保留。',
     reveal: '显示文件', query: '历史关键词', search: '搜索', currentOnly: '仅本对话', noMatches: '没有匹配的消息。',
     read: '阅读片段', open: '打开原对话', close: '关闭片段', more: '下一片段', author: '你', assistant: '助手',
     scheduleDetail: '可在本对话中提出创建或修改定时任务。DeskPet 打开时才运行；退出 App 后不会执行。',

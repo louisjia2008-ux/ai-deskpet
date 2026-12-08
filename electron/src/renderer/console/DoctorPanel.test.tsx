@@ -19,7 +19,7 @@ it('shows the diagnosis, database stage and pass rate, invoking only the manual 
   render(<DoctorPanel api={api} locale="zh-CN" />);
   expect(await screen.findByText('当前采样正常，可以继续使用。')).toBeInTheDocument();
   expect(screen.getByText('14 天通过率：100%')).toBeInTheDocument();
-  expect(screen.getByText('数据库回执：✓')).toBeInTheDocument();
+  expect(screen.getByText('微信记录里的确认：✓')).toBeInTheDocument();
   const button = screen.getByRole('button', { name: '现在测一次微信发送' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);

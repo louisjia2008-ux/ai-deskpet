@@ -28,7 +28,7 @@ const copy = {
     provider: '模型服务', model: '模型', cloud: '允许将任务指令与选入材料发送到此模型服务，包括远端执行',
     privacy: '默认仅限本机。仅限本机输入要求模型服务已明确确认为本机执行。粘贴文本是一次明确的新输入；本页不会自动选入聊天历史或记忆。',
     run: '后台运行', submitting: '正在保存任务…', retry: '恢复本次提交', preview: '提交预览',
-    empty: '暂无后台任务。', cancel: '取消任务', view: '查看结果', close: '关闭结果', result: '持久结果',
+    empty: '暂无后台任务。', cancel: '取消任务', view: '查看结果', close: '关闭结果', result: '已保存的结果',
     loadFailed: '没读到任务列表。', refresh: '重试',
     rejected: 'DeskPet 在接收任务前拒绝了本次提交。请检查输入、隐私选择、模型服务和请求设置，修改后可明确提交新任务。',
     submitFailed: '本次提交未获确认。请保留这些输入并恢复同一次提交，再启动其他任务。',

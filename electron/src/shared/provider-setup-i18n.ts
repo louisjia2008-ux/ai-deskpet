@@ -51,7 +51,7 @@ export const providerSetupZhCN: Record<keyof typeof providerSetupEn, string> = {
   'provider.loadingModels': '正在读取模型列表…',
   'provider.catalogError': '无法读取模型列表。请核对地址和密钥，或手动填写此服务支持的模型 ID。',
   'provider.catalogEmpty': '此服务未返回可选模型，可以手动填写其支持的模型 ID。',
-  'provider.catalogNotice': '列表来自提供商；余额、权限和路由仍可能影响实际调用。价格用于选模参考，不代表用量回执或账单。',
+  'provider.catalogNotice': '列表来自模型服务商；余额和权限可能让个别模型用不了。价格只供选模型参考，不是账单。',
   'provider.advanced': '高级连接设置',
   'provider.endpointKeyChanged': '提供商或地址已改变，请填写新的 API Key；不会把已保存的密钥发送到其他地址。',
   'provider.keyNeeded': '请先填写 API Key，再读取模型或保存服务。',
@@ -83,7 +83,7 @@ export const providerSetupZhCN: Record<keyof typeof providerSetupEn, string> = {
   'provider.setupCatalogInvalid': '返回内容无法解析为支持的模型列表。这不是认证结果；仍可明确手动填写模型 ID。',
   'provider.setupChanged': '请求期间已保存的服务或密钥发生变化，请按当前配置重新读取列表。',
   'provider.setupBusy': '另一项提供商操作仍在进行，请等它结束后再尝试。',
-  'provider.setupUnavailable': '服务或本机 provider 运行进程暂时不可用，尚未确认模型列表读取成功。',
+  'provider.setupUnavailable': '模型服务暂时连不上，还没读到模型列表。',
   'provider.setupRequest': '模型列表请求无法完成，请检查 Base URL 和接口兼容性。',
   'provider.setupSaveFailed': '尚未确认保存成功。请检查本机加密存储和配置写入权限；输入草稿仍保留，这不代表 API Key 无效。',
 };

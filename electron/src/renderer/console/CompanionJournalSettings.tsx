@@ -13,7 +13,7 @@ export const CompanionJournalSettings = ({ zh, part }: { zh: boolean; part: 'del
   const act = async (work: () => Promise<unknown>): Promise<void> => { if (busy) return; setBusy(true); setFailed(false); try { await work(); setEntries(await api!.list()); } catch { setFailed(true); } finally { setBusy(false); } };
   const configure = (patch: Partial<CompanionPreferences>): void => { if (preferences) void act(async () => setPreferences(await api!.configure({ ...preferences, ...patch }))); };
   if (!api) return null;
-  return <section className="panel persona-settings" aria-label={part === 'diary' ? (zh ? '日记' : 'Diary') : zh ? '主动消息投递' : 'Check-in delivery'}>
+  return <section className="panel persona-settings" aria-label={part === 'diary' ? (zh ? '日记' : 'Diary') : zh ? '主动消息' : 'Check-in delivery'}>
     {preferences && (part === 'delivery' ? <><label>{zh ? '主动消息发到哪里' : 'Where to send check-ins'}<select disabled={busy} value={preferences.destination} onChange={e => configure({ destination: e.target.value as CompanionPreferences['destination'] })}>
         <option value="desktop">{zh ? '桌面' : 'Desktop'}</option><option value="wechat">{zh ? '已绑定的微信私聊' : 'Bound WeChat private chat'}</option><option value="both">{zh ? '桌面和微信' : 'Desktop and WeChat'}</option></select></label>
         {preferences.destination !== 'desktop' && <label className="check-row"><input type="checkbox" disabled={busy} checked={preferences.wechatVoice} onChange={e => configure({ wechatVoice: e.target.checked })} />{zh ? '发到微信时优先用语音条（确认还没发出时才改发文字）' : 'Prefer a voice note in WeChat (text only if the voice was certainly not sent)'}</label>}</>

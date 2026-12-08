@@ -31,7 +31,7 @@ const copy = {
   'zh-CN': {
     title: '后台研究', goal: '研究目标', material: '选入的公开材料', provider: '模型服务', model: '模型',
     minutes: '每次执行最多分钟', calls: '每次执行最多工具调用',
-    scope: '查找公开资料、比较证据，并把 Markdown 报告保存到这项任务自己的目录。只选入你填写的目标与材料，不自动选入其他聊天或记忆。',
+    scope: '查公开资料、互相比对，把报告保存到这个任务自己的文件夹。只用你填写的目标和材料，不会拿别的聊天或记忆。',
     limits: '可搜索和读取公开网页、计算、查看时间、更新自己的计划和文件。不执行命令、不修改设置、不发送消息。',
     remote: '允许将这些目标与选入材料发送给远端模型',
     local: '未勾选时需要已验证的本地模型。查询公开网页属于本次研究范围。',
@@ -45,7 +45,7 @@ const copy = {
     bindingChanged: '模型或权限已变化，请按希望授权的范围重新创建任务。',
     privacyBlocked: '请选择已验证的本地模型，或明确允许将选入材料发送给远端模型。',
     cancel: '取消任务', resume: '继续未完成部分', resumeRecover: '恢复本次续做',
-    resumeHelp: '续做沿用同一任务和会话，复用已保存证据并保留原有成果，按所选上限开始新一次执行。',
+    resumeHelp: '接着做：沿用同一个任务和对话，已经查到的资料和成果都保留，按你选的上限再跑一次。',
     conversation: '打开任务会话', report: '打开已保存报告', sources: '资料来源', history: '历次执行',
     noProvider: '请先配置已启用的模型服务。', noSources: '尚无已保存的来源。',
     statuses: { queued: '排队中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '已中断', cancelled: '已取消', partial: '部分完成' } satisfies Record<ResearchTaskStatus, string>,

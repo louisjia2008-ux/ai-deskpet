@@ -128,7 +128,7 @@ export const DesktopExtensionsPanel = ({ api, providers, zh, section }: Props): 
         <dl>
           <dt>{zh ? '本机来源目录' : 'Local source folder'}</dt><dd><code>{skill.sourceDirectory ?? (zh ? '旧版条目未记录，更新时可选择目录。' : 'Not recorded for this older entry. Choose a folder when updating.')}</code></dd>
           <dt>{zh ? '版本' : 'Revision'}</dt><dd>{skill.revision ?? 1}</dd>
-          <dt>{zh ? '内容指纹（SHA-256）' : 'Content fingerprint (SHA-256)'}</dt><dd><code>{skill.digest ?? (zh ? '未记录' : 'Not recorded')}</code></dd>
+          <dt>{zh ? '文件校验码（SHA-256）' : 'Content fingerprint (SHA-256)'}</dt><dd><code>{skill.digest ?? (zh ? '未记录' : 'Not recorded')}</code></dd>
           <dt>{zh ? '安装时间' : 'Installed'}</dt><dd>{skill.installedAt ?? (zh ? '未记录' : 'Not recorded')}</dd>
           <dt>{zh ? '内容更新时间' : 'Content updated'}</dt><dd>{skill.updatedAt ?? (zh ? '未记录' : 'Not recorded')}</dd>
         </dl>

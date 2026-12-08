@@ -101,7 +101,7 @@ export const contextZhCN: Record<keyof typeof contextEn, string> = {
   'memory.origin.auto-profile': '从对话中自动记住',
   'memory.layer.shallow': '浅层',
   'memory.layer.deep': '深层画像',
-  'memory.origin.import-reviewed': '用户已审阅导入证据',
+  'memory.origin.import-reviewed': '你已经看过导入的内容',
   'memory.origin.legacy-unknown': '原始来源尚未核实',
   'memory.origin.assistant-candidate': '模型候选',
   'memory.sentAttempts': '请求发送尝试次数',

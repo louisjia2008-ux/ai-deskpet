@@ -27,9 +27,9 @@ export const wechatSendDiagnostics = {
   send_input_bounds: ['The GUI action fell outside the verified window.', '界面操作超出了已核验窗口的范围。'],
   send_policy_changed: ['The binding, pause state or send permission changed.', '会话绑定、暂停状态或发送授权发生变化。'],
   send_attempt_unrecorded: ['The send attempt could not be recorded before acting.', '无法在操作前记录发送尝试。'],
-  send_receipt_baseline: ['The database could not establish a baseline before the send.', '发送前无法取得数据库回执基线。'],
+  send_receipt_baseline: ['The database could not establish a baseline before the send.', '发送前没能读取微信的消息记录，这次没有发。'],
   send_receipt_unconfirmed: ['The message may have been sent. Delivery is unconfirmed and the message will not be sent again.', '消息可能已发出，目前未确认送达。不会重复发送。'],
-  send_receipt_unstored: ['The delivery receipt could not be saved. Check WeChat before trying again.', '未能保存发送回执，请先在微信核对。'],
+  send_receipt_unstored: ['The delivery receipt could not be saved. Check WeChat before trying again.', '没能记下这次发送，请先在微信里看一眼。'],
   send_duplicate: ['An existing matching message prevented another send.', '检测到相同消息，暂未再次发送。'],
   send_check_failed: ['A preflight safety check prevented the WeChat action.', '微信发送前的安全核对没有通过。'],
 } as const;
