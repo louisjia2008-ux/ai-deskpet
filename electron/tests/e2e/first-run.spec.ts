@@ -124,7 +124,9 @@ test('switches language, surfaces capabilities, and keeps preload narrow', async
   await expect(overlay.evaluate(() => window.deskpet.knowledge.listFolders())).rejects.toThrow();
   await expect(overlay.evaluate(() => window.deskpet.knowledge.setDiarySync({ enabled: true, folder: '日记' }))).rejects.toThrow();
   await expect(overlay.evaluate(() => window.deskpet.journal!.list())).rejects.toThrow();
-  await expect(overlay.evaluate(() => window.deskpet.speech!.status())).rejects.toThrow();
+  // The bubble's voice reply records from the overlay: it may read status and record, never change speech settings.
+  await expect(overlay.evaluate(() => window.deskpet.speech!.status())).resolves.toBeTruthy();
+  await expect(overlay.evaluate(() => window.deskpet.speech!.configure({ mode: 'hold', autoSend: false }))).rejects.toThrow();
   expect(exposed.hasGenericSend).toBe(false);
   expect(exposed.locale).toBe('en');
   expect(typeof exposed.hotkeyRegistered).toBe('boolean');

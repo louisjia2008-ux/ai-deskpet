@@ -97,7 +97,8 @@ test('same conversation research writes real content and records evidence; histo
           expect(match).toBeDefined();
           const read = result<{ text: string }>(body, 'r2-history-read');
           if (!read) { reply(response, body, { tool: 'history.read', id: 'r2-history-read', input: { messageId: match!.messageId, maxCharacters: 2000 } }); return; }
-          historyRead = read.text; expect(historyRead).toBe(researchFinal);
+          // The saved reply now ends with the file it delivered; history returns the message as saved.
+          historyRead = read.text; expect(historyRead.startsWith(researchFinal)).toBe(true);
           reply(response, body, undefined, 'ROUND2_HISTORY_COMPLETE: The earlier saved-file result was read from conversation history.'); return;
         }
         if (prompt.includes('ROUND2_CRON:')) {
@@ -210,13 +211,13 @@ require(${JSON.stringify(entry)});
 
     await page.locator('nav').getByRole('button', { name: 'New conversation', exact: true }).click();
     await send(historyPrompt); await expect(page.locator('.message.assistant')).toHaveAttribute('data-status', 'complete');
-    await expect(page.locator('.message.assistant')).toContainText('ROUND2_HISTORY_COMPLETE'); expect(historyRead).toBe(researchFinal);
+    await expect(page.locator('.message.assistant')).toContainText('ROUND2_HISTORY_COMPLETE'); expect(historyRead.startsWith(researchFinal)).toBe(true);
     const historySession = await session(); expect(historySession).not.toBe(researchSession);
     await page.getByText('Tasks, history & schedules', { exact: true }).click();
     await page.getByLabel('History query').fill('ROUND2_RESEARCH_COMPLETE'); await page.getByRole('button', { name: 'Search', exact: true }).click();
     const historyHit = page.locator(`[data-history-message-id="${originalFinal.id}"]`);
     await expect(historyHit).toBeVisible(); await historyHit.getByRole('button', { name: 'Read excerpt' }).click();
-    await expect(page.locator(`[data-history-excerpt-id="${originalFinal.id}"] pre`)).toHaveText(researchFinal);
+    await expect(page.locator(`[data-history-excerpt-id="${originalFinal.id}"] pre`)).toContainText(researchFinal);
     await page.locator(`[data-history-excerpt-id="${originalFinal.id}"]`).scrollIntoViewIfNeeded();
     await page.locator(`[data-history-excerpt-id="${originalFinal.id}"] pre`).scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('history-source-excerpt.png') });
