@@ -21,6 +21,7 @@ import uuid
 from PIL import Image
 
 import vm_console as ui
+import wechat_moments as moments
 from wechat_bubbles import owner_reply_parts, part_ends
 from wechat_db_channel import DatabaseReader, DatabaseUnavailable
 from wechat_db_guest import digest_group_id
@@ -2455,6 +2456,11 @@ def run(state, settings, path, runtime, *, state_path=None):
                         with ui.vm_operation():
                             if is_paused(runtime):
                                 pass
+                            elif moments.window_named("Moments") is not None:
+                                # A Moments window left over a failed post hides the chat; nothing is
+                                # sent until it is gone. Closing it discards that unposted draft.
+                                refocused = moments.close_moments(settings, path)
+                                log("wechat_moments_closed" if refocused else "wechat_moments_left_open")
                             elif error.returncode == 44:
                                 moved_from = ui.realign_wechat(settings)
                                 refocused = moved_from is not None

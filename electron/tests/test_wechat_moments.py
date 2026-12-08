@@ -253,6 +253,69 @@ class VisibilityTest(unittest.TestCase):
                                                                [visible, unreadable, feed], "all"), expected)
 
 
+class LeftoverWindowTest(unittest.TestCase):
+    """2026-12-08: a scope dialog over the composer survived cleanup and hid the chat for hours."""
+
+    LAYERS = {
+        "scope": [line("Visible To", y=60), line("All", y=100), line("OK", x=120, y=410), line("Cancel", x=240, y=410)],
+        "composer": [line("Say something"), line("Visible To", y=360), line("Post", x=120, y=450), line("Cancel", x=240, y=450)],
+        "save": [line("Save this draft?"), line("Save", x=120, y=300), line("Discard", x=240, y=300)],
+        "feed": [line("Moments"), line("好友", y=200)],
+    }
+
+    def run_close(self, layers):
+        stack = list(layers)
+        clicks = []
+
+        def click(label):
+            clicks.append(label["text"])
+            if label["text"] in ("Cancel", "Discard") and stack:
+                stack.pop(0)
+                if label["text"] == "Cancel" and stack and stack[0] == "feed" and clicks.count("Cancel") == 2:
+                    stack.insert(0, "save")
+
+        def guest(command, *_args):
+            if "mousemove" in command and stack == ["feed"]:
+                stack.pop(0)
+            return b""
+
+        window = (43, 500, 220, 440, 560)
+        with patch.object(moments, "window_named", side_effect=lambda name: window if name == "Moments" and stack else None), \
+                patch.object(moments, "lines_in", side_effect=lambda *_: self.LAYERS[stack[0]]), \
+                patch.object(moments, "click_line", side_effect=click), \
+                patch.object(ui, "guest", side_effect=guest), \
+                patch.object(moments.time, "sleep"):
+            return moments.close_moments({"ocr": "fake"}, Path("unused.png")), clicks, stack
+
+    def test_scope_dialog_over_the_composer_is_peeled_down_to_no_window(self):
+        closed, clicks, stack = self.run_close(["scope", "composer", "feed"])
+        self.assertTrue(closed)
+        self.assertEqual(stack, [])
+        self.assertEqual(clicks, ["Cancel", "Cancel", "Discard"])
+        self.assertNotIn("Post", clicks)
+        self.assertNotIn("OK", clicks)
+
+    def test_reports_a_window_it_could_not_close(self):
+        with patch.object(moments, "window_named", side_effect=lambda name: (43, 0, 0, 10, 10) if name == "Moments" else None), \
+                patch.object(moments, "lines_in", return_value=[line("Moments")]), \
+                patch.object(ui, "guest", return_value=b""), patch.object(moments.time, "sleep"):
+            self.assertFalse(moments.close_moments({"ocr": "fake"}, Path("unused.png"), rounds=2))
+
+    def test_scope_ok_is_clicked_only_after_the_dialog_stops_moving_and_again_if_it_stays_open(self):
+        positions = iter([line("OK", y=717), line("OK", y=669), line("OK", y=669), line("OK", y=669), line("OK", y=669)])
+        clicks, ok_visible = [], iter([True, False])
+
+        def require(_settings, _path, _region, kind, **_options):
+            return next(positions) if kind == "ok" else {**line(kind), "text": kind}
+
+        with patch.object(moments, "require_label", side_effect=require), \
+                patch.object(moments, "click_line", side_effect=lambda label: clicks.append((label["text"], label["y"]))), \
+                patch.object(moments, "find_label", side_effect=lambda *_a, **_k: line("OK") if next(ok_visible) else None), \
+                patch.object(moments.time, "sleep"):
+            moments.confirm_visibility({}, Path("unused.png"), (0, 0, 800, 600), "all")
+        self.assertEqual(clicks, [("visible", 30), ("all", 30), ("OK", 669), ("OK", 669)])
+
+
 class FakeComposer:
     """Only this fixture receives guest commands. It models focus, overlays, and receipts."""
 

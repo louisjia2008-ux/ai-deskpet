@@ -48,6 +48,7 @@ LABELS = {
     "ok": ("OK", "确定", "完成"),
     "post": ("Post", "发表"),
     "discard": ("Discard", "不保留", "不保存"),
+    "cancel": ("Cancel", "取消"),
 }
 STAGES = (
     "open_window", "camera", "select_file", "attach_images", "placeholder", "paste",
@@ -368,6 +369,33 @@ def require_label(settings, path, region, kind, **options):
     return line
 
 
+def settled_label(settings, path, region, kind, seconds=3.0):
+    """A label that stays put across two reads: a sliding dialog moves its buttons mid-animation."""
+    deadline = time.monotonic() + seconds
+    line = require_label(settings, path, region, kind, seconds=seconds)
+    while True:
+        time.sleep(0.25)
+        again = require_label(settings, path, region, kind, seconds=max(0.0, deadline - time.monotonic()))
+        if abs(again["x"] - line["x"]) <= 2 and abs(again["y"] - line["y"]) <= 2:
+            return again
+        if time.monotonic() >= deadline:
+            raise ui.TestError(f"朋友圈界面的「{LABELS[kind][0]}」一直在移动。")
+        line = again
+
+
+def confirm_visibility(settings, path, region, choice):
+    """Pick the approved scope in the 「Visible To」 dialog and wait until the dialog has closed."""
+    click_line(require_label(settings, path, region, "visible"))
+    click_line(settled_label(settings, path, region, choice))
+    for _ in range(2):
+        click_line(settled_label(settings, path, region, "ok"))
+        time.sleep(0.6)
+        if find_label(settings, path, region, LABELS["ok"]) is None:
+            return
+        # The first click landed while the dialog was still moving; it is still open.
+    raise ui.TestError("朋友圈的可见范围窗口没有关上。")
+
+
 def visibility_matches(settings, path, region, lines, choice):
     anchors = [line for line in lines if label_matches(line["text"], LABELS["visible"])]
     if len(anchors) != 1:
@@ -419,30 +447,43 @@ def composer_text(x, y):
         ui.clear_clipboard()
 
 
-def close_moments(settings, path):
-    """Leave no composer or Moments window behind; a draft is always discarded."""
-    if window_named("Select File") is not None:
-        ui.guest("xdotool key --clearmodifiers Escape")
-        time.sleep(0.6)
-    window = window_named("Moments")
-    if window is None:
-        return
-    xid, left, top, width, height = window
-    region = (left, top, width, height)
-    if find_label(settings, path, region, LABELS["post"]) is None:
-        # A profile card or other popup over the feed closes with Escape.
-        ui.guest(f"xdotool windowactivate --sync {int(xid)} key --clearmodifiers Escape")
-        time.sleep(0.6)
-    else:
-        ui.guest("xdotool key --clearmodifiers Escape")
+def close_moments(settings, path, rounds=6):
+    """Leave no dialog, composer or Moments window behind; a draft is always discarded.
+
+    Each round peels one layer (file picker, save-draft prompt, scope dialog, composer,
+    popup) and looks again, so a dialog over the composer cannot leave the composer open.
+    Returns True once no Moments window is left.
+    """
+    for _ in range(rounds):
+        if window_named("Select File") is not None:
+            ui.guest("xdotool key --clearmodifiers Escape")
+            time.sleep(0.6)
+            continue
+        window = window_named("Moments")
+        if window is None:
+            return True
+        xid, left, top, width, height = window
+        lines = lines_in(settings, path, (left, top, width, height))
+
+        def labels(kind):
+            return [line for line in lines if label_matches(line["text"], LABELS[kind])]
+
+        discard, cancel = labels("discard"), labels("cancel")
+        if len(discard) == 1:
+            click_line(discard[0])
+        elif len(cancel) == 1:
+            # 「Visible To」 dialog or the composer itself: Cancel backs out one layer.
+            click_line(cancel[0])
+        elif labels("post") or labels("ok"):
+            ui.guest(f"xdotool windowactivate --sync {int(xid)} key --clearmodifiers Escape")
+        else:
+            # The feed, maybe under a profile card: Escape closes a popup, then the window.
+            ui.guest(f"xdotool windowactivate --sync {int(xid)} key --clearmodifiers Escape")
+            time.sleep(0.6)
+            if window_named("Moments") == window:
+                ui.guest(f"xdotool mousemove {left + MOMENTS_CLOSE[0]} {top + MOMENTS_CLOSE[1]} click 1")
         time.sleep(0.8)
-        discard = find_label(settings, path, region, LABELS["discard"], seconds=2)
-        if discard is not None:
-            click_line(discard)
-            time.sleep(0.8)
-    if window_named("Moments") == window:
-        ui.guest(f"xdotool mousemove {left + MOMENTS_CLOSE[0]} {top + MOMENTS_CLOSE[1]} click 1")
-        time.sleep(0.8)
+    return window_named("Moments") is None and window_named("Select File") is None
 
 
 def publish(settings, path, request, guest_paths, *, before_post, diagnostics):
@@ -477,11 +518,8 @@ def publish(settings, path, request, guest_paths, *, before_post, diagnostics):
         raise ui.TestError("朋友圈草稿文字与待发布内容不一致。")
     diagnostics.stage = "visibility"
     choice = "private" if request["visibility"] == "private" else "all"
-    visible = require_label(settings, path, region, "visible")
-    click_line(visible)
-    click_line(require_label(settings, path, region, choice, seconds=3))
-    click_line(require_label(settings, path, region, "ok", seconds=2))
-    time.sleep(0.8)
+    confirm_visibility(settings, path, region, choice)
+    time.sleep(0.2)
     deadline = time.monotonic() + 3
     while not visibility_matches(settings, path, region, lines_in(settings, path, region), choice):
         if time.monotonic() >= deadline:
