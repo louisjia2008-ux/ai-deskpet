@@ -124,7 +124,9 @@ test('scrolls a long conversation without replaying history or moving the compos
     }
     if (!baseline) {
       const trigger = page.locator('.chat-header .conversation-menu-trigger');
-      await trigger.press('ArrowDown');
+      // The header settles after the scroll measurements; open the menu only once its trigger is enabled and focused.
+      await expect(trigger).toBeEnabled(); await trigger.focus(); await expect(trigger).toBeFocused();
+      await page.keyboard.press('ArrowDown');
       await expect(page.getByRole('menuitem').first()).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(trigger).toBeFocused();
@@ -143,10 +145,10 @@ test('scrolls a long conversation without replaying history or moving the compos
       expect(await page.locator('.message-list').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       const thumbnail = page.getByRole('button', { name: '放大图片：合成图片' });
       await thumbnail.click();
-      await expect(page.getByRole('dialog').getByRole('button')).toBeFocused();
+      await expect(page.locator('dialog[open]').getByRole('button')).toBeFocused();
       await page.keyboard.press('Escape'); await expect(thumbnail).toBeFocused();
       await thumbnail.press('Enter'); await expect(page.getByRole('dialog')).toBeVisible();
-      await page.getByRole('dialog').getByRole('button').click(); await expect(thumbnail).toBeFocused();
+      await page.locator('dialog[open]').getByRole('button').click(); await expect(thumbnail).toBeFocused();
     }
   } finally {
     await app?.close();
