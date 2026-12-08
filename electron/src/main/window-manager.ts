@@ -96,7 +96,7 @@ export class WindowManager {
       title: 'DeskPet Electron',
       ...(process.platform === 'darwin' ? {
         titleBarStyle: 'hiddenInset' as const,
-        trafficLightPosition: { x: 16, y: 14 },
+        trafficLightPosition: { x: 22, y: 22 },
         transparent: true,
         vibrancy: 'under-window' as const,
         visualEffectState: 'followWindow' as const,

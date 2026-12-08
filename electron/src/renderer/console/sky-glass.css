@@ -1,0 +1,190 @@
+/* Sky Liquid Glass. Colours come from the companion model: pale sky-blue hair,
+   pink streaks, the deep-blue bow, white fur and the little gold fish.
+   Layers (macOS Tahoe style):
+   1. The window is sky-tinted glass over the native under-window material.
+   2. The sidebar is one floating glass pane with a bright rim; the traffic
+      lights sit inside it.
+   3. Controls are glass capsules: a light fill, a white top rim, a soft blue
+      shadow. The selected item is sky glass, the primary action the bow blue.
+   Every translucent fill reaches its solid colour at glass level 0, and the
+   accessibility media blocks below turn it all solid. The token block uses
+   [data-theme] so it outranks the per-theme palettes in app.css/design.css. */
+.app-shell, .app-shell[data-theme] {
+  --button-text: #ffffff;
+  --sky-50: light-dark(#f4f9fe, #0d1626);
+  --sky-100: light-dark(#e6f2fc, #122036);
+  --sky-200: light-dark(#cfe5f8, #1a2d4a);
+  --sky-300: light-dark(#a9d2f2, #2a4a74);
+  --bow: light-dark(#2563b8, #6cb6f5);
+  --bow-deep: light-dark(#1d4f99, #3d86d6);
+  --blush: light-dark(#f3b6c8, #e79ab3);
+  --fish: light-dark(#d8a45a, #e2b571);
+
+  /* Glass materials. */
+  --frame-base: light-dark(#cde5f9, #0e1c33);
+  --sheet-base: light-dark(#f6fafe, #142238);
+  --float-base: light-dark(#f8fbff, #17263d);
+  --frame-fill: color-mix(in srgb, var(--frame-base) calc(100% - var(--glass-level) * .92), transparent);
+  --sheet-fill: color-mix(in srgb, var(--sheet-base) calc(100% - var(--glass-level) * .45), transparent);
+  --pane-fill: color-mix(in srgb, light-dark(#f5faff, #1c2e4a) calc(100% - var(--glass-level) * .86), transparent);
+  --float-fill: color-mix(in srgb, var(--float-base) calc(100% - var(--glass-level) * .42), transparent);
+  --float-blur: blur(30px) saturate(1.8);
+  --pane-blur: blur(24px) saturate(1.7);
+  --rim-top: light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 22%));
+  --rim-edge: light-dark(rgb(255 255 255 / 55%), rgb(170 210 255 / 14%));
+  --rim-low: light-dark(rgb(80 140 210 / 14%), rgb(0 0 0 / 35%));
+  /* Liquid edge: light catches the top-left and bottom-right of each pane, and
+     a soft inner glow makes the glass look thick instead of flat. */
+  --glass-rim: inset 1px 1px 1px var(--rim-top), inset -1px -1px 1px var(--rim-edge), inset 0 0 0 .5px var(--rim-edge), inset 0 0 16px light-dark(rgb(255 255 255 / 38%), rgb(170 210 255 / 6%));
+  --edge: linear-gradient(135deg, light-dark(rgb(255 255 255 / 100%), rgb(220 238 255 / 45%)), light-dark(rgb(255 255 255 / 35%), rgb(200 225 255 / 10%)) 30%, light-dark(rgb(255 255 255 / 12%), rgb(200 225 255 / 4%)) 62%, light-dark(rgb(255 255 255 / 80%), rgb(200 225 255 / 28%)));
+  --glass-glint: linear-gradient(170deg, light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 7%)), transparent 42%);
+  --pane-shadow: var(--glass-rim), 0 10px 30px light-dark(rgb(40 100 170 / 14%), rgb(0 0 0 / 40%)), 0 1px 3px light-dark(rgb(40 100 170 / 10%), rgb(0 0 0 / 30%));
+  --capsule-fill: color-mix(in srgb, light-dark(#ffffff, #23395a) calc(100% - var(--glass-level) * .82), transparent);
+  --capsule-shadow: var(--glass-rim), 0 2px 8px light-dark(rgb(40 100 170 / 10%), rgb(0 0 0 / 28%));
+  --float-shadow: var(--glass-rim), 0 16px 40px light-dark(rgb(30 80 150 / 18%), rgb(0 0 0 / 50%));
+  --sheet-shadow: none;
+  --hairline: light-dark(rgb(60 120 190 / 14%), rgb(160 200 255 / 12%));
+  --sheet-raised: var(--capsule-fill);
+  --frame-raised: var(--capsule-fill);
+  --reading-fill: color-mix(in srgb, light-dark(#ffffff, #1a2b45) calc(100% - var(--glass-level) * .74), transparent);
+  --control-selection: light-dark(rgb(37 99 184 / 12%), rgb(108 182 245 / 18%));
+
+  /* Palette used by the rest of the console. */
+  --text: light-dark(#253246, #dbe6f5); --strong: light-dark(#14213a, #f1f6fd);
+  --muted: light-dark(#52627a, #a5b5cb); --subtle: light-dark(#5d6d86, #98a9c1);
+  --border: light-dark(rgb(60 110 170 / 22%), rgb(160 200 255 / 18%));
+  --tinted: light-dark(rgb(37 99 184 / 7%), rgb(160 200 255 / 8%));
+  --selected: var(--control-selection);
+  --soft: var(--sky-100); --base: var(--sky-50); --surface-solid: light-dark(#ffffff, #18283f);
+  --blue: var(--bow); --blue-strong: light-dark(#2563b8, #2f6fc0); --blue-soft: var(--sky-100);
+  --pink: light-dark(#b25a7a, #eaa3bb); --gold: light-dark(#9c7030, #e2b571);
+  --user: light-dark(#d6eafb, #1f3f66); --user-text: light-dark(#13294a, #eef5fe);
+  --ring: 0 0 0 3px light-dark(rgb(37 99 184 / 22%), rgb(108 182 245 / 30%));
+  --segment-track: light-dark(rgb(37 99 184 / 8%), rgb(160 200 255 / 8%));
+  --segment-thumb: var(--capsule-fill);
+  --segment-shadow: var(--capsule-shadow);
+  --backdrop: var(--frame-fill);
+}
+.app-shell:not([data-macos-material=true]) {
+  --frame-fill: var(--frame-base); --sheet-fill: var(--sheet-base);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .app-shell { --pane-blur: none; --glass-glint: none; }
+}
+
+/* The window: sky glass with a faint glow of the model's colours in the corners. */
+.app-shell {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, light-dark(#bfdcf6, #15294a) calc(var(--glass-level) * .5), transparent), transparent 70%),
+    radial-gradient(90% 70% at 0% 100%, color-mix(in srgb, var(--blush) calc(var(--glass-level) * .12), transparent), transparent 55%),
+    var(--frame-fill);
+}
+/* Content runs edge to edge on the window glass; no second card. */
+.app-shell > .content { margin: 0; border-radius: 0; background: transparent; box-shadow: none; }
+
+/* Sidebar: one floating pane. */
+.app-shell .sidebar {
+  margin: 8px 0 8px 8px; padding: 16px 10px 12px; border-radius: 20px;
+  background: var(--glass-glint), var(--pane-fill); backdrop-filter: var(--pane-blur); box-shadow: var(--pane-shadow);
+}
+.app-shell[data-frameless=true] .sidebar { padding-top: 50px; }
+.app-shell .sidebar-bottom { border-top-color: var(--hairline); }
+.app-shell .nav-item, .app-shell .session-item, .app-shell .channel-toggle, .app-shell .sidebar-session-row { border-radius: 12px; }
+.app-shell .nav-item:hover:not(:disabled) { background: var(--tinted); }
+.app-shell .nav-item.active {
+  color: var(--bow-deep);
+  background: linear-gradient(180deg, light-dark(rgb(255 255 255 / 70%), rgb(140 195 255 / 20%)), light-dark(rgb(207 229 248 / 85%), rgb(70 130 200 / 22%)));
+  box-shadow: var(--capsule-shadow);
+}
+.app-shell .nav-item.active svg { color: var(--bow); }
+.app-shell .sidebar-session-row:has(.session-item.current) { background: var(--control-selection); }
+.app-shell .nav-item strong { color: #fff; background: light-dark(#d9688f, #c95a80); }
+.app-shell .new-chat-button {
+  height: 38px; border: 0; border-radius: 99px; color: #fff;
+  background: linear-gradient(180deg, light-dark(#4b8fdb, #4a90dc), var(--blue-strong));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%), 0 4px 12px light-dark(rgb(37 99 184 / 28%), rgb(0 0 0 / 35%));
+}
+.app-shell .new-chat-button:hover:not(:disabled) { background: linear-gradient(180deg, light-dark(#5a9ae0, #5a9ae2), light-dark(#2a6bc2, #3577c8)); }
+
+/* Glass capsules for secondary controls. */
+.app-shell button.secondary, .app-shell .chat-tool-button:hover:not(:disabled) {
+  border: 0; border-radius: 99px; background: var(--capsule-fill); box-shadow: var(--capsule-shadow);
+}
+.app-shell button.secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--capsule-fill), light-dark(#fff, rgb(255 255 255 / 20%)) 40%); }
+.app-shell button:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, .new-chat-button, [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], .danger):not(:disabled) {
+  background: linear-gradient(180deg, light-dark(#4b8fdb, #4a90dc), var(--blue-strong));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%), 0 2px 8px light-dark(rgb(37 99 184 / 22%), rgb(0 0 0 / 30%));
+}
+.app-shell .send-button { border-radius: 99px; }
+
+/* Chat. */
+.app-shell .chat-header { padding-left: 22px; }
+.app-shell .conversation-heading h1 { color: var(--strong); }
+.app-shell .message.user .message-body {
+  color: var(--user-text);
+  background: linear-gradient(180deg, light-dark(#e4f1fc, #24476f), var(--user));
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 80%), rgb(255 255 255 / 10%)), 0 1px 3px light-dark(rgb(37 99 184 / 10%), rgb(0 0 0 / 25%));
+}
+.app-shell .reply-bubbles .reply-bubble { border: 0; background: var(--reading-fill); box-shadow: var(--capsule-shadow); }
+.app-shell .composer {
+  border: 0; border-radius: 24px; background: var(--glass-glint), var(--capsule-fill); backdrop-filter: var(--pane-blur);
+  box-shadow: var(--glass-rim), 0 8px 26px light-dark(rgb(40 100 170 / 14%), rgb(0 0 0 / 35%));
+}
+.app-shell .composer:focus-within { box-shadow: var(--glass-rim), 0 0 0 3px light-dark(rgb(37 99 184 / 16%), rgb(108 182 245 / 22%)), 0 8px 26px light-dark(rgb(40 100 170 / 14%), rgb(0 0 0 / 35%)); }
+.typing-dots i:nth-child(1) { background: var(--bow); }
+.typing-dots i:nth-child(2) { background: var(--sky-300); }
+.typing-dots i:nth-child(3) { background: var(--blush); }
+.app-shell .message .companion-avatar { box-shadow: 0 0 0 2px light-dark(#fff, rgb(255 255 255 / 18%)), 0 2px 6px light-dark(rgb(37 99 184 / 18%), rgb(0 0 0 / 30%)); }
+.app-shell .prompt-list button { border: 0; border-radius: 16px; background: var(--reading-fill); box-shadow: var(--capsule-shadow); }
+.app-shell .prompt-list button:hover:not(:disabled) { background: var(--capsule-fill); box-shadow: var(--capsule-shadow), 0 0 0 1.5px color-mix(in srgb, var(--bow) 45%, transparent); }
+
+/* Cards and panels: glass with a rim instead of a grey border. */
+.app-shell .panel, .app-shell .stat-card, .app-shell .memory-card, .app-shell .hero-card, .app-shell .settings-panel, .app-shell .chat-work-panel {
+  border: 0; border-radius: 18px; background: var(--glass-glint), var(--reading-fill); box-shadow: var(--capsule-shadow);
+}
+.app-shell .companion-panel { border-left-color: var(--hairline); }
+.app-shell .tag { border-radius: 99px; color: light-dark(#8a3d5c, #f4c3d4); background: light-dark(rgb(243 182 200 / 35%), rgb(231 154 179 / 18%)); }
+
+/* Segmented controls: a glass pill on a sky track. */
+.app-shell .memory-tabs, .app-shell .settings-tabs { border-radius: 99px; }
+.app-shell .memory-tabs [role=tab], .app-shell .memory-tabs [role=radio], .tab-highlight { border-radius: 99px; }
+.app-shell .memory-tabs [role=tab][aria-selected=true], .app-shell .memory-tabs [role=radio][aria-checked=true] { color: var(--bow-deep); }
+.app-shell .settings-tabs [role=tab] { border-radius: 12px; }
+.app-shell .settings-tabs [role=tab][aria-selected=true] { color: var(--bow-deep); background: linear-gradient(180deg, light-dark(rgb(255 255 255 / 70%), rgb(140 195 255 / 20%)), light-dark(rgb(207 229 248 / 85%), rgb(70 130 200 / 22%))); box-shadow: var(--capsule-shadow); }
+
+/* Inputs: a light inset well. */
+.app-shell input:not([type=checkbox], [type=range], [type=radio]), .app-shell select, .app-shell textarea { border-color: var(--border); background: light-dark(rgb(255 255 255 / 80%), rgb(10 20 36 / 45%)); }
+.app-shell .composer textarea { background: transparent; }
+
+/* Switches and the slider in the bow blue, with a glass knob. */
+.app-shell .check-row input[type=checkbox]:checked, .app-shell .switch-row input[type=checkbox]:checked, .app-shell .plugin-toggle input[type=checkbox]:checked { background: linear-gradient(180deg, #4b8fdb, var(--blue-strong)); }
+.glass-setting input[type=range]::-webkit-slider-runnable-track { height: 6px; background: linear-gradient(to right, var(--sky-300), var(--bow) var(--range-progress, 0%), var(--range-track) var(--range-progress, 0%) 100%); }
+.glass-setting input[type=range]::-webkit-slider-thumb { width: 24px; height: 18px; margin-top: -6px; border: 0; border-radius: 99px; background: linear-gradient(180deg, #fff, #eef5fc); box-shadow: inset 0 0 0 .5px rgb(37 99 184 / 20%), 0 2px 6px rgb(30 80 150 / 25%); }
+
+/* Menus, dialogs and the drawer: frontmost glass. */
+.app-shell .conversation-popup, .app-shell .conversation-dialog, .app-shell .companion-drawer { background: var(--glass-glint), var(--float-fill); }
+.app-shell .conversation-popup { border-radius: 16px; }
+.app-shell .conversation-popup button { border-radius: 10px; }
+.app-shell .conversation-dialog { border-radius: 24px; }
+
+.app-shell ::-webkit-scrollbar-thumb { background-color: light-dark(rgb(60 120 190 / 25%), rgb(160 200 255 / 22%)); }
+
+/* Big glass surfaces get the gradient edge as a 1px border. */
+.app-shell .sidebar { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--pane-fill), var(--pane-fill)) padding-box, var(--edge) border-box; }
+.app-shell .composer { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--capsule-fill), var(--capsule-fill)) padding-box, var(--edge) border-box; }
+.app-shell :is(.panel, .stat-card, .memory-card, .hero-card, .settings-panel, .chat-work-panel) { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; }
+.app-shell .reply-bubbles .reply-bubble { border: 1px solid transparent; background: linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; }
+.app-shell :is(.conversation-popup, .conversation-dialog) { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--float-fill), var(--float-fill)) padding-box, var(--edge) border-box; }
+/* Your messages: sky glass that lets the window show through. */
+.app-shell .message.user .message-body { background: linear-gradient(180deg, color-mix(in srgb, light-dark(#e4f1fc, #24476f) calc(100% - var(--glass-level) * .5), transparent), color-mix(in srgb, var(--user) calc(100% - var(--glass-level) * .45), transparent)); box-shadow: var(--glass-rim), 0 1px 3px light-dark(rgb(37 99 184 / 10%), rgb(0 0 0 / 25%)); }
+
+@media (max-width: 900px) {
+  .app-shell .sidebar { margin: 8px 0 8px 8px; padding-inline: 6px; }
+}
+@media (forced-colors: active) {
+  .app-shell, .app-shell[data-theme] { --surface-solid: Canvas; --frame-fill: Canvas; --sheet-fill: Canvas; --float-fill: Canvas; --pane-fill: Canvas; --capsule-fill: Canvas; --reading-fill: Canvas; --sheet-raised: Canvas; --frame-raised: Canvas; --hairline: CanvasText; --text: CanvasText; --strong: CanvasText; --muted: CanvasText; --subtle: CanvasText; --border: CanvasText; --blue: Highlight; --blue-strong: Highlight; --bow-deep: CanvasText; --button-text: HighlightText; --user: Canvas; --user-text: CanvasText; background: Canvas; }
+  .app-shell :is(.sidebar, .composer, .nav-item.active, .panel, .stat-card, .memory-card, .hero-card, .settings-panel, .chat-work-panel, .reply-bubble, .conversation-popup, .conversation-dialog, .message.user .message-body) { background: Canvas; box-shadow: none; border: 1px solid CanvasText; }
+}
+@media (prefers-contrast: more) {
+  .app-shell, .app-shell[data-theme] { --border: light-dark(#5a6b80, #a0aec0); --hairline: var(--border); --rim-edge: var(--border); --glass-glint: none; --edge: linear-gradient(var(--border), var(--border)); --blue: light-dark(#1d4f99, #8cc2ff); --muted: light-dark(#3d4c62, #c3cfdf); --subtle: var(--muted); }
+}
