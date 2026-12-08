@@ -1,66 +1,72 @@
-# Closed-app macOS system timer acceptance
+# Closed validation-candidate system timer acceptance
 
-This is an explicitly gated real OS notification test. It creates one 120-second synthetic timer only when `DESKPET_RUN_SYSTEM_TIMER_CLOSED=1`. It never requests notification permission, opens System Settings, writes TCC, reads a personal profile, sends WeChat, or stops the operator's daily app. The default skipped state means **UNVERIFIED**, not passed. Once enabled, missing inputs, denied/undetermined permission, package mismatch, process sampling failure or any running DeskPet Electron process fail the test.
+This gated test verifies OS delivery of one synthetic 120-second timer after the validation app's business processes have exited. It accepts only a `validation-candidate` artifact with bundle identifier `com.deskpet.companion.electron.validation`, a pinned ASAR, a newly created synthetic profile and mock keychain. It does not read the installed daily bundle or personal profiles, connect a real QQ/WeChat account, change settings or request notification permission.
 
-## Required operator preparation
+The test is skipped unless `DESKPET_RUN_SYSTEM_TIMER_CLOSED=1`. A skip means **UNVERIFIED**, not passed. Once explicitly enabled, unmet identity, environment, permission or process preconditions fail as UNVERIFIED. The test must never be made to pass by stopping/restarting a daily app or any real listener/service.
 
-The operator must separately authorize and perform a short normal quit of the daily app and any other DeskPet Electron candidate. All their main processes and Helpers must be stopped before this test starts, and remain stopped throughout it. Do not launch the daily app until the test has finished both isolated reopens and exited. Pause any external service that might relaunch DeskPet, using its separately authorized lifecycle procedure. This harness does not do that work and cannot grant itself permission to do it.
+## Dedicated test environment
 
-The tested bundle must **already** have macOS notification authorization (`authorizationStatus` 2 or 3, and the app native `access` reply `allowed`). Missing permission is a hard unmet prerequisite. Run the test only after any permission change has been separately authorized and performed outside it; the test has no permission-request or setting-change path.
+Run only in an independent test session/host which already has **no DeskPet business process running and no connected real channels**. Before reading the candidate archive or opening the candidate, the helper validates only the raw absolute candidate path's bundle layout, then samples `ps -axww -o pid=,comm=`; it never reads full process arguments. It rejects known DeskPet executable/bundle identities, the exact selected candidate executable and every process under that candidate's `Contents/` (including custom names and Helpers), and generic Electron runtimes/Helpers. A generic Electron process cannot be attributed to a project using `comm`, so it fails closed even if it may belong to an unrelated project. Leave existing processes running; use a separate test session or machine instead. A second login on the same host does not waive this global process query.
 
-The shell running acceptance must be allowed to execute `/bin/ps`. The test uses only `ps -axww -o pid=,comm=` and records matching PIDs/bundle roles, never process argv. EPERM or a command failure throws; it is never interpreted as zero processes. Known daily/candidate bundles and unlisted DeskPet Electron executable paths are rejected during the closed window.
+Do not quit or reopen a real daily app, pause/resume a listener, copy a personal profile, restore real preference bytes, clear queues, disable real QQ notifications or change bindings for this acceptance. The retired external lifecycle controllers and their operator handshakes are not part of this workflow.
 
-## Build the independent observer
+The validation bundle must already have notification authorization in that test environment: raw `authorizationStatus` 2 or 3 and native `access` reply `allowed`. Missing authorization is UNVERIFIED. This workflow never calls `authorize`, opens permission settings, edits TCC or asks for a new grant. It requires an already suitable test environment.
 
-From the worktree's `electron` directory, compile into a disposable output directory **outside** either app bundle:
+All supported DeskPet runtimes and selected-candidate Helpers must be absent throughout the closed deadline window. The check covers installed DeskPet names, generic development Electron and the entire exact candidate bundle; it never ignores a recognized live daily or development instance. `comm` cannot identify another application's fully renamed runtime with an unknown executable and bundle. An independent environment without such unknown runtimes is a required operator precondition, and zero matches do not prove that precondition or unrestricted machine-wide absence. If its provenance is uncertain, leave this acceptance UNVERIFIED. `ps` errors or denied inspection are failures, not evidence of zero processes. Only the instance returned by this test's own `electron.launch` may be closed; its child-process exit is independently checked, and a failed close prevents another launch.
+
+## Build the independent read-only observer
+
+From the worktree's `electron` directory, compile into a disposable output directory outside application bundles:
 
 ```sh
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
 node tests/support/system-timer-closed/build-observer.mjs \
   --arch arm64 \
-  --output '/Volumes/Taoruide外接/桌宠/output/glass-review-fixes-20261207/system-timer/read-system-timer.node'
+  --output '/absolute/disposable/system-timer/read-system-timer.node'
 ```
 
-The builder needs Node distribution headers and Xcode Command Line Tools. Use the actual package architecture (`arm64` or `x64`). The explicitly scoped SDKROOT above avoids this machine's known default SDK/linker mismatch; it does not change global SDK settings. The adjacent `.node.json` records reviewed native source and binary SHA256. The test checks both before using it.
+Use the validation package's actual architecture (`arm64` or `x64`). The locally scoped SDKROOT shown above avoids this development host's known default SDK/linker mismatch and does not change global settings. Node distribution headers and Xcode Command Line Tools are required. The adjacent `.node.json` pins the reviewed native source and observer binary SHA256; the test verifies both.
 
-The observer exposes only `read(exactTimerUUID, callback)`. It reads notification settings and pending/delivered notifications, returns only that exact synthetic ID, and exports the authoritative `UNNotification.date` as `deliveredAtEpochMs`. It contains no request-authorization, schedule, cancel, enable-system or application-load operation. It must run with the candidate's exact Electron executable and `ELECTRON_RUN_AS_NODE=1`, not with a standalone unrelated Node binary. The JS loader accepts only itself and this addon in `require.cache`, and never requires Electron or app.asar.
+The observer has only `read(exactSyntheticTimerUUID, callback)`. It reads current settings and returns pending/delivered metadata for that ID alone, including the authoritative `UNNotification.date`. It has no authorization, schedule, cancel or application-load operation. The exact validation executable runs it with `ELECTRON_RUN_AS_NODE=1`; the loader permits only itself and the addon in `require.cache` and never imports Electron or app.asar.
 
-## Run the gated scenario
+## Explicit run command
 
-The command below pins the newly built candidate and the installed daily ASAR to their independently frozen SHA256 values. Re-freeze both values if either artifact changes. `DESKPET_DAILY_APP` identifies the installed daily binary whose processes must remain absent, even though only the candidate is launched. The executable paths can be identical when explicitly testing the installed artifact itself. The expected bundle ID below is the daily signing identity; a package with another identity must use its own already-granted permission and exact expected ID.
+This workflow may run only a validation candidate newly built from the exact
+reviewed source tree/diff containing the VM isolation fix. Freeze the ASAR hash
+of that new artifact. Do not reuse any candidate built before this fix: mode,
+bundle ID and a supplied ASAR pin identify an artifact but do not prove it
+contains the new VM factory. Source/test validation alone does not establish
+package-level isolation or real OS delivery.
+
+Use a separately built validation-candidate artifact and its independently frozen ASAR hash. The helper rejects daily mode, the daily bundle identifier and installed application locations before any application launch. The expected notification identity is fixed by the helper, not supplied through an environment override.
 
 ```sh
 DESKPET_RUN_SYSTEM_TIMER_CLOSED=1 \
-DESKPET_PACKAGED_APP='/Volumes/Taoruide外接/桌宠/output/glass-review-fixes-20261207/package/DeskPet Electron-darwin-arm64/DeskPet Electron.app/Contents/MacOS/deskpet-electron' \
-DESKPET_EXPECTED_ASAR_SHA256='b9fcf1a310688eaa01e88b1276b4bab01be663046e2673353ad786718c6db534' \
-DESKPET_DAILY_APP='/Users/louisjia/Applications/DeskPet Electron.app/Contents/MacOS/deskpet-electron' \
-DESKPET_DAILY_ASAR_SHA256='404918c27d651f80bc5cb47677e212e60e2492345d88a8ee044f0f7099e5a4f8' \
-DESKPET_EXPECTED_BUNDLE_ID='com.deskpet.companion.electron' \
-DESKPET_SYSTEM_TIMER_OBSERVER='/Volumes/Taoruide外接/桌宠/output/glass-review-fixes-20261207/system-timer/read-system-timer.node' \
+DESKPET_PACKAGED_APP='/absolute/disposable/DeskPet Electron Candidate.app/Contents/MacOS/deskpet-electron' \
+DESKPET_EXPECTED_ASAR_SHA256='<PINNED_VALIDATION_ASAR_SHA256>' \
+DESKPET_SYSTEM_TIMER_OBSERVER='/absolute/disposable/system-timer/read-system-timer.node' \
 node_modules/.bin/playwright test tests/e2e/system-timer-closed-packaged.spec.ts \
   --workers=1 --retries=0 --reporter=list \
-  --output='/Volumes/Taoruide外接/桌宠/output/glass-review-fixes-20261207/system-timer/runtime'
+  --output='/absolute/disposable/system-timer/runtime'
 ```
 
-Retries are disabled in the spec as well, so a failed acceptance does not silently create another real notification. Allow up to five minutes. All app launches use a new isolated synthetic profile, the isolated-candidate marker, mock keychain and a fixture bound only to 127.0.0.1. The real chat send and timer.create approval must yield a `delivery: system` receipt and an exact pending native request. No real model account is configured.
+The candidate is launched only with a fresh marked synthetic root and `--use-mock-keychain`. The fixture listens on 127.0.0.1; only its synthetic model is configured. No personal snapshots, account bindings or credential stores are copied. The normal chat send and timer.create approval must produce `delivery: system` and an exact native pending request.
 
-## Required evidence and pass conditions
+## Required evidence
 
-1. Exact candidate/daily ASAR hashes; candidate native NSBundle identity and existing raw authorization; no DeskPet Electron processes before launch.
-2. The synthetic timer is pending in OS, and the owned isolated app closes at least 20 seconds before its deadline.
-3. From immediately after close until deadline + 6.5 seconds, `/bin/ps` samples every 350ms target interval and observes zero matching processes. Gaps greater than 1.5 seconds fail rather than creating an unobserved acceptance window.
-4. Before any business-code reopen, the candidate RUN_AS_NODE observer exits successfully and reports exactly one delivered notification for the test ID, no pending request, the expected label and a delivery timestamp inside the all-closed window. Delivery must be within -1/+5 seconds of the real deadline and strictly earlier than the observer's own start.
-5. Only after this independent OS result may AppController reopen in the same isolated profile. Two reopens must preserve `completedAt`, the full timer state and the exact OS delivered timestamp/count, without a test-label bubble or observed duplicate Notification.show calls. The show wrapper calls the original implementation; it does not suppress notifications. Its count covers the period after instrumentation, while prompt bubble inspection also checks for an early startup fallback before that instrumentation. No banner visibility is claimed.
-6. Existing notification settings and both package hashes remain unchanged.
+1. Zero supported-runtime matches in the global process query before candidate archive validation, with the exact candidate executable/bundle recorded in every sample; exact validation artifact mode/bundle ID/ASAR and existing OS authorization for that identity. Independent-environment provenance remains a prerequisite, not a measured pass claim.
+2. Exactly one pending synthetic timer; the owned validation instance closes at least 20 seconds before the real deadline and its child process has exited.
+3. Supported DeskPet, exact-candidate and generic Electron process matches remain zero in the global samples from close through deadline + 6.5 seconds. Target spacing is 350ms; gaps over 1.5 seconds fail.
+4. Before any AppController reopen, the independent RUN_AS_NODE observer reports one delivered exact-ID notification, no pending request and the expected label. Its OS delivery timestamp must fall inside the all-closed window, within -1/+5 seconds of the deadline, and strictly before the observer starts.
+5. Two owned isolated reopens preserve the full timer state, completedAt and exact OS delivered timestamp/count without a matching bubble or observed duplicate app notification. The Notification.show wrapper calls the original implementation; it never suppresses alerts. Its count covers the period after instrumentation; prompt bubble inspection also checks an earlier startup fallback. No banner-visibility claim is made.
+6. The validation artifact and existing notification settings remain unchanged. A pass makes no claim about installing or replacing the daily app.
 
-`pending.json` and `system-timer-evidence.json` are retained in the Playwright output, including all process samples and exact OS observations. The synthetic profile is retained for failure inspection. An unsuccessful run keeps `pass: false` and must not be reported as closed-app OS delivery acceptance. A failure after timer creation may leave that single labelled synthetic notification; the harness does not reopen application code early or alter notification settings to hide a failed run.
+The output retains pending and final JSON plus all process samples. Unsuccessful runs retain `pass: false`; a failed run after timer creation may leave its one labelled synthetic notification. The harness does not alter settings or touch real services to hide a failure.
 
-For static discovery only, without launching an app or creating a timer:
+Historical evidence from the b9fcf1a3 daily-identity package is retained as history only. Its notification grant or past timer result **does not satisfy this new validation identity flow**, and it cannot be reused as a pass for the new candidate. Until the explicit independent-environment run succeeds, closed-app OS delivery remains UNVERIFIED.
+
+For discovery without launching an app or creating a timer:
 
 ```sh
 node_modules/.bin/playwright test tests/e2e/system-timer-closed-packaged.spec.ts --list --reporter=list
 ```
-
-The December 6 observer evidence was the source of this formal scenario. Compiling the observer or successfully reading a fresh random UUID proves only that the independent read path works. It does not prove the new candidate delivered a notification while closed; that gate remains unverified until the explicit test above passes.
-
-The exact b9fcf1a3 candidate completed the read-only random-UUID observer preflight on 2026-12-07: NSBundle matched the package path and daily bundle identifier, raw authorizationStatus was 2, and only the observer plus addon were loaded. No notification was created. This does not change the closed-app delivery gate from UNVERIFIED until the explicit full scenario passes.

@@ -49,7 +49,8 @@
     "setup:minecraft:local": "node scripts/setup-minecraft-local.mjs",
     "test:minecraft:setup": "node --test scripts/setup-minecraft-local.test.mjs",
     "smoke:minecraft-package": "node scripts/smoke-minecraft-package.mjs",
-    "prepare:minecraft-companion": "node scripts/prepare-minecraft-companion.mjs"
+    "prepare:minecraft-companion": "node scripts/prepare-minecraft-companion.mjs",
+    "test:acceptance-isolation": "vitest run --config vitest.config.ts tests/unit/acceptance-isolation.test.ts src/main/channels/qq/qq-acceptance-isolation.test.ts src/main/tools/app-vm-sandbox.test.ts src/main/tools/vm-sandbox.test.ts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

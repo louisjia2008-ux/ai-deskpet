@@ -7,9 +7,30 @@
   --glass-base: light-dark(#f8fbff, #1b2638);
   --glass-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .60), transparent);
   --glass-floating: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .24), transparent);
+  --glass-window: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .90), transparent);
   --glass-edge: light-dark(rgb(255 255 255 / 82%), rgb(220 235 255 / 20%));
   --glass-glint: linear-gradient(155deg, light-dark(#ffffff6b, #cbe2ff14), transparent 36%);
   --glass-rim: inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 light-dark(#6885a316, #070f1c59);
+}
+/* Console materials have separate jobs. Navigation and controls carry glass;
+   text-heavy content keeps a quiet reading surface. The overlay keeps its own
+   existing palette and material strength. All fills become solid at level 0. */
+.app-shell {
+  --glass-frost: blur(18px) saturate(1.08);
+  --glass-base: light-dark(#faf9f6, #242426);
+  --glass-nav-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .70), transparent);
+  --glass-control-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .62), transparent);
+  --glass-input-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .30), transparent);
+  --glass-menu-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .24), transparent);
+  --glass-fill: var(--glass-nav-fill);
+  --glass-floating: var(--glass-menu-fill);
+  --reading-fill: color-mix(in srgb, var(--surface-solid) calc(100% - var(--glass-level) * .08), transparent);
+  --glass-border: light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 15%));
+  --glass-edge: light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 12%));
+  --glass-glint: none;
+  --glass-rim: inset 0 1px 0 var(--glass-edge);
+  --chrome-shadow: 0 2px 10px light-dark(rgb(32 28 24 / 7%), rgb(0 0 0 / 20%));
+  --control-selection: light-dark(rgb(255 255 255 / 88%), rgb(255 255 255 / 12%));
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .app-shell, .overlay-root {

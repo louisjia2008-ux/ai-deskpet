@@ -185,7 +185,8 @@ import { personaPrompt } from '../shared/persona';
 import { TimerService } from './domain/timer-service';
 import type { TimerCreationResult } from './domain/timer-service';
 import { registerSandboxShell } from './tools/sandbox-shell';
-import { registerVmShell, VM_SHELL_TOOL, VmSandbox } from './tools/vm-sandbox';
+import { registerVmShell, VM_SHELL_TOOL } from './tools/vm-sandbox';
+import { createAppVmSandbox } from './tools/app-vm-sandbox';
 import { ToolFailure } from './runtime/tool-failure';
 import { toolFailureCode } from '../shared/tool-failures';
 import { IpcRouter } from './ipc-router';
@@ -421,8 +422,9 @@ export class AppController {
   readonly #permissions: PermissionGate;
   readonly #events: TaskEventStream;
   readonly #tools = new ToolRegistry();
-  // One machine per Mac user, not per profile: test and development runs leave it alone unless asked.
-  readonly #vm = new VmSandbox({ userHome: homedir(), ...(app.isPackaged || process.env.DESKPET_E2E_VM === '1' ? {} : { exec: null }),
+  // The shared user machine is available only outside isolated profiles.
+  readonly #vm = createAppVmSandbox({ userHome: homedir(), profileRoot: app.getPath('userData'),
+    isPackaged: app.isPackaged, isolatedProfile: isIsolatedProfile(),
     onChange: (status) => { this.windows.send('console', 'vm:changed', status); } });
   readonly #utility: ProviderUtilityClient;
   readonly #providers: ProviderService;

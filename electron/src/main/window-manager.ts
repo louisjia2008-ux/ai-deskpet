@@ -92,9 +92,15 @@ export class WindowManager {
       minWidth: 820,
       minHeight: 600,
       show: false,
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#111927' : '#f8fbff',
+      backgroundColor: process.platform === 'darwin' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111927' : '#f8fbff',
       title: 'DeskPet Electron',
-      ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 14 } } : {}),
+      ...(process.platform === 'darwin' ? {
+        titleBarStyle: 'hiddenInset' as const,
+        trafficLightPosition: { x: 16, y: 14 },
+        transparent: true,
+        vibrancy: 'under-window' as const,
+        visualEffectState: 'followWindow' as const,
+      } : {}),
       webPreferences: secureWebPreferences(MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY),
     });
     this.#guard(window, 'console');

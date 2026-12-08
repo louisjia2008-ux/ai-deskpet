@@ -18,6 +18,43 @@ canonical installer's `--plan-only` branch. It never reads the personal profile,
 contacts/pauses the listener, quits the app, makes a backup or replaces anything.
 Build or acceptance failures stop the plan and retain its evidence.
 
+## Acceptance without daily lifecycle changes
+
+For regression acceptance, run `npm run test:acceptance-isolation`. It uses
+fresh synthetic profiles, a fake QQ adapter and an independent synthetic daily
+canary. Doctor timers, QQ notifications and outbox rotation must be exercised
+there. Do not copy personal profiles, QQ bindings, wrapped keys or credentials
+into an interactive test profile.
+
+Packaged isolated profiles cannot control the user-wide Lima VM. The production
+VM factory forces a null executor even when the development VM opt-in is set,
+and routes VM folder paths inside the isolated userData. Regressions use the
+real VmSandbox with memory executors and synthetic home/VM/settings canaries;
+no real Lima command or Finder action is part of this check.
+
+Acceptance does not authorize daily app lifecycle control. Do not quit/reopen
+the daily app, pause/resume the real WeChat listener, change notification or QQ
+settings, install a candidate, or invoke the reviewed cutover to satisfy a test.
+A normal daily reopen can emit Doctor QQ notices and modify channel state.
+The old `run-with-daily-lifecycle` and `manual-lifecycle-controller` prototypes
+are retired; historical reports are evidence, not reusable launch instructions.
+
+Source fixes do not update existing app bundles. Before any packaged scenario,
+build a new validation candidate from this reviewed tree/diff and freeze its new
+ASAR hash. Pre-fix candidates are not approved by these source regressions and
+must not be reused to claim the VM isolation fix is active.
+
+The separately gated [closed-app OS notification scenario](../../tests/support/system-timer-closed/README.md)
+requires a dedicated synthetic environment and the validation candidate's own
+bundle identity. Any recognized daily/development DeskPet or exact candidate process, shared
+daily identity, missing notification permission or failed process inspection
+leaves it UNVERIFIED. Process evidence records its supported identity coverage;
+it does not authenticate an arbitrary renamed third-party runtime. The dedicated
+environment must have no other unrecognized DeskPet instance.
+Do not satisfy these prerequisites by stopping a real daily app or changing a
+personal setting. Synthetic regression success and OS delivery acceptance are
+reported separately.
+
 ## Separate reviewed cutover — owner present
 
 Do **not** run this during unattended development. Review the final source and

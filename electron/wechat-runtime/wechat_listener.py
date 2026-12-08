@@ -1208,9 +1208,20 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                 return reset_reply_route(state, event)
         except (OSError, ValueError):
             return "cloud_settings_invalid"
-        ui.open_target(settings, path, target)
-        if target == "private":
-            verify_owner(settings, path, runtime)
+        try:
+            ui.open_target(settings, path, target)
+            if target == "private":
+                verify_owner(settings, path, runtime)
+        except (ui.OperationBusy, BlockingIOError, ui.WindowCaptureError):
+            # Keep owner priority and desktop recovery with the outer loop.
+            raise
+        except (ui.TestError, OSError, ValueError, subprocess.SubprocessError) as error:
+            # These checks run before any send attempt. Retain the prepared reply
+            # and the same retry/ledger safeguards used by the later preflight.
+            if report_failure is not None:
+                report_failure(error)
+            log_failure("send_check_waiting", error, f"{target}_preflight")
+            return "send_preflight_blocked"
         attempted = False
         receipt_proof = {}
         confirmed_end = 0

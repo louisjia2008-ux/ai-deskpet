@@ -34,6 +34,9 @@ ROW_DATED_TIME = re.compile(r"(?:\s+|(?<=[.…⋯])\s*[•·]\s*)(?:yesterday|�
                             r"mon|tue|wed|thu|fri|sat|sun|[0-9]{1,2}/[0-9]{1,2})\s+[0-9]{1,2}:[0-9]{2}\Z",
                             re.IGNORECASE)
 SELECTED_CHAT = (21, 172, 112)
+# Vision can compile its local recognition model on a cold start. Keep that
+# bounded initialization separate from short SSH/desktop command deadlines.
+OCR_TIMEOUT_SECONDS = 30
 MISREAD_CRON_ONCE = re.compile(r"^[IJ]cron\s+once\s+", re.IGNORECASE)
 
 # Inspect only windows owned by the provisioned, unprivileged official client.
@@ -290,12 +293,17 @@ def points(ocr_binary, path, crop):
 
 
 def recognize(ocr_binary, path, crop=None):
-    completed = subprocess.run(
-        [str(ocr_binary), str(path), *map(str, crop or ())],
-        capture_output=True,
-        timeout=8,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            [str(ocr_binary), str(path), *map(str, crop or ())],
+            capture_output=True,
+            timeout=OCR_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise DiagnosticTestError("本机 OCR 初始化或识别超时。", code="send_ocr_failed") from error
+    except OSError as error:
+        raise DiagnosticTestError("本机 OCR 程序无法启动。", code="send_ocr_failed") from error
     if completed.returncode:
         raise DiagnosticTestError("本机 OCR 无法读取虚拟机截图。", code="send_ocr_failed")
     return json.loads(completed.stdout)
@@ -904,7 +912,7 @@ def verified_quote_preview(settings, path, original):
     # Full-frame OCR can merge the quote-close glyph with its text. Re-read
     # only the calibrated preview rectangle before comparing exact text again.
     cropped = subprocess.run([settings["ocr"], str(path), *map(str, area)],
-                             capture_output=True, timeout=8, check=False)
+                             capture_output=True, timeout=OCR_TIMEOUT_SECONDS, check=False)
     return cropped.returncode == 0 and quote_preview_matches(json.loads(cropped.stdout), original)
 
 
@@ -1004,7 +1012,7 @@ def open_quote(settings, path, target, original, *, resolve_group_quote=None):
     menu_region = [left, top, min(width, x + 195) - left, min(height, y + 345) - top]
     cropped = subprocess.run(
         [settings["ocr"], str(path), *map(str, menu_region)],
-        capture_output=True, timeout=8, check=False,
+        capture_output=True, timeout=OCR_TIMEOUT_SECONDS, check=False,
     )
     lines = json.loads(cropped.stdout) if cropped.returncode == 0 else []
     def quote_items(items):

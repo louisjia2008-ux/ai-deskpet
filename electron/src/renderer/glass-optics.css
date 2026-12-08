@@ -1,0 +1,54 @@
+/* Shared Chromium optics: no platform selector or native API is required.
+   Refraction touches the backdrop only; reading surfaces and foreground text
+   keep their original geometry. Local data maps are owned by glass-optics.ts. */
+.app-shell {
+  --glass-scene: radial-gradient(ellipse at 0% 100%, rgb(186 133 83 / 22%), transparent 52%),
+    radial-gradient(ellipse at 100% 0%, rgb(84 135 161 / 24%), transparent 58%),
+    radial-gradient(ellipse at 60% 115%, rgb(129 119 166 / 16%), transparent 52%);
+  --glass-optical-edge: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 20%));
+}
+/* This quiet same-renderer environment gives every desktop platform a common
+   material source. It never captures a wallpaper or another application. */
+.app-shell::before {
+  content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background: var(--glass-scene); opacity: var(--glass-level);
+}
+.app-shell > .content { position: relative; z-index: 1; }
+.app-shell :is(.sidebar, .chat-header, .composer, .conversation-popup, .conversation-dialog, .memory-tabs, .settings-tabs, .companion-drawer) {
+  --glass-optical-softness: 1.1;
+  --glass-optical-fill: color-mix(in srgb, var(--glass-base) clamp(18%, calc(100% - var(--glass-level) * 1.30), 100%), transparent);
+}
+.app-shell .sidebar {
+  --glass-optical-fill: color-mix(in srgb, var(--glass-base) clamp(14%, calc(100% - var(--glass-level) * 1.35), 100%), transparent);
+}
+.app-shell .composer {
+  --glass-optical-softness: 2;
+  --glass-optical-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .55), transparent);
+}
+.app-shell :is(.conversation-popup, .conversation-dialog, .companion-drawer) {
+  --glass-optical-softness: 4;
+  --glass-optical-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .36), transparent);
+}
+.app-shell [data-glass-optics=ready] {
+  background: var(--glass-optical-caustics, none), var(--glass-optical-fill);
+  background-size: 100% 100%; background-repeat: no-repeat;
+  backdrop-filter: var(--glass-optical-filter, var(--glass-backdrop));
+  border-color: var(--glass-optical-edge);
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 13%)),
+    inset 0 -1px 0 light-dark(rgb(31 45 54 / 12%), rgb(0 0 0 / 25%)),
+    0 4px 14px light-dark(rgb(32 28 24 / 9%), rgb(0 0 0 / 23%));
+}
+/* Route changes retain the existing animations. Optical maps never animate
+   blur/brightness or add a filter to the foreground or any chat reply. */
+.app-shell svg[data-glass-optics-definitions] { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .app-shell::before { display: none; }
+  .app-shell [data-glass-optics] {
+    --glass-optical-filter: none !important; --glass-optical-caustics: none !important;
+    background: var(--glass-base); backdrop-filter: none !important;
+    border-color: var(--border); box-shadow: none;
+  }
+}
+@media (forced-colors: active) {
+  .app-shell [data-glass-optics] { background: Canvas; border-color: CanvasText; }
+}

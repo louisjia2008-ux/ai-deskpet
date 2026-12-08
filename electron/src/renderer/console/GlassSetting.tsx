@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import type { CSSProperties, JSX } from 'react';
 
 export const GlassSetting = ({ percent, t }: { percent: number; t(key: string): string }): JSX.Element => {
   const range = useRef<HTMLInputElement>(null);
@@ -56,6 +56,7 @@ export const GlassSetting = ({ percent, t }: { percent: number; t(key: string): 
     </div>
     <div className="setting-control">
       <input id="glass-transparency" ref={range} type="range" min="0" max="100" step="1" defaultValue={percent}
+        style={{ '--range-progress': `${draft ?? percent}%` } as CSSProperties}
         aria-valuetext={`${draft ?? percent}%`} aria-describedby="glass-help" />
       <span aria-hidden="true">{draft ?? percent}%</span>
     </div>

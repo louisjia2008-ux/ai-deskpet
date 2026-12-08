@@ -1,5 +1,6 @@
 import type { ResolvedLocale } from '../../shared';
 import { MemorySleepPanel } from './MemorySleepPanel';
+import { installGlassOptics } from '../glass-optics';
 import { MicrophoneButton } from './MicrophoneButton';
 import { CompanionJournalSettings } from './CompanionJournalSettings';
 import { MinecraftCompanionChatStatus } from './MinecraftCompanionPanel';
@@ -129,6 +130,14 @@ export const ConsoleApp = (): JSX.Element => {
 
 const MainConsoleApp = (): JSX.Element => {
   const { snapshot, error: snapshotError, refresh } = useConsoleSnapshot();
+  const opticalRoot = useRef<ComponentRef<'div'>>(null);
+  const opticalReady = snapshot !== null;
+  useEffect(() => {
+    const root = opticalRoot.current;
+    if (root === null) return;
+    const optics = installGlassOptics(root);
+    return () => optics.dispose();
+  }, [opticalReady]);
   const theme = snapshot?.app.theme;
   useLayoutEffect(() => {
     if (!theme) return;
@@ -311,7 +320,7 @@ const MainConsoleApp = (): JSX.Element => {
   };
   return (
     <CharacterPreviewProvider state={snapshot.character} enabled={(view === 'companion' && companionTab === 'look') || (view === 'chat' && companionOpen)}>
-    <div className="app-shell" data-theme={snapshot.app.theme} style={glassStyle(snapshot.app.glassTransparency)} data-frameless={/Macintosh/u.test(window.navigator.userAgent)}>
+    <div ref={opticalRoot} className="app-shell" data-theme={snapshot.app.theme} data-macos-material={snapshot.app.platform === 'darwin'} style={glassStyle(snapshot.app.glassTransparency)} data-frameless={/Macintosh/u.test(window.navigator.userAgent)}>
       <aside className="sidebar" aria-label="Primary navigation">
         <button type="button" className="brand" aria-label="DeskPet" onClick={() => setView('chat')}><CompanionAvatar name={name} /><strong>DeskPet</strong></button>
         <nav>

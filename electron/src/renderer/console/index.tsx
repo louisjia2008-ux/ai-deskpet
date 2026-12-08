@@ -5,6 +5,7 @@ import '../glass.css';
 import './app.css';
 import { ConsoleApp } from './App';
 import './design.css';
+import '../glass-optics.css';
 
 const root = document.getElementById('root');
 if (root === null) {

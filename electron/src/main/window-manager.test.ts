@@ -15,6 +15,7 @@ interface NativeContents extends EventEmitter {
 
 interface NativeWindow extends EventEmitter {
   contents: NativeContents;
+  options: Electron.BrowserWindowConstructorOptions;
   destroyed: boolean;
   deferClosed: boolean;
   destroy: () => void;
@@ -56,7 +57,7 @@ vi.mock('electron', async () => {
     isVisible = (): boolean => this.visible;
     isMinimized = (): boolean => this.minimized;
     setPosition = vi.fn((x: number, y: number) => { this.bounds.x = x; this.bounds.y = y; });
-    constructor() { super(); native.windows.push(this); }
+    constructor(readonly options: Electron.BrowserWindowConstructorOptions) { super(); native.windows.push(this); }
     // Electron has already invalidated this native getter when `closed` fires.
     get webContents(): Contents {
       if (this.destroyed) throw new TypeError('Object has been destroyed');
@@ -124,6 +125,23 @@ function fixture(): { manager: WindowManager; console: NativeWindow; overlay: Na
 const role = (manager: WindowManager, id: number) => manager.roleFor({ id } as WebContents);
 
 describe('WindowManager native lifetime', () => {
+  it('keeps console text opaque while allowing the macOS desktop material behind it', () => {
+    const { console } = fixture();
+    expect(console.options.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true });
+    expect(console.options.opacity ?? 1).toBe(1);
+    if (process.platform === 'darwin') {
+      expect(console.options.transparent).toBe(true);
+      expect(console.options.backgroundColor).toBe('#00000000');
+      expect(console.options.vibrancy).toBe('under-window');
+      expect(console.options.visualEffectState).toBe('followWindow');
+      expect(console.options.titleBarStyle).toBe('hiddenInset');
+    } else {
+      expect(console.options.transparent).not.toBe(true);
+      expect(console.options.vibrancy).toBeUndefined();
+      expect(console.options.backgroundColor).toMatch(/^#[a-f0-9]{6}$/u);
+    }
+  });
+
   it('waits for a recreated console to load before sending tray attention navigation', () => {
     const { manager, console } = fixture();
     console.destroy(); native.loadingMainFrame = true;

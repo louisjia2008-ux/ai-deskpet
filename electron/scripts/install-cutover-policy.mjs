@@ -464,6 +464,21 @@ const everydayFixesRuntime = {
   mainSHA256: '0ab4919d835a9de18e43161443cb710848c5053ac16052d1b5c73c8435121ab2',
   asarSHA256: '404918c27d651f80bc5cb47677e212e60e2492345d88a8ee044f0f7099e5a4f8',
 };
+// Owner-authorized 2026-12-07 cutover of the reviewed glass and acceptance
+// isolation fixes over the installed everyday build. Preserve all prior gates.
+const qqAcceptanceIsolationRuntime = {
+  sourceSHA256: '491612225f2ae7e7f44836c0d022b6a61ce52fad9a48efbb87931abe17fc69cc',
+  mainSHA256: 'd4d9bccd279def90569cb043397b9e79d4947934740c08422ac9f04436bdb68d',
+  asarSHA256: '9a859f5383a0ddaf73376fed5e8483036a93ccac37c81a9183b338fd5d6f4f01',
+};
+// Owner-requested 2026-12-08 combined cutover: retain the accepted glass
+// renderer and repair bounded WeChat OCR initialization/preflight diagnostics.
+// Python resources are separately sealed in this stage's package identity.
+const wechatColdOcrGlassRuntime = {
+  sourceSHA256: 'f80cb43180cbb25221b403b3ac88423abab2b89206448a6c57d52d02a8936db1',
+  mainSHA256: '0225e5672754000e676abe948f1b8fe3e69a7d4452267e050d297be838dda140',
+  asarSHA256: '96c0911c7f6a3e7f0a9601a4f559f0e60b1ff419fc53a965e17db08353dd43f3',
+};
 // Reviewed glass controls and motion over the signed everyday build. The
 // installer separately checks owner approval of this exact ASAR before pausing.
 const glassAppearanceRuntime = {
@@ -608,6 +623,8 @@ const reviewedRuntimeManifest = [
   { runtime: backgroundModelRuntime, previous: wechatComposerRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: everydayFixesRuntime, previous: backgroundModelRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: glassAppearanceRuntime, previous: everydayFixesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: qqAcceptanceIsolationRuntime, previous: everydayFixesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: wechatColdOcrGlassRuntime, previous: qqAcceptanceIsolationRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
