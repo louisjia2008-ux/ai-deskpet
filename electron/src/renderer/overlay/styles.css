@@ -99,11 +99,12 @@ body,
 .bubble-voice-draft textarea { display: block; width: 100%; min-width: 125px; box-sizing: border-box; margin-bottom: 4px; font: inherit; color: inherit; background: transparent; resize: none; }
 .speech-bubble small { display: block; margin-top: 4px; }
 
-/* The drag handle stays out of sight: she can be dragged by her body, so the bar
-   only shows while the pointer is near her, while it has keyboard focus, or
-   during a drag. It stays in the DOM for keyboard moves. */
+/* The drag handle sits just above her head and stays out of sight: she can be
+   dragged by her body, so the bar only shows while the pointer is on her or on a
+   control (is-near, set from the same hit test that makes the window clickable),
+   while it has keyboard focus, or during a drag. It stays in the DOM for keyboard moves. */
 .drag-handle i { width: 22px; opacity: 0; transition: opacity var(--motion-change) var(--motion-ease-out), background-color var(--motion-fast); }
-.overlay-root:hover .drag-handle i, .overlay-root.is-dragging .drag-handle i, .drag-handle:is(:hover, :focus-visible, :active) i { opacity: 1; }
+.overlay-root.is-near .drag-handle i, .overlay-root.is-dragging .drag-handle i, .drag-handle:is(:focus-visible, :active) i { opacity: 1; }
 
 /* Sky glass, matching the console: pale sky fill, white liquid edge, navy text. */
 .overlay-root {

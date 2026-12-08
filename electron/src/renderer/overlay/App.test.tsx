@@ -153,6 +153,21 @@ describe('Live2D overlay lifecycle', () => {
     expect(api.character.tap).not.toHaveBeenCalled();
   });
 
+  it('shows the drag bar only while the pointer is on her, not over the empty window', async () => {
+    install(); render(<OverlayApp />); await ready();
+    const canvas = screen.getByLabelText('Real model'), main = screen.getByRole('main');
+    Object.defineProperty(document, 'elementFromPoint', { value: () => canvas, configurable: true });
+    const host = fixture.hosts[0]!;
+    host.containsPoint.mockReturnValue(false);
+    fireEvent.mouseMove(canvas, { clientX: 20, clientY: 20, buttons: 0 });
+    expect(main.className).not.toContain('is-near');
+    host.containsPoint.mockReturnValue(true);
+    fireEvent.mouseMove(canvas, { clientX: 120, clientY: 200, buttons: 0 });
+    expect(main.className).toContain('is-near');
+    fireEvent.mouseLeave(main);
+    expect(main.className).not.toContain('is-near');
+  });
+
   it('captures a drag, coalesces native moves, and keeps interaction until release', async () => {
     const api = install(); render(<OverlayApp />); await ready();
     const handle = screen.getByRole('button', { name: 'Drag companion (arrow keys to move)' });

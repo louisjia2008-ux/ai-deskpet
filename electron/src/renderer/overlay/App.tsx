@@ -45,9 +45,12 @@ export const OverlayApp = (): JSX.Element => {
   const modelKey = state?.modelUrl?.replace('/models/.staging/', '/models/') ?? null;
   const scale = state?.scale ?? 1;
 
+  // The drag bar shows only while the pointer is on her or on a control, never for the empty window around her.
+  const [near, setNear] = useState(false);
   const setInteractive = useCallback((next: boolean): void => {
     if (interactive.current === next) return;
     interactive.current = next;
+    setNear(next);
     void window.deskpet.character.setInteractive(next);
   }, []);
   const finishDrag = useCallback((): void => {
@@ -288,7 +291,7 @@ export const OverlayApp = (): JSX.Element => {
   const ready = state?.coreState === 'ready' && (state.modelState === 'ready' || state.modelState === 'loading');
 
   return (
-    <main className={dragging ? 'overlay-root is-dragging' : 'overlay-root'} style={glassStyle(appearance?.glassTransparency ?? DEFAULT_GLASS_TRANSPARENCY)} data-theme={appearance?.theme ?? 'system'} data-load-state={loadError ? 'failed' : modelLoaded ? 'ready' : 'loading'} data-actions-played={playedActions} onMouseMove={mouse} onMouseLeave={mouse} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+    <main className={`overlay-root${dragging ? ' is-dragging' : ''}${near ? ' is-near' : ''}`} style={glassStyle(appearance?.glassTransparency ?? DEFAULT_GLASS_TRANSPARENCY)} data-theme={appearance?.theme ?? 'system'} data-load-state={loadError ? 'failed' : modelLoaded ? 'ready' : 'loading'} data-actions-played={playedActions} onMouseMove={mouse} onMouseLeave={mouse} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
       onGotPointerCapture={event => {
         if (event.target instanceof Element && event.target.closest('.speech-bubble')) {
           capturedControl.current = { element: event.target, pointerId: event.pointerId };
@@ -301,7 +304,7 @@ export const OverlayApp = (): JSX.Element => {
         }
         endDrag(event);
       }}>
-      <button type="button" className="drag-handle" aria-label={t('companion.drag')} onPointerDown={beginDrag} onKeyDown={(event) => {
+      <button type="button" className="drag-handle" style={modelBox ? { top: Math.max(4, Math.round(modelBox.top) - 24) } : undefined} aria-label={t('companion.drag')} onPointerDown={beginDrag} onKeyDown={(event) => {
         const delta = MOVE_KEYS[event.key];
         if (delta !== undefined) { event.preventDefault(); moveWindow(window.screenX + delta[0], window.screenY + delta[1]); }
       }}><i /></button>
