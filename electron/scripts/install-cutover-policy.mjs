@@ -478,6 +478,13 @@ const glassFrameSheetRuntime = {
   mainSHA256: '88f7ec00a06975a65f4d71e6e589bc57cce3e6a4bcd175151d4324826097dccb',
   asarSHA256: 'd6ab02d8155620f6636f9b9b825c78e2ea5d8f2c9f9e778c3880b9067455405f',
 };
+// Owner-requested 2026-12-08 drag bar above her head, shown only while the
+// pointer is on her. Renderer-only source change; no WeChat resource change.
+const skyDragBarRuntime = {
+  sourceSHA256: '316950e6c9f6df175b87290267f455cf9c63705fb149ecbabf2bd65ec6e8be20',
+  mainSHA256: 'dfece88c5e5e112d79a02347f5283e645228e4fce0d416ee90099a926697ded9',
+  asarSHA256: '8c40c2c09fb0787a4df86eab8818bab961eaed02e0f37ee4b5543ff9f615815d',
+};
 // Owner-requested 2026-12-08 second copy pass over the review-round build;
 // tests updated for overlay voice and file-delivery history. No WeChat change.
 const skyCopyPassRuntime = {
@@ -668,6 +675,7 @@ const reviewedRuntimeManifest = [
   { runtime: skyGlassPagesRuntime, previous: skyLiquidGlassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: skyReviewRoundRuntime, previous: skyGlassPagesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: skyCopyPassRuntime, previous: skyReviewRoundRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: skyDragBarRuntime, previous: skyCopyPassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
