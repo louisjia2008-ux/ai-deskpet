@@ -134,7 +134,7 @@ for (const failure of ['diary.noCloud', 'provider.modelUnavailable'] as const) {
       });
       await page.reload();
       await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
-      await page.getByRole('tab', { name: '医生', exact: true }).click();
+      await page.getByRole('tab', { name: /^运行状态/ }).click();
       const explanation = failure === 'diary.noCloud' ? '日记需要当前选中的云端模型服务。' : '这个账号用不了这个模型。';
       const doctor = page.locator('.doctor-panel');
       await expect(doctor.getByText(failure, { exact: true })).toBeVisible();

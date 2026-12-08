@@ -94,7 +94,7 @@ test('packaged WeChat follow-ups preserve per-group consent and list controls', 
       .toEqual({ time: '21:30', waitMinutes: 75, groups: [{ id: group.id, cloud: false }], provider: null });
 
     await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
-    await page.getByRole('tab', { name: '群里 @ 你', exact: true }).click();
+    await page.getByRole('tab', { name: '微信群', exact: true }).click();
     const result = page.getByRole('tabpanel', { name: '群里 @ 你', exact: true });
     await expect(result.getByText(item.summary)).toBeVisible();
     await expect(result.getByText(item.detail)).toBeHidden();

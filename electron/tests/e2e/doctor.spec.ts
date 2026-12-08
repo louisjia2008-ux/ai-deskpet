@@ -43,7 +43,7 @@ test('the doctor tab shows its switch and checks, and a run that was killed is r
     let page: Page;
     ({ application, page } = await launch(root));
     await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
-    await page.getByRole('tab', { name: '医生', exact: true }).click();
+    await page.getByRole('tab', { name: /^运行状态/ }).click();
     await expect(page.getByRole('heading', { name: '医生', exact: true }).last()).toBeVisible();
     await expect(page.getByLabel('医生开启')).toBeChecked();
     await expect(page.getByLabel('自动修复')).toBeChecked();
@@ -76,7 +76,7 @@ test('the doctor tab shows its switch and checks, and a run that was killed is r
     expect(status.cases).toEqual([expect.objectContaining({ code: 'app.uncleanExit', event: true, resolvedAt: null })]);
     expect(['desktop', 'held']).toContain(status.cases[0]!.reported);
     await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
-    await page.getByRole('tab', { name: '医生', exact: true }).click();
+    await page.getByRole('tab', { name: /^运行状态/ }).click();
     await expect(page.locator('.doctor-panel article.attention-card').filter({ hasText: '没有正常退出' })).toBeVisible();
     await expect(page.getByText(/重启本地语音识别.*已恢复/u)).toBeVisible();
     await page.screenshot({ path: info.outputPath('doctor.png'), scale: 'css', animations: 'disabled' });

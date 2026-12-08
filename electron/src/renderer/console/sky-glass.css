@@ -236,3 +236,9 @@
 }
 /* An off switch stays visible on glass in both themes. */
 .app-shell :is(.check-row, .switch-row, .plugin-toggle) input[type=checkbox]:not(:checked) { background: light-dark(rgb(60 80 110 / 24%), rgb(255 255 255 / 26%)); }
+/* A repeated title shows its start date at the end of the row. */
+.app-shell .session-item .session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .session-item .session-date { flex: 0 0 auto; margin-left: auto; padding-left: 6px; color: var(--subtle); font-size: 11px; font-weight: 450; font-variant-numeric: tabular-nums; }
+/* Two related pages shown one after the other under one tab. */
+.app-shell .stacked-sections { display: grid; gap: 28px; }
+.app-shell .stacked-sections > section > .section-title { margin: 0 0 12px; font-size: 17px; font-weight: 650; }

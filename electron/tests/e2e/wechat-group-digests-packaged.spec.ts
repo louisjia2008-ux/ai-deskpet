@@ -90,7 +90,7 @@ test('packaged WeChat group digest settings and Updates details', async ({}) => 
       .toEqual({ time: '19:15', groups: [{ id: group.id, cloud: false }], provider: null, keywords: [] });
 
     await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
-    await page.getByRole('tab', { name: '群聊每日精华', exact: true }).click();
+    await page.getByRole('tab', { name: '微信群', exact: true }).click();
     const results = page.getByRole('tabpanel', { name: '群聊每日精华', exact: true });
     await expect(results.getByText('合成摘要。')).toBeVisible();
     await expect(results.getByText('已发到主人私聊')).toBeVisible();

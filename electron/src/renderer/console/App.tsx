@@ -289,10 +289,9 @@ const MainConsoleApp = (): JSX.Element => {
   ] : group === 'updates' ? [
     { id: 'attention', label: zh ? '待处理' : 'To do' },
     { id: 'health', label: `${zh ? '运行状态' : 'Background status'}${healthIssues ? ` · ${healthIssues}` : ''}` },
-    ...(window.deskpet.attention.doctor ? [{ id: 'doctor' as const, label: zh ? '医生' : 'Doctor' }] : []),
+    // The doctor reports on the same background work, so it lives under 运行状态; both WeChat group pages share one tab.
+    ...(digests || followup ? [{ id: digests ? 'wechat-digests' as const : 'wechat-followup' as const, label: zh ? '微信群' : 'WeChat groups' }] : []),
     { id: 'activity', label: t('nav.activity') },
-    ...(digests ? [{ id: 'wechat-digests' as const, label: zh ? '群聊每日精华' : 'Daily group digests' }] : []),
-    ...(followup ? [{ id: 'wechat-followup' as const, label: zh ? '群里 @ 你' : 'Group mentions' }] : []),
   ] : group === 'tools' ? [
     { id: 'jobs', label: zh ? '后台任务' : 'Background tasks' },
     ...(window.deskpet.coding ? [{ id: 'coding' as const, label: zh ? '代码任务' : 'Coding tasks' }] : []),
@@ -301,8 +300,13 @@ const MainConsoleApp = (): JSX.Element => {
     { id: 'usage', label: zh ? 'Token 与费用' : 'Tokens and cost' },
     { id: 'minecraft', label: t('nav.minecraft') },
   ] : null;
+  const tabView: View = view === 'doctor' ? 'health' : view === 'wechat-followup' && digests ? 'wechat-digests' : view;
+  // Two rows with the same title get their start date, so they can be told apart at a glance.
+  const titleCounts = new Map<string, number>();
+  for (const session of [...ownSessions.slice(0, 8), ...channelSessions]) titleCounts.set(session.title, (titleCounts.get(session.title) ?? 0) + 1);
+  const sessionDate = (session: ChatSession): string => { const date = new Date(session.createdAt); return Number.isNaN(date.getTime()) ? '' : `${date.getMonth() + 1}/${date.getDate()}`; };
   const sessionRow = (session: ChatSession): JSX.Element => <div className="sidebar-session-row" key={session.id} data-session-id={session.id}>
-    <button type="button" disabled={conversationBusy} className={activeSessionId === session.id && view === 'chat' ? 'session-item current' : 'session-item'} onClick={() => selectChat(session.id)} title={session.title}><span className="session-mark">{session.pinnedAt ? <PushPin size={12} weight="fill" aria-label={t('conversation.pinned')} /> : <span className="session-indicator" />}</span><span>{session.title}</span></button>
+    <button type="button" disabled={conversationBusy} className={activeSessionId === session.id && view === 'chat' ? 'session-item current' : 'session-item'} onClick={() => selectChat(session.id)} title={session.title}><span className="session-mark">{session.pinnedAt ? <PushPin size={12} weight="fill" aria-label={t('conversation.pinned')} /> : <span className="session-indicator" />}</span><span className="session-title">{session.title}</span>{(titleCounts.get(session.title) ?? 0) > 1 && sessionDate(session) && <small className="session-date">{sessionDate(session)}</small>}</button>
     <ConversationMenu session={session} disabled={conversationBusy} t={t} onAction={conversations.act} />
   </div>;
   const navButton = (item: NavEntry): JSX.Element => {
@@ -336,7 +340,7 @@ const MainConsoleApp = (): JSX.Element => {
         <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => setView('minecraft')} /><ChatPage memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
         {view !== 'chat' && <div ref={pageScroll} className={tabs ? 'page-scroll grouped' : 'page-scroll'}>
         {group && <header className="page-header"><h1>{[...primary, ...secondary].find(item => item.group === GROUPS[group])?.label}</h1></header>}
-        {tabs && <TabStrip className="memory-tabs page-tabs" selection={view}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={view === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
+        {tabs && <TabStrip className="memory-tabs page-tabs" selection={tabView}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tabView === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
         <div className="route-content" key={view}>
         {view === 'artifacts' && <ArtifactsPanel api={window.deskpet.chatWork} locale={locale} navigationBusy={conversationBusy} onOpenSession={selectChat} onContinue={continueArtifact} />}
         {view === 'media' && <MediaLibraryPage api={window.deskpet.media} wechat={window.deskpet.wechat} providers={snapshot.providers} locale={locale} sessionId={activeSessionId} onAttached={() => setView(current => current === 'media' ? 'chat' : current)} createSession={conversationBusy ? undefined : async () => { const session = await window.deskpet.chat.createSession({ title: zh ? '图片对话' : 'Image conversation', kind: 'normal' }); setSelectedChat(session.id); await refresh(); return session.id; }}
@@ -352,12 +356,14 @@ const MainConsoleApp = (): JSX.Element => {
         {view === 'jobs' && <>{window.deskpet.research && <ResearchTasks api={window.deskpet.research} providers={snapshot.providers} locale={locale} onOpenSession={selectChat} />}<BackgroundJobs openJobId={attentionTarget?.kind === 'background-job' ? attentionTarget.id : undefined} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></>}
         {view === 'coding' && window.deskpet.coding && <CodingTasks api={window.deskpet.coding} locale={locale} />}
         {view === 'activity' && <ActivityPage t={t} locale={locale} />}
-        {view === 'wechat-digests' && digests && <WeChatGroupDigestResults api={digests} locale={locale} />}
-        {view === 'wechat-followup' && followup && <WeChatFollowupList api={followup} locale={locale} />}
-        {view === 'health' && <HealthPanel api={window.deskpet.attention} locale={locale} onOpen={openHealthFeature} onIssues={setHealthIssues}>
+        {(view === 'wechat-digests' || view === 'wechat-followup') && <div className="stacked-sections">
+          {digests && <section aria-label={zh ? '群聊每日精华' : 'Daily group digests'}><h2 className="section-title">{zh ? '群聊每日精华' : 'Daily group digests'}</h2><WeChatGroupDigestResults api={digests} locale={locale} /></section>}
+          {followup && <section aria-label={zh ? '群里 @ 你' : 'Group mentions'}><h2 className="section-title">{zh ? '群里 @ 你' : 'Group mentions'}</h2><WeChatFollowupList api={followup} locale={locale} /></section>}
+        </div>}
+        {(view === 'health' || view === 'doctor') && <div className="stacked-sections"><HealthPanel api={window.deskpet.attention} locale={locale} onOpen={openHealthFeature} onIssues={setHealthIssues}>
           {window.deskpet.minecraftDedicated && <MinecraftDedicatedStatus api={window.deskpet.minecraftDedicated} locale={locale} onSettings={openDedicatedSettings} />}
-        </HealthPanel>}
-        {view === 'doctor' && <DoctorPanel api={window.deskpet.attention} locale={locale} />}
+        </HealthPanel>
+          {window.deskpet.attention.doctor && <section aria-label={zh ? '医生' : 'Doctor'}><h2 className="section-title">{zh ? '医生' : 'Doctor'}</h2><DoctorPanel api={window.deskpet.attention} locale={locale} /></section>}</div>}
         {view === 'settings' && <SettingsPage snapshot={snapshot} t={t} refresh={refresh} initialTab={settingsTab} onOpenSession={selectChat} />}
         </div></div>}
       </main>
@@ -762,7 +768,7 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
   }), [refresh, applyInteraction]);
   const ensureSession = async (content: string): Promise<string> => {
     if (selectedSession.current.length > 0) return selectedSession.current;
-    const session = await window.deskpet.chat.createSession({ title: content.replace(/\s+/gu, ' ').slice(0, 40), kind: 'normal' });
+    const session = await window.deskpet.chat.createSession({ title: conversationTitle(content), kind: 'normal' });
     // The new chat's unsent draft moves with it when it gets its real id.
     createdFromDraft.current = session.id;
     selectedSession.current = session.id;
@@ -1157,6 +1163,13 @@ const MemoryPage = ({ onUseQuery, conversationBusy, currentSessionTitle, items, 
 };
 
 
+/** A new conversation is named by its first words, minus an opening greeting, so chats that all start with
+ * "你好呀，…" do not end up with the same title. A message that is only a greeting keeps it. */
+export const conversationTitle = (content: string): string => {
+  const words = content.replace(/\s+/gu, ' ').trim();
+  const rest = words.replace(/^(?:(?:你好|您好|哈喽|嗨|在吗|在不在|早上好|早安|中午好|下午好|晚上好|晚安|hi|hello|hey)[呀啊哇吖呢嘛哦~～!！?？,，。.、\s]*)+/iu, '').trim();
+  return ([...rest].length >= 4 ? rest : words).slice(0, 40);
+};
 type SettingsEntry = 'general' | 'permissions' | 'qq' | 'telegram' | 'wechat' | 'knowledge' | 'minecraft';
 type SettingsTab = SettingsEntry | 'providers' | 'plugins' | 'skills' | 'mcp' | 'sandbox' | 'privacy' | 'migration' | 'advanced';
 // Single-entry groups need no heading; her own settings live on the companion page.

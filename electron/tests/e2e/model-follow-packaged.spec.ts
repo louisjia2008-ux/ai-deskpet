@@ -187,7 +187,7 @@ test('installed-version migration, provider confirmation, and local model repair
     await page.getByRole('tab', { name: /^运行状态/u }).click();
     await expect(page.locator('.health-panel').getByRole('heading', { name: retired.title })).toBeVisible();
     await expect(page.locator('.health-panel').getByRole('heading', { name: badChat.title })).toBeVisible();
-    await page.getByRole('tab', { name: '医生', exact: true }).click();
+    await page.getByRole('tab', { name: /^运行状态/ }).click();
     const issue = page.locator('.doctor-panel article').filter({ has: page.getByRole('heading', { name: retired.title }) });
     const chatIssue = page.locator('.doctor-panel article').filter({ has: page.getByRole('heading', { name: badChat.title }) });
     await expect(issue).toContainText(oldModel);

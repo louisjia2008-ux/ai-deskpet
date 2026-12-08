@@ -571,7 +571,7 @@ async function runWechatRealServicesAcceptance(options) {
       .poll(() => sinkAudit.some((row) => row.status === 'sent'), { timeout: 10_000 })
       .toBe(true);
     await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
-    await page.getByRole('tab', { name: '群里 @ 你', exact: true }).click();
+    await page.getByRole('tab', { name: '微信群', exact: true }).click();
     const panel = page.getByRole('tabpanel', { name: '群里 @ 你', exact: true });
     await expect(panel.getByRole('button', { name: '记为桌面待办', exact: true })).toBeVisible();
     const before = await page.evaluate(() => window.deskpet.tasks.list());
