@@ -118,7 +118,9 @@ const surfaceStyles = (page: Page, targets = selectors) => page.evaluate(targets
   const outline = rgba(style.outlineColor);
   const outlineLight = luminance(outline.slice(0, 3).map((value, channel) => value * outline[3]! / 255 + paintedBackground[channel]! * (1 - outline[3]! / 255)));
   const paintedLight = luminance(paintedBackground);
-  return { selector, alpha: background[3]!, textAlpha: rgba(style.color)[3]!, opacity: style.opacity, backdrop: style.backdropFilter,
+  // How opaque everything painted under the text is, the element and its ancestors together.
+  const chainAlpha = 255 * (1 - ancestors.reduce((clear, ancestor) => clear * (1 - rgba(window.getComputedStyle(ancestor).backgroundColor)[3]! / 255), 1));
+  return { selector, alpha: background[3]!, chainAlpha, textAlpha: rgba(style.color)[3]!, opacity: style.opacity, backdrop: style.backdropFilter,
     borderContrast: (Math.max(boundaryLight, backgroundLight) + 0.05) / (Math.min(boundaryLight, backgroundLight) + 0.05),
     outlineWidth: Number.parseFloat(style.outlineWidth), outlineStyle: style.outlineStyle, outlineOffset: Number.parseFloat(style.outlineOffset),
     outlineVisible: !['none', 'hidden'].includes(style.outlineStyle) && Number.parseFloat(style.outlineWidth) > 0 && outline[3]! > 0,
@@ -172,7 +174,8 @@ const expectReadableText = async (page: Page): Promise<void> => {
 
 const expectOpaqueSurfaces = async (page: Page): Promise<void> => {
   for (const style of await surfaceStyles(page)) {
-    expect(style.alpha, `${style.selector} background`).toBe(255);
+    // Controls may be transparent on a solid frame or sheet; what is painted under them must be solid.
+    expect(style.chainAlpha, `${style.selector} painted background`).toBeGreaterThan(254.5);
     expect(style.textAlpha, `${style.selector} text`).toBe(255);
     expect(style.opacity, style.selector).toBe('1');
     expect(style.backdrop, style.selector).toBe('none');
@@ -225,7 +228,10 @@ const transmissions = async (page: Page, probes: string[]): Promise<number[]> =>
   expect(controlDelta, 'The exposed black/white control must really change in the rendered screenshot').toBeGreaterThan(250);
   return probes.map((_probe, index) => delta(index) / controlDelta);
 };
-const rootTransmission = async (page: Page): Promise<number> => (await transmissions(page, ['#root-paint-probe']))[0]!;
+// The window frame (where the sidebar lives) is the most transparent layer; the
+// content sheet over it is sturdier but still follows the level.
+const rootTransmission = async (page: Page): Promise<number> => (await transmissions(page, ['#sidebar-paint-probe']))[0]!;
+const sheetTransmission = async (page: Page): Promise<number> => (await transmissions(page, ['#root-paint-probe']))[0]!;
 
 /** Count backdrop filters and foreground blur, including generated decoration,
  * instead of treating a constant token as evidence about the real element tree.
@@ -260,9 +266,13 @@ for (const theme of ['light', 'dark']) {
       await loadSurfaces(page, theme, percent);
       await expectReadableText(page);
       if (percent === 0) await expectOpaqueSurfaces(page);
-      samples.push({ percent, alpha: await rootAlpha(page), transmission: await rootTransmission(page) });
+      samples.push({ percent, alpha: await rootAlpha(page), transmission: await rootTransmission(page), sheet: await sheetTransmission(page) });
     }
     const [opaque, middle, clear] = samples;
+    expect(opaque!.sheet).toBeLessThan(0.01);
+    expect(clear!.sheet).toBeGreaterThan(middle!.sheet + 0.1);
+    expect(clear!.sheet).toBeGreaterThan(0.2);
+    expect(clear!.sheet, 'The reading sheet stays sturdier than the frame').toBeLessThan(clear!.transmission - 0.2);
     expect(opaque!.alpha).toBe(255);
     expect(middle!.alpha).toBeLessThan(opaque!.alpha - 40);
     expect(clear!.alpha).toBeLessThan(middle!.alpha - 30);
@@ -304,7 +314,7 @@ for (const theme of ['light', 'dark']) {
   test(`${theme} growing the reply history keeps blur confined to a fixed set of controls`, async ({ page }, testInfo) => {
     await loadSurfaces(page, theme, 100);
     const before = await filterLayers(page);
-    expect(before.length, 'The fixture must exercise real glass on controls').toBeGreaterThan(0);
+    // The window blur is the native material; page-level blur belongs only to floating menus and dialogs.
     expect(before.filter(layer => layer.reading)).toEqual([]);
     await page.locator('#sample-history').evaluate(history => {
       const reply = history.firstElementChild!;
@@ -395,7 +405,6 @@ for (const theme of ['light', 'dark']) {
         expect(await rootAlpha(page)).toBeLessThan(215);
         expect(await rootAlpha(page)).toBeGreaterThan(previewAlpha + 30);
         expect(await rootTransmission(page)).toBeGreaterThan(0.25);
-        await expect.poll(() => page.locator('.sidebar').evaluate(element => window.getComputedStyle(element).backdropFilter)).toContain('blur(');
       } finally {
         await cdp.send('Emulation.setEmulatedMedia', { features: [] });
         await cdp.detach();

@@ -7,30 +7,46 @@
   --glass-base: light-dark(#f8fbff, #1b2638);
   --glass-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .60), transparent);
   --glass-floating: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .24), transparent);
-  --glass-window: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .90), transparent);
   --glass-edge: light-dark(rgb(255 255 255 / 82%), rgb(220 235 255 / 20%));
   --glass-glint: linear-gradient(155deg, light-dark(#ffffff6b, #cbe2ff14), transparent 36%);
   --glass-rim: inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 light-dark(#6885a316, #070f1c59);
 }
-/* Console materials have separate jobs. Navigation and controls carry glass;
-   text-heavy content keeps a quiet reading surface. The overlay keeps its own
-   existing palette and material strength. All fills become solid at level 0. */
+
+/* Console: two layers, like a macOS window with a sidebar.
+   1. The frame is the window itself. On macOS the native under-window material
+      blurs the real desktop behind it; the frame only tints that material.
+      The sidebar and the traffic lights live directly on it.
+   2. The sheet is one rounded reading surface inset in the frame. It stays more
+      solid than the frame so text never competes with the desktop.
+   Menus and dialogs float above both, almost opaque, with a strong blur of the
+   page under them. Every fill reaches its solid colour at level 0. */
 .app-shell {
-  --glass-frost: blur(18px) saturate(1.08);
-  --glass-base: light-dark(#faf9f6, #242426);
-  --glass-nav-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .70), transparent);
-  --glass-control-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .62), transparent);
-  --glass-input-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .30), transparent);
-  --glass-menu-fill: color-mix(in srgb, var(--glass-base) calc(100% - var(--glass-level) * .24), transparent);
-  --glass-fill: var(--glass-nav-fill);
-  --glass-floating: var(--glass-menu-fill);
-  --reading-fill: color-mix(in srgb, var(--surface-solid) calc(100% - var(--glass-level) * .08), transparent);
-  --glass-border: light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 15%));
-  --glass-edge: light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 12%));
+  --frame-base: light-dark(#e7e6e3, #18181a);
+  --sheet-base: light-dark(#fbfaf8, #222224);
+  --float-base: light-dark(#fcfcfb, #2a2a2d);
+  --frame-fill: color-mix(in srgb, var(--frame-base) calc(100% - var(--glass-level) * .78), transparent);
+  --sheet-fill: color-mix(in srgb, var(--sheet-base) calc(100% - var(--glass-level) * .40), transparent);
+  --float-fill: color-mix(in srgb, var(--float-base) calc(100% - var(--glass-level) * .12), transparent);
+  --float-blur: blur(28px) saturate(1.5);
+  /* Raised controls on the frame (new chat, selected row) and on the sheet (cards, composer). */
+  --frame-raised: light-dark(rgb(255 255 255 / 58%), rgb(255 255 255 / 8%));
+  --sheet-raised: light-dark(rgb(255 255 255 / 72%), rgb(46 46 49 / 72%));
+  --hairline: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 9%));
+  --sheet-shadow: 0 0 0 .5px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 50%)), 0 1px 4px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 22%));
+  --float-shadow: 0 0 0 .5px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 55%)), 0 12px 32px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 40%));
+  /* Names older rules still read. */
+  --glass-base: var(--sheet-base);
+  --glass-border: var(--hairline);
   --glass-glint: none;
-  --glass-rim: inset 0 1px 0 var(--glass-edge);
-  --chrome-shadow: 0 2px 10px light-dark(rgb(32 28 24 / 7%), rgb(0 0 0 / 20%));
-  --control-selection: light-dark(rgb(255 255 255 / 88%), rgb(255 255 255 / 12%));
+  --glass-rim: none;
+  --reading-fill: var(--sheet-raised);
+  --control-selection: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 10%));
+}
+/* Without the native material (other platforms) the window behind is opaque,
+   so the frame and sheet use their solid colours. */
+.app-shell:not([data-macos-material=true]) {
+  --frame-fill: var(--frame-base);
+  --sheet-fill: var(--sheet-base);
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .app-shell, .overlay-root {
@@ -38,4 +54,5 @@
     --glass-backdrop: none;
     --glass-glint: none;
   }
+  .app-shell { --float-blur: none; }
 }

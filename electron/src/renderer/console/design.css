@@ -1,48 +1,49 @@
 /* Quiet macOS chrome lets the character and content supply colour. Loaded last.
    Materials carry navigation and controls; reading surfaces stay stable. */
 .app-shell {
-  --base: #fbfaf8; --surface: var(--reading-fill); --surface-solid: #fbfaf8; --sidebar: var(--glass-nav-fill);
+  --base: #fbfaf8; --surface: var(--reading-fill); --surface-solid: #fbfaf8; --sidebar: transparent;
   --soft: #f0efec; --tinted: rgb(60 60 67 / 7%); --selected: var(--control-selection); --border: rgb(60 60 67 / 15%);
   --text: #2c2c2e; --strong: #1c1c1e; --muted: #636366; --subtle: #6d6d70;
   --blue: #007aff; --blue-strong: #006bd6; --blue-soft: #e8f1fc; --pink: #a76d83; --gold: #b58a42;
   --user: #e9e8e5; --user-text: #242426; --button-text: #ffffff;
-  --backdrop: var(--surface-solid);
+  --backdrop: var(--frame-fill);
   --shadow-sm: 0 1px 3px rgb(32 28 24 / 7%);
   --shadow-md: 0 4px 16px rgb(32 28 24 / 10%);
   --ring: 0 0 0 2px rgb(0 122 255 / 24%);
   --ease-out: var(--motion-ease-out);
+  --segment-track: light-dark(rgb(0 0 0 / 5.5%), rgb(255 255 255 / 7%));
+  --segment-thumb: light-dark(#ffffff, rgb(255 255 255 / 15%));
+  --segment-shadow: 0 0 0 .5px light-dark(rgb(0 0 0 / 6%), transparent), 0 1px 3px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 30%));
   background: var(--backdrop); grid-template-columns: 224px minmax(0, 1fr);
 }
 .app-shell[data-theme=dark] {
-  --base: #1e1e20; --surface: var(--reading-fill); --surface-solid: #252527; --sidebar: var(--glass-nav-fill);
+  --base: #1e1e20; --surface: var(--reading-fill); --surface-solid: #252527; --sidebar: transparent;
   --soft: #2c2c2e; --tinted: rgb(255 255 255 / 6%); --selected: var(--control-selection); --border: rgb(255 255 255 / 14%);
   --text: #ebebf0; --strong: #f7f7fa; --muted: #aeaeb2; --subtle: #a0a0a5;
   --blue: #64a7ff; --blue-strong: #367fe4; --blue-soft: #25354b; --pink: #c18b9f; --gold: #ceb076;
   --user: #38383b; --user-text: #f2f2f7; --button-text: #ffffff;
-  --backdrop: var(--surface-solid);
+  --backdrop: var(--frame-fill);
   --shadow-sm: 0 1px 3px rgb(0 0 0 / 18%);
   --shadow-md: 0 4px 16px rgb(0 0 0 / 24%);
   --ring: 0 0 0 2px rgb(100 167 255 / 30%);
 }
 @media (prefers-color-scheme: dark) {
   .app-shell[data-theme=system] {
-    --base: #1e1e20; --surface: var(--reading-fill); --surface-solid: #252527; --sidebar: var(--glass-nav-fill);
+    --base: #1e1e20; --surface: var(--reading-fill); --surface-solid: #252527; --sidebar: transparent;
     --soft: #2c2c2e; --tinted: rgb(255 255 255 / 6%); --selected: var(--control-selection); --border: rgb(255 255 255 / 14%);
     --text: #ebebf0; --strong: #f7f7fa; --muted: #aeaeb2; --subtle: #a0a0a5;
     --blue: #64a7ff; --blue-strong: #367fe4; --blue-soft: #25354b; --pink: #c18b9f; --gold: #ceb076;
     --user: #38383b; --user-text: #f2f2f7; --button-text: #ffffff;
-    --backdrop: var(--surface-solid);
+    --backdrop: var(--frame-fill);
     --shadow-sm: 0 1px 3px rgb(0 0 0 / 18%);
     --shadow-md: 0 4px 16px rgb(0 0 0 / 24%);
     --ring: 0 0 0 2px rgb(100 167 255 / 30%);
   }
 }
 
-/* The native macOS material supplies the blurred desktop. Do not cover it with
-   the opaque fallback gradient or fade the window's text and controls. */
-.app-shell[data-macos-material=true] {
-  background: var(--glass-window);
-}
+/* The window is the frame (see glass.css); the page content sits on one sheet. */
+.app-shell { background: var(--frame-fill); }
+.app-shell > .content { margin: 8px 8px 8px 0; border-radius: 12px; background: var(--sheet-fill); box-shadow: var(--sheet-shadow); }
 
 /* Controls */
 [data-switching-palette] .app-shell :is(button, input, .status-pill, .sidebar-session-row) { transition-duration: 0s !important; }
@@ -77,9 +78,11 @@
 .app-shell ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 99px; background: rgb(120 145 180 / 28%); background-clip: content-box; }
 .app-shell ::-webkit-scrollbar-thumb:hover { background-color: rgb(120 145 180 / 48%); }
 .app-shell ::-webkit-scrollbar-track { background: transparent; }
+/* Keep the page scrollbar clear of the sheet's rounded corners. */
+.app-shell > .content ::-webkit-scrollbar-track { margin-block: 10px; }
 
 /* Sidebar */
-.app-shell .sidebar { margin: 10px 0 10px 10px; padding: 18px 10px 12px; border: 1px solid var(--glass-border); border-radius: 20px; background: var(--glass-nav-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--chrome-shadow); }
+.app-shell .sidebar { margin: 0; padding: 18px 10px 12px 12px; border: 0; border-radius: 0; background: transparent; backdrop-filter: none; box-shadow: none; }
 .app-shell .brand { padding: 2px 6px 14px; gap: 10px; }
 .app-shell .brand strong { font-size: 17px; font-weight: 700; letter-spacing: -.2px; }
 .app-shell .brand .companion-avatar { width: 32px; height: 32px; flex-basis: 32px; border-radius: 11px; box-shadow: none; }
@@ -88,7 +91,7 @@
 .app-shell .primary-navigation { gap: 2px; }
 .app-shell .nav-item { position: relative; height: 36px; gap: 10px; padding: 0 10px; border-radius: 10px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .app-shell .nav-item:hover:not(:disabled) { color: var(--strong); background: var(--tinted); }
-.app-shell .nav-item.active { color: var(--strong); background: var(--selected); font-weight: 600; box-shadow: var(--glass-rim), var(--shadow-sm); }
+.app-shell .nav-item.active { color: var(--strong); background: var(--selected); font-weight: 600; box-shadow: none; }
 .app-shell .nav-item.active::before { content: none; }
 .app-shell .nav-item strong { margin-left: auto; min-width: 18px; padding: 0 5px; border-radius: 99px; color: var(--strong); background: var(--tinted); font-size: 11px; line-height: 18px; text-align: center; }
 .app-shell .sidebar-session-heading { margin: 16px 2px 4px 10px; font-size: 11px; }
@@ -98,6 +101,9 @@
 .app-shell .session-item.current { color: var(--strong); font-weight: 600; }
 .app-shell .sidebar-session-row { border-radius: 9px; transition: background-color var(--motion-fast); }
 .app-shell .sidebar-session-row:has(.session-item.current) { background: var(--tinted); }
+/* The row is one target: the title and its menu button share the row's tint instead of drawing two boxes. */
+.app-shell .sidebar-session-row :is(.session-item, .conversation-menu-trigger):is(:hover, :focus-visible):not(:disabled) { background: transparent; }
+.app-shell .sidebar-session-row:has(.session-item.current):hover { background: var(--selected); }
 .app-shell .sidebar-session-row .conversation-menu-trigger { opacity: 0; transition: opacity var(--motion-fast); }
 .app-shell .sidebar-session-row:hover .conversation-menu-trigger, .app-shell .sidebar-session-row:focus-within .conversation-menu-trigger { opacity: 1; }
 .app-shell .sidebar-bottom { flex: 0 0 auto; margin-top: 8px; padding-top: 8px; gap: 2px; border-top: 1px solid var(--border); }
@@ -112,17 +118,18 @@
 .app-shell .relationship-summary { margin: 6px 10px 0; color: var(--subtle); font-size: 11px; }
 
 /* Pages */
-.app-shell .content { background: transparent; }
 /* A page change keeps the header and tabs still and fades in only the new content; returning to chat fades it in
    once. Content that arrives after loading fades in the same way, a single time. */
 .app-shell .route-content, .app-shell .chat-view:not([hidden]) { animation: motion-fade-in var(--motion-enter) var(--motion-ease-out) backwards; }
 .app-shell .route-content:has(.settings-panel, .tab-content) { animation: none; }
-.app-shell .panel, .app-shell .stat-card, .app-shell .memory-card, .app-shell .hero-card { border-color: var(--border); border-radius: 14px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
+.app-shell .panel, .app-shell .stat-card, .app-shell .memory-card, .app-shell .hero-card { border-color: var(--hairline); border-radius: 14px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
 .app-shell .hero-card.companion-card { background: var(--reading-fill); }
 .app-shell .status-pill { border-radius: 99px; }
 
 /* Chat */
-.app-shell .chat-header { min-height: 54px; margin: 10px 16px 0; padding: 8px 14px; border: 1px solid var(--glass-border); border-radius: 16px; background: var(--glass-control-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--chrome-shadow); }
+.app-shell .chat-header { min-height: 52px; margin: 0; padding: 8px 14px 8px 24px; border: 0; border-radius: 0; background: transparent; backdrop-filter: none; box-shadow: none; }
+/* History fades out under the header instead of being cut by a line. */
+.app-shell .message-list { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18px); mask-image: linear-gradient(to bottom, transparent, #000 18px); }
 .app-shell .conversation-heading .eyebrow { display: none; }
 .app-shell .conversation-heading h1 { font-size: 16px; font-weight: 650; letter-spacing: 0; }
 .app-shell .chat-tool-button { color: var(--muted); background: transparent; font-size: 12px; font-weight: 500; padding: 6px 9px; }
@@ -137,7 +144,7 @@
 .app-shell .message.user .message-body { padding: 10px 15px; border-radius: 18px 18px 5px 18px; color: var(--user-text); background: var(--user); box-shadow: none; }
 .app-shell .message.user .message-body p { line-height: 1.65; }
 .app-shell .message.user .chat-followup-label { color: var(--muted); }
-.app-shell .reply-bubbles .reply-bubble { padding: 10px 15px; border: 1px solid var(--border); border-radius: 5px 18px 18px 18px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
+.app-shell .reply-bubbles .reply-bubble { padding: 10px 15px; border: 1px solid var(--hairline); border-radius: 5px 18px 18px 18px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
 .app-shell .reply-bubbles .reply-bubble + .reply-bubble { border-radius: 18px; }
 .app-shell .chat-markdown { font-size: 14.5px; line-height: 1.72; }
 .app-shell .chat-waiting { gap: 9px; color: var(--muted); font-size: 12.5px; }
@@ -146,8 +153,8 @@
 .typing-dots i:nth-child(2) { animation-delay: calc(var(--motion-loop) / 8); }
 .typing-dots i:nth-child(3) { animation-delay: calc(var(--motion-loop) / 4); }
 .app-shell .composer-region { padding: 6px 28px 16px; }
-.app-shell .composer { padding: 12px 14px 9px; border-color: var(--glass-border); border-radius: 20px; background: var(--glass-input-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--chrome-shadow); }
-.app-shell .composer:focus-within { border-color: var(--blue); box-shadow: var(--ring), var(--chrome-shadow); }
+.app-shell .composer { padding: 12px 14px 9px; border: 1px solid var(--hairline); border-radius: 18px; background: var(--sheet-raised); backdrop-filter: none; box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 20%)), 0 6px 20px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 18%)); transition: border-color var(--motion-fast), box-shadow var(--motion-fast); }
+.app-shell .composer:focus-within { border-color: color-mix(in srgb, var(--blue) 45%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent), 0 6px 20px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 18%)); }
 .app-shell .composer textarea { min-height: 28px; font-size: 14.5px; resize: none; background: transparent; box-shadow: none; }
 .app-shell .composer textarea:focus { box-shadow: none; }
 .app-shell .composer-tools { min-height: 30px; margin-top: 4px; }
@@ -156,12 +163,12 @@
 .app-shell .chat-welcome { max-width: 480px; animation: motion-fade-in var(--motion-enter) var(--motion-ease-out) backwards; }
 .app-shell .chat-welcome .companion-avatar.large { width: 84px; height: 84px; flex-basis: 84px; border: 0; box-shadow: var(--shadow-md); }
 .app-shell .chat-welcome h2 { font-size: 23px; font-weight: 650; }
-.app-shell .prompt-list button { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: none; color: var(--text); }
+.app-shell .prompt-list button { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); box-shadow: none; color: var(--text); }
 .app-shell .prompt-list button:hover:not(:disabled) { border-color: var(--blue); background: var(--tinted); }
 
 /* Companion panel */
-.app-shell .companion-panel { position: relative; overflow: hidden; border-left: 1px solid var(--border); background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
-.app-shell .companion-drawer { background: var(--reading-fill); backdrop-filter: none; }
+.app-shell .companion-panel { position: relative; overflow: hidden; border-left: 1px solid var(--hairline); background: transparent; backdrop-filter: none; box-shadow: none; }
+.app-shell .companion-drawer { background: var(--float-fill); backdrop-filter: var(--float-blur); box-shadow: var(--float-shadow); }
 .app-shell .companion-drawer .companion-panel { background: transparent; backdrop-filter: none; }
 .app-shell .chat-layout { position: relative; --dock-width: 320px; }
 .app-shell .chat-layout.with-companion { grid-template-columns: minmax(0, 1fr) var(--dock-width); }
@@ -181,7 +188,7 @@
 .app-shell .settings-tabs [role=tab] { justify-content: flex-start; height: 36px; padding: 0 12px; border-radius: 10px; color: var(--muted); background: transparent; font-size: 13px; font-weight: 500; text-align: left; }
 .app-shell .settings-tabs [role=tab]:hover { color: var(--strong); background: var(--tinted); }
 .app-shell .settings-tabs [role=tab][aria-selected=true] { color: var(--strong); background: var(--selected); font-weight: 600; }
-.app-shell .settings-panel { padding: 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
+.app-shell .settings-panel { padding: 24px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
 .settings-more { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 12px; }
 .settings-more > summary { padding: 6px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
 .settings-more > summary:hover { color: var(--strong); }
@@ -195,9 +202,9 @@
 .app-shell .provider-list article { padding: 14px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; }
 .app-shell .provider-list article:last-child { border-bottom: 0; }
 
-.app-shell .conversation-popup { z-index: 200; border-color: var(--glass-border); border-radius: 14px; background: var(--glass-menu-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--shadow-md); }
-.app-shell .conversation-popup button { border-radius: 9px; font-size: 12.5px; }
-.app-shell .conversation-dialog { border-color: var(--glass-border); border-radius: 20px; background: var(--glass-menu-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--shadow-md); overflow-wrap: anywhere; max-height: calc(100dvh - 48px); overflow: auto; }
+.app-shell .conversation-popup { z-index: 200; border-color: transparent; border-radius: 12px; background: var(--float-fill); backdrop-filter: var(--float-blur); box-shadow: var(--float-shadow); }
+.app-shell .conversation-popup button { min-height: 32px; padding: 6px 10px; border-radius: 7px; font-size: 13px; }
+.app-shell .conversation-dialog { border-color: transparent; border-radius: 18px; background: var(--float-fill); backdrop-filter: var(--float-blur); box-shadow: var(--float-shadow); overflow-wrap: anywhere; max-height: calc(100dvh - 48px); overflow: auto; }
 
 .plugin-details { margin-top: 2px; }
 .plugin-details > summary { width: fit-content; padding: 4px 0; color: var(--blue-strong); font-size: 13px; cursor: pointer; }
@@ -224,7 +231,7 @@
 .app-shell .message .chat-markdown p { font-size: 14.5px; line-height: 1.72; letter-spacing: 0; }
 .app-shell .chat-markdown table { font-size: 13.5px; }
 .app-shell .chat-context-receipts summary, .app-shell .chat-work-panel > summary { color: var(--muted); font-size: 12px; font-weight: 500; }
-.app-shell .chat-work-panel { border-color: var(--border); border-radius: 14px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
+.app-shell .chat-work-panel { border-color: var(--hairline); border-radius: 14px; background: var(--reading-fill); backdrop-filter: none; box-shadow: none; }
 
 /* One rhythm everywhere: page titles 22px, section titles 17px, body and navigation 13px,
    group labels 12px. Sidebar rows share one icon column so their text starts on one line. */
@@ -240,10 +247,10 @@
 .app-shell .page-header p { margin-top: 8px; }
 .app-shell .page-scroll.grouped > .page-tabs ~ * h1, .app-shell .page-scroll.grouped > .page-tabs ~ h1 { margin: 0; font-size: 17px; line-height: 1.4; letter-spacing: 0; }
 .app-shell .page-scroll.grouped > .page-tabs ~ * .page-header { margin-bottom: 16px; }
-.app-shell .memory-tabs { width: fit-content; max-width: 100%; gap: 2px; margin: 0 0 20px; padding: 4px; border: 1px solid var(--glass-border); border-radius: 16px; background: var(--glass-control-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim), var(--chrome-shadow); }
-.app-shell .memory-tabs [role=tab], .app-shell .memory-tabs [role=radio] { height: 30px; padding: 0 14px; border-radius: 11px; color: var(--muted); background: transparent; font-size: 13px; font-weight: 500; }
+.app-shell .memory-tabs { width: fit-content; max-width: 100%; gap: 2px; margin: 0 0 20px; padding: 3px; border: 0; border-radius: 10px; background: var(--segment-track); backdrop-filter: none; box-shadow: none; }
+.app-shell .memory-tabs [role=tab], .app-shell .memory-tabs [role=radio] { height: 28px; padding: 0 14px; border-radius: 7px; color: var(--muted); background: transparent; font-size: 13px; font-weight: 500; }
 .app-shell .memory-tabs [role=tab]:hover:not(:disabled), .app-shell .memory-tabs [role=radio]:hover:not(:disabled) { color: var(--strong); background: var(--tinted); }
-.app-shell .memory-tabs [role=tab][aria-selected=true], .app-shell .memory-tabs [role=radio][aria-checked=true] { color: var(--strong); background: var(--surface-solid); font-weight: 600; box-shadow: var(--shadow-sm); }
+.app-shell .memory-tabs [role=tab][aria-selected=true], .app-shell .memory-tabs [role=radio][aria-checked=true] { color: var(--strong); background: var(--segment-thumb); font-weight: 600; box-shadow: var(--segment-shadow); }
 .tab-highlight { display: none; }
 @supports (anchor-scope: --tab) {
   @media (prefers-reduced-motion: no-preference) {
@@ -252,7 +259,7 @@
     .tab-strip:has([data-tab-anchor]) .tab-highlight {
       display: block; position: absolute; z-index: -1; pointer-events: none; position-anchor: --tab;
       left: anchor(left); top: anchor(top); width: anchor-size(width); height: anchor-size(height);
-      transform-origin: left center; border-radius: 11px; background: var(--surface-solid); box-shadow: var(--shadow-sm);
+      transform-origin: left center; border-radius: 7px; background: var(--segment-thumb); box-shadow: var(--segment-shadow);
     }
     .app-shell .tab-strip [role=tab][data-tab-anchor] { background: transparent; box-shadow: none; }
   }
@@ -262,7 +269,8 @@
 .app-shell .settings-tab-group { gap: 2px; }
 .app-shell :is(.nav-item.active, .settings-tabs [role=tab][aria-selected=true], .memory-tabs [role=tab][aria-selected=true]) { color: var(--strong); }
 .app-shell .nav-item strong { color: var(--strong); background: var(--tinted); }
-.app-shell .new-chat-button { color: var(--strong); background: var(--control-selection); border: 1px solid var(--glass-border); box-shadow: var(--glass-rim); }
+.app-shell .new-chat-button { color: var(--strong); background: var(--frame-raised); border: 1px solid var(--hairline); box-shadow: 0 1px 1px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 18%)); }
+.app-shell .new-chat-button:hover:not(:disabled) { background: color-mix(in srgb, var(--frame-raised), light-dark(#fff, rgb(255 255 255 / 14%)) 35%); }
 .app-shell .settings-tab-group + .settings-tab-group { margin-top: 14px; }
 .app-shell .settings-tab-heading { display: flex; align-items: center; height: 24px; padding: 0 12px; color: var(--subtle); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
 .app-shell .sidebar-session-heading { color: var(--subtle); font-weight: 600; letter-spacing: .02em; }
@@ -278,8 +286,10 @@
    its min/max/step, keyboard behaviour and accessible value. */
 .glass-setting input[type=range] { appearance: none; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; box-shadow: none; --range-track: light-dark(rgb(60 60 67 / 18%), rgb(255 255 255 / 22%)); }
 .glass-setting input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 99px; background: linear-gradient(to right, var(--blue) 0 var(--range-progress, 0%), var(--range-track) var(--range-progress, 0%) 100%); }
-.glass-setting input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -7.5px; border: 1px solid rgb(0 0 0 / 10%); border-radius: 50%; background: #fdfdfd; box-shadow: 0 1px 3px rgb(0 0 0 / 22%); }
-.glass-setting input[type=range]:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.glass-setting input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -7.5px; border: .5px solid rgb(0 0 0 / 12%); border-radius: 50%; background: #fdfdfd; box-shadow: 0 1px 3px rgb(0 0 0 / 22%); transition: box-shadow var(--motion-fast); }
+/* Focus rings the thumb, not a box around the whole control. */
+.glass-setting input[type=range]:focus-visible { outline: 0; }
+.glass-setting input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 1px 3px rgb(0 0 0 / 22%), 0 0 0 3px color-mix(in srgb, var(--blue) 45%, transparent); }
 .glass-system-note { display: none; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .glass-system-note { display: inline; }
@@ -296,7 +306,7 @@
 .app-shell .setup-step h2 { font-size: 16px; }
 
 /* macOS: the content runs under the title bar. */
-.app-shell[data-frameless=true] .sidebar { padding-top: 40px; }
+.app-shell[data-frameless=true] .sidebar { padding-top: 46px; }
 .app-shell[data-frameless=true]::after { content: ''; position: fixed; inset: 0 0 auto; height: 12px; z-index: 40; -webkit-app-region: drag; }
 .app-shell[data-frameless=true] .sidebar::before { content: ''; position: absolute; inset: 0 0 auto; height: 40px; -webkit-app-region: drag; }
 .app-shell[data-frameless=true] .chat-header { -webkit-app-region: drag; }
@@ -306,16 +316,16 @@
 /* Narrow windows: the sidebar becomes an icon rail. */
 @media (max-width: 1280px) { .app-shell { grid-template-columns: 204px minmax(0, 1fr); } .app-shell .chat-layout { --dock-width: 290px; } }
 @media (max-width: 1100px) {
-  .app-shell .settings-tabs { position: static; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border: 1px solid var(--glass-border); border-radius: 15px; background: var(--glass-control-fill); backdrop-filter: var(--glass-backdrop); box-shadow: var(--glass-rim); }
-  .app-shell .settings-tabs [role=tab] { flex: 0 0 auto; max-width: 100%; height: 32px; padding-inline: 10px; }
-  .app-shell .settings-tabs [role=tab][aria-selected=true] { background: var(--surface-solid); box-shadow: var(--shadow-sm); }
+  .app-shell .settings-tabs { position: static; display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 0; border-radius: 10px; background: var(--segment-track); backdrop-filter: none; box-shadow: none; }
+  .app-shell .settings-tabs [role=tab] { flex: 0 0 auto; max-width: 100%; height: 28px; padding-inline: 10px; border-radius: 7px; }
+  .app-shell .settings-tabs [role=tab][aria-selected=true] { background: var(--segment-thumb); box-shadow: var(--segment-shadow); }
   .app-shell .settings-tab-heading { display: none; }
   .app-shell .settings-tab-group + .settings-tab-group { margin-top: 0; }
   .app-shell .settings-tab-group { display: contents; }
 }
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: 66px minmax(0, 1fr); }
-  .app-shell .sidebar { margin: 8px 0 8px 8px; padding-inline: 8px; border-radius: 16px; }
+  .app-shell .sidebar { margin: 0; padding-inline: 8px; }
   .app-shell .brand { padding: 2px 0 12px; gap: 0; }
   .app-shell .brand .companion-avatar { width: 30px; height: 30px; flex-basis: 30px; }
   .app-shell .primary-navigation { margin-top: 0; }
@@ -394,10 +404,10 @@
 
 /* System contrast preferences keep materials solid and boundaries explicit. */
 @media (prefers-contrast: more) {
-  .app-shell, .app-shell[data-theme] { --border: light-dark(#767676, #a0a0a5); --glass-border: var(--border); }
+  .app-shell, .app-shell[data-theme] { --border: light-dark(#767676, #a0a0a5); --glass-border: var(--border); --hairline: var(--border); --blue: light-dark(#0054b8, #8cc2ff); }
 }
 @media (forced-colors: active) {
-  .app-shell, .app-shell[data-theme] { --surface-solid: Canvas; --glass-base: Canvas; --text: CanvasText; --strong: CanvasText; --muted: CanvasText; --subtle: CanvasText; --border: CanvasText; --glass-border: CanvasText; --blue: Highlight; --blue-strong: Highlight; --button-text: HighlightText; --user: Canvas; --user-text: CanvasText; }
+  .app-shell, .app-shell[data-theme] { --surface-solid: Canvas; --glass-base: Canvas; --frame-fill: Canvas; --sheet-fill: Canvas; --float-fill: Canvas; --sheet-raised: Canvas; --frame-raised: Canvas; --hairline: CanvasText; --text: CanvasText; --strong: CanvasText; --muted: CanvasText; --subtle: CanvasText; --border: CanvasText; --glass-border: CanvasText; --blue: Highlight; --blue-strong: Highlight; --button-text: HighlightText; --user: Canvas; --user-text: CanvasText; }
   .glass-setting input[type=range] { forced-color-adjust: auto; }
   .glass-setting input[type=range]::-webkit-slider-runnable-track { border: 1px solid CanvasText; background: CanvasText; }
   .glass-setting input[type=range]::-webkit-slider-thumb { border: 2px solid Highlight; background: Canvas; box-shadow: none; }
