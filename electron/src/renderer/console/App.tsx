@@ -38,6 +38,7 @@ import { CodingTasks } from './CodingTasks';
 import { MinecraftPage } from './MinecraftPage';
 import { MinecraftDedicatedSettings, MinecraftDedicatedStatus } from './MinecraftDedicatedPanel';
 import { ArrowUp, Bell, BookOpen, CalendarDots, CaretRight, Check, TreeStructure, ChatCircleDots, ClockCounterClockwise, Copy, GearSix, ListChecks, MagnifyingGlass, PushPin, SidebarSimple, Plus, Sparkle, Square, Toolbox } from '@phosphor-icons/react';
+import { ArrowsLeftRight, Books, ChatTeardropDots, Cpu, Cube, GameController, LockKey, MagicWand, Plugs, PuzzlePiece, ShieldCheck, Stethoscope, TelegramLogo, WechatLogo } from '@phosphor-icons/react';
 import { ChatReply } from './ChatReply';
 import { MediaLibraryPage } from './MediaLibraryPage';
 import { ChatImages } from './ChatImages';
@@ -335,7 +336,7 @@ const MainConsoleApp = (): JSX.Element => {
         <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => setView('minecraft')} /><ChatPage memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
         {view !== 'chat' && <div ref={pageScroll} className={tabs ? 'page-scroll grouped' : 'page-scroll'}>
         {group && <header className="page-header"><h1>{[...primary, ...secondary].find(item => item.group === GROUPS[group])?.label}</h1></header>}
-        {tabs && <TabStrip key={group} className="memory-tabs page-tabs" selection={view}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={view === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
+        {tabs && <TabStrip className="memory-tabs page-tabs" selection={view}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={view === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
         <div className="route-content" key={view}>
         {view === 'artifacts' && <ArtifactsPanel api={window.deskpet.chatWork} locale={locale} navigationBusy={conversationBusy} onOpenSession={selectChat} onContinue={continueArtifact} />}
         {view === 'media' && <MediaLibraryPage api={window.deskpet.media} wechat={window.deskpet.wechat} providers={snapshot.providers} locale={locale} sessionId={activeSessionId} onAttached={() => setView(current => current === 'media' ? 'chat' : current)} createSession={conversationBusy ? undefined : async () => { const session = await window.deskpet.chat.createSession({ title: zh ? '图片对话' : 'Image conversation', kind: 'normal' }); setSelectedChat(session.id); await refresh(); return session.id; }}
@@ -1166,6 +1167,15 @@ const SETTINGS_GROUPS: ReadonlyArray<{ zh: string; en: string; tabs: readonly Se
   { zh: '隐私与安全', en: 'Privacy and security', tabs: ['permissions', 'privacy'] },
   { zh: '系统', en: 'System', tabs: ['migration', 'advanced'] },
 ];
+// Each entry gets a small tinted icon, like the rows in macOS System Settings.
+const SETTINGS_ICONS: Record<SettingsTab, { icon: JSX.Element; tint: string }> = {
+  general: { icon: <GearSix weight="fill" />, tint: 'gray' }, providers: { icon: <Cpu weight="fill" />, tint: 'indigo' },
+  wechat: { icon: <WechatLogo weight="fill" />, tint: 'green' }, qq: { icon: <ChatTeardropDots weight="fill" />, tint: 'sky' }, telegram: { icon: <TelegramLogo weight="fill" />, tint: 'blue' },
+  plugins: { icon: <PuzzlePiece weight="fill" />, tint: 'orange' }, skills: { icon: <MagicWand weight="fill" />, tint: 'pink' }, mcp: { icon: <Plugs weight="fill" />, tint: 'teal' },
+  knowledge: { icon: <Books weight="fill" />, tint: 'brown' }, sandbox: { icon: <Cube weight="fill" />, tint: 'indigo' }, minecraft: { icon: <GameController weight="fill" />, tint: 'green' },
+  permissions: { icon: <ShieldCheck weight="fill" />, tint: 'blue' }, privacy: { icon: <LockKey weight="fill" />, tint: 'gray' },
+  migration: { icon: <ArrowsLeftRight weight="bold" />, tint: 'sky' }, advanced: { icon: <Stethoscope weight="fill" />, tint: 'red' },
+};
 const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void>; initialTab: SettingsEntry; onOpenSession(id: string): void }): JSX.Element => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [diagnostics, setDiagnostics] = useState<DiagnosticSnapshot | null>(null);
@@ -1175,7 +1185,7 @@ const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { sna
   const dedicated = window.deskpet.minecraftDedicated;
   return <section><Header eyebrow={t('nav.settings')} title={t('nav.settings')} /><div className="settings-layout"><div className="settings-tabs" role="tablist">{SETTINGS_GROUPS.map(group => <div className="settings-tab-group" key={group.tabs[0]}>
     <span className="settings-tab-heading">{zh ? group.zh : group.en}</span>
-    {group.tabs.filter(id => id !== 'minecraft' || dedicated).map(id => <button type="button" role="tab" aria-selected={tab === id} key={id} onClick={() => setTab(id)}>{id === 'minecraft' ? 'Minecraft' : t(`settings.${id}`)}</button>)}
+    {group.tabs.filter(id => id !== 'minecraft' || dedicated).map(id => <button type="button" role="tab" aria-selected={tab === id} key={id} onClick={() => setTab(id)}><span className="settings-tab-icon" data-tint={SETTINGS_ICONS[id].tint} aria-hidden="true">{SETTINGS_ICONS[id].icon}</span><span>{id === 'minecraft' ? 'Minecraft' : t(`settings.${id}`)}</span></button>)}
   </div>)}</div><div className="settings-panel" key={tab}>
     {tab === 'general' && <GeneralSettings snapshot={snapshot} t={t} refresh={refresh} />}
     {tab === 'providers' && <ProviderSettings providers={snapshot.providers} activeId={snapshot.app.activeProviderId ?? snapshot.providers.find((item) => item.enabled)?.id ?? null} t={t} refresh={refresh} />}

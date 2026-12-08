@@ -58,7 +58,7 @@
 .app-shell button { border-radius: 11px; transition: scale var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast), color var(--motion-fast); }
 /* Only solid actions give under the finger; navigation, tabs and icons answer with their background. */
 .app-shell button:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, [role=tab], [role=radio], [role=menuitem]):active:not(:disabled) { scale: var(--motion-press-scale); transition-duration: var(--motion-press); }
-.app-shell button:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, [role=tab], [role=radio], [role=menuitem]):not(:disabled) { box-shadow: none; }
+:where(.app-shell button:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, [role=tab], [role=radio], [role=menuitem]):not(:disabled)) { box-shadow: none; }
 .app-shell button:hover:not(:disabled) { filter: none; }
 .app-shell button.secondary { background: var(--surface); border: 1px solid var(--border); }
 .app-shell button.secondary:hover:not(:disabled) { background: var(--tinted); }

@@ -16,7 +16,7 @@
   --sky-200: light-dark(#cfe5f8, #1a2d4a);
   --sky-300: light-dark(#a9d2f2, #2a4a74);
   --bow: light-dark(#2563b8, #6cb6f5);
-  --bow-deep: light-dark(#1d4f99, #3d86d6);
+  --bow-deep: light-dark(#1d4f99, #b3dbff);
   --blush: light-dark(#f3b6c8, #e79ab3);
   --fish: light-dark(#d8a45a, #e2b571);
 
@@ -26,10 +26,11 @@
   --float-base: light-dark(#f8fbff, #17263d);
   --frame-fill: color-mix(in srgb, var(--frame-base) calc(100% - var(--glass-level) * .92), transparent);
   --sheet-fill: color-mix(in srgb, var(--sheet-base) calc(100% - var(--glass-level) * .45), transparent);
-  --pane-fill: color-mix(in srgb, light-dark(#f5faff, #1c2e4a) calc(100% - var(--glass-level) * .86), transparent);
+  --pane-fill: color-mix(in srgb, light-dark(#f5faff, #1c2e4a) calc(100% - var(--glass-level) * var(--pane-k, .86)), transparent);
   --float-fill: color-mix(in srgb, var(--float-base) calc(100% - var(--glass-level) * .42), transparent);
   --float-blur: blur(30px) saturate(1.8);
-  --pane-blur: blur(24px) saturate(1.7);
+  /* Follows the glass setting: off at 0%, so a solid window has no blur at all. */
+  --pane-blur: var(--glass-backdrop);
   --rim-top: light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 22%));
   --rim-edge: light-dark(rgb(255 255 255 / 55%), rgb(170 210 255 / 14%));
   --rim-low: light-dark(rgb(80 140 210 / 14%), rgb(0 0 0 / 35%));
@@ -39,19 +40,19 @@
   --edge: linear-gradient(135deg, light-dark(rgb(255 255 255 / 100%), rgb(220 238 255 / 45%)), light-dark(rgb(255 255 255 / 35%), rgb(200 225 255 / 10%)) 30%, light-dark(rgb(255 255 255 / 12%), rgb(200 225 255 / 4%)) 62%, light-dark(rgb(255 255 255 / 80%), rgb(200 225 255 / 28%)));
   --glass-glint: linear-gradient(170deg, light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 7%)), transparent 42%);
   --pane-shadow: var(--glass-rim), 0 10px 30px light-dark(rgb(40 100 170 / 14%), rgb(0 0 0 / 40%)), 0 1px 3px light-dark(rgb(40 100 170 / 10%), rgb(0 0 0 / 30%));
-  --capsule-fill: color-mix(in srgb, light-dark(#ffffff, #23395a) calc(100% - var(--glass-level) * .82), transparent);
+  --capsule-fill: color-mix(in srgb, light-dark(#ffffff, #23395a) calc(100% - var(--glass-level) * var(--capsule-k, .82)), transparent);
   --capsule-shadow: var(--glass-rim), 0 2px 8px light-dark(rgb(40 100 170 / 10%), rgb(0 0 0 / 28%));
   --float-shadow: var(--glass-rim), 0 16px 40px light-dark(rgb(30 80 150 / 18%), rgb(0 0 0 / 50%));
   --sheet-shadow: none;
   --hairline: light-dark(rgb(60 120 190 / 14%), rgb(160 200 255 / 12%));
   --sheet-raised: var(--capsule-fill);
   --frame-raised: var(--capsule-fill);
-  --reading-fill: color-mix(in srgb, light-dark(#ffffff, #1a2b45) calc(100% - var(--glass-level) * .74), transparent);
+  --reading-fill: color-mix(in srgb, light-dark(#ffffff, #1a2b45) calc(100% - var(--glass-level) * var(--read-k, .74)), transparent);
   --control-selection: light-dark(rgb(37 99 184 / 12%), rgb(108 182 245 / 18%));
 
   /* Palette used by the rest of the console. */
-  --text: light-dark(#253246, #dbe6f5); --strong: light-dark(#14213a, #f1f6fd);
-  --muted: light-dark(#52627a, #a5b5cb); --subtle: light-dark(#5d6d86, #98a9c1);
+  --text: light-dark(#233044, #e6eef9); --strong: light-dark(#14213a, #f1f6fd);
+  --muted: light-dark(#4a5a72, #c6d3e4); --subtle: light-dark(#55657e, #b6c5d9);
   --border: light-dark(rgb(60 110 170 / 22%), rgb(160 200 255 / 18%));
   --tinted: light-dark(rgb(37 99 184 / 7%), rgb(160 200 255 / 8%));
   --selected: var(--control-selection);
@@ -65,6 +66,9 @@
   --segment-shadow: var(--capsule-shadow);
   --backdrop: var(--frame-fill);
 }
+/* Dark glass keeps more of its own colour so light text stays readable over a bright desktop. */
+.app-shell[data-theme=dark] { --pane-k: .68; --capsule-k: .66; --read-k: .58; }
+@media (prefers-color-scheme: dark) { .app-shell[data-theme=system] { --pane-k: .68; --capsule-k: .66; --read-k: .58; } }
 .app-shell:not([data-macos-material=true]) {
   --frame-fill: var(--frame-base); --sheet-fill: var(--sheet-base);
 }
@@ -111,7 +115,8 @@
   border: 0; border-radius: 99px; background: var(--capsule-fill); box-shadow: var(--capsule-shadow);
 }
 .app-shell button.secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--capsule-fill), light-dark(#fff, rgb(255 255 255 / 20%)) 40%); }
-.app-shell button:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, .new-chat-button, [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], .danger):not(:disabled) {
+/* Zero-specificity default: any component that styles its own buttons keeps them. */
+:where(.app-shell) button:where(:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, .new-chat-button, [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], [aria-pressed], .danger):not(:disabled)) {
   background: linear-gradient(180deg, light-dark(#4b8fdb, #4a90dc), var(--blue-strong));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%), 0 2px 8px light-dark(rgb(37 99 184 / 22%), rgb(0 0 0 / 30%));
 }
@@ -169,6 +174,47 @@
 
 .app-shell ::-webkit-scrollbar-thumb { background-color: light-dark(rgb(60 120 190 / 25%), rgb(160 200 255 / 22%)); }
 
+/* Filter chips (动态): glass chips; the chosen one is sky glass. */
+.app-shell .attention-filters { margin-bottom: 14px; }
+.app-shell .attention-filters button:not(:disabled) { border: 0; border-radius: 99px; padding: 7px 14px; color: var(--text); background: var(--capsule-fill); box-shadow: var(--capsule-shadow); }
+.app-shell .attention-filters button:not(:disabled):hover { background: color-mix(in srgb, var(--capsule-fill), light-dark(#fff, rgb(255 255 255 / 20%)) 40%); }
+.app-shell .attention-filters button[aria-pressed=true]:not(:disabled) { color: var(--bow-deep); background: linear-gradient(180deg, light-dark(rgb(255 255 255 / 70%), rgb(140 195 255 / 20%)), light-dark(rgb(207 229 248 / 85%), rgb(70 130 200 / 22%))); }
+.app-shell :is(.attention-empty, .media-empty, .extension-empty) { border: 1px solid transparent; background: linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; box-shadow: var(--capsule-shadow); }
+
+/* Focus page: labels sit left of their fields on one grid; the task form wraps instead of squeezing its button. */
+.app-shell .focus-time { margin: 20px 0 28px; font-size: 72px; font-weight: 300; letter-spacing: -1px; }
+.app-shell .focus-panel > label { display: grid; grid-template-columns: 7em minmax(0, 260px); justify-content: center; align-items: center; gap: 12px; margin: 0 0 12px; font-size: 13px; text-align: right; }
+.app-shell .focus-panel > label > :is(select, input) { width: 100%; max-width: none; text-align: left; }
+.app-shell .focus-panel .button-row { margin-top: 18px; gap: 10px; }
+.app-shell .inline-form { flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.app-shell .inline-form > input { flex: 1 1 200px; }
+.app-shell .inline-form > label { display: grid; gap: 5px; flex: 1 1 220px; color: var(--muted); font-size: 12px; }
+.app-shell .inline-form > label > input { width: 100%; }
+.app-shell .inline-form > button { flex: 0 0 auto; height: 38px; padding: 0 18px; border-radius: 99px; white-space: nowrap; }
+
+/* Settings, like macOS System Settings: one glass list of entries with tinted
+   icons, groups split by a hairline, scrolling inside its own pane. */
+.settings-tab-icon { display: inline-grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 6px; color: #fff; font-size: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 78%, #fff), var(--tint)); box-shadow: inset 0 0 0 .5px rgb(0 0 0 / 8%), 0 1px 1px rgb(0 0 0 / 8%); }
+.settings-tab-icon[data-tint=gray] { --tint: #8e8e93; } .settings-tab-icon[data-tint=indigo] { --tint: #5e5ce6; } .settings-tab-icon[data-tint=green] { --tint: #30b85a; }
+.settings-tab-icon[data-tint=sky] { --tint: #4cb8ec; } .settings-tab-icon[data-tint=blue] { --tint: #2f7fe0; } .settings-tab-icon[data-tint=orange] { --tint: #f59a12; }
+.settings-tab-icon[data-tint=pink] { --tint: #f06a9b; } .settings-tab-icon[data-tint=teal] { --tint: #2fadc4; } .settings-tab-icon[data-tint=brown] { --tint: #a2845e; } .settings-tab-icon[data-tint=red] { --tint: #ec4a3f; }
+.app-shell .settings-tabs [role=tab] { display: flex; align-items: center; gap: 10px; }
+@media (min-width: 1101px) {
+  .app-shell .settings-layout { grid-template-columns: 224px minmax(0, 1fr); gap: 20px; }
+  .app-shell .settings-tabs { position: sticky; top: 0; max-height: calc(100dvh - 150px); overflow-y: auto; padding: 8px; border: 1px solid transparent; border-radius: 18px;
+    background: var(--glass-glint) padding-box, linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; box-shadow: var(--capsule-shadow); }
+  .app-shell .settings-tab-heading { display: none; }
+  .app-shell .settings-tab-group { gap: 1px; }
+  .app-shell .settings-tab-group + .settings-tab-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+  .app-shell .settings-tabs [role=tab] { height: 34px; padding: 0 8px; border-radius: 10px; color: var(--text); font-weight: 500; }
+  .app-shell .settings-tabs [role=tab][aria-selected=true] { color: var(--bow-deep); font-weight: 600; }
+  .app-shell .settings-panel { padding: 22px 26px; }
+}
+@media (max-width: 1100px) {
+  .settings-tab-icon { width: 18px; height: 18px; flex-basis: 18px; border-radius: 5px; font-size: 12px; }
+}
+
 /* Big glass surfaces get the gradient edge as a 1px border. */
 .app-shell .sidebar { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--pane-fill), var(--pane-fill)) padding-box, var(--edge) border-box; }
 .app-shell .composer { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--capsule-fill), var(--capsule-fill)) padding-box, var(--edge) border-box; }
@@ -188,3 +234,5 @@
 @media (prefers-contrast: more) {
   .app-shell, .app-shell[data-theme] { --border: light-dark(#5a6b80, #a0aec0); --hairline: var(--border); --rim-edge: var(--border); --glass-glint: none; --edge: linear-gradient(var(--border), var(--border)); --blue: light-dark(#1d4f99, #8cc2ff); --muted: light-dark(#3d4c62, #c3cfdf); --subtle: var(--muted); }
 }
+/* An off switch stays visible on glass in both themes. */
+.app-shell :is(.check-row, .switch-row, .plugin-toggle) input[type=checkbox]:not(:checked) { background: light-dark(rgb(60 80 110 / 24%), rgb(255 255 255 / 26%)); }
