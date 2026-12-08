@@ -471,6 +471,13 @@ const qqAcceptanceIsolationRuntime = {
   mainSHA256: 'd4d9bccd279def90569cb043397b9e79d4947934740c08422ac9f04436bdb68d',
   asarSHA256: '9a859f5383a0ddaf73376fed5e8483036a93ccac37c81a9183b338fd5d6f4f01',
 };
+// Owner-requested 2026-12-08 glass redesign (frame + sheet materials) over the
+// installed cold-OCR glass build; no main-process or WeChat resource change.
+const glassFrameSheetRuntime = {
+  sourceSHA256: '7e61e4269009e6e861b948e95d0ccbe0f681298fb47cf1110608e9fc548a6867',
+  mainSHA256: '88f7ec00a06975a65f4d71e6e589bc57cce3e6a4bcd175151d4324826097dccb',
+  asarSHA256: 'd6ab02d8155620f6636f9b9b825c78e2ea5d8f2c9f9e778c3880b9067455405f',
+};
 // Owner-requested 2026-12-08 combined cutover: retain the accepted glass
 // renderer and repair bounded WeChat OCR initialization/preflight diagnostics.
 // Python resources are separately sealed in this stage's package identity.
@@ -625,6 +632,7 @@ const reviewedRuntimeManifest = [
   { runtime: glassAppearanceRuntime, previous: everydayFixesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: qqAcceptanceIsolationRuntime, previous: everydayFixesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: wechatColdOcrGlassRuntime, previous: qqAcceptanceIsolationRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: glassFrameSheetRuntime, previous: wechatColdOcrGlassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
