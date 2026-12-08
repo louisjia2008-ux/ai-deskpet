@@ -218,7 +218,7 @@ export const DOCTOR_CODES: Record<string, string> = {
   'chat.contextStale': '生成期间对话资料已变更。', 'autoMemory.invalidResult': '模型返回的自动记忆格式无效。',
   'sleep.invalidResult': '模型返回的夜间记忆整理格式无效。',
   'minecraft.gaveUp': '本地专用服重启次数用完，服务器已停止。',
-  'asr.worker': '本地语音识别进程停止了。', 'asr.runtime': '离线语音文件夹缺失或不完整。', 'asr.permission': '麦克风权限被拒绝。',
+  'asr.worker': '本机语音识别停了。', 'asr.runtime': '离线语音文件夹缺失或不完整。', 'asr.permission': '麦克风权限被拒绝。',
   'proactive.pausedByError': '主动消息多次失败，已暂停。', 'proactive.deliveryFailed': '主动消息未确认送达。',
   'sleep.noProvider': '还没有选择模型。', 'sleep.incomplete': '模型没有回答完。', 'autoMemory.incomplete': '模型没有回答完。',
   'system.diskLow': '系统盘剩余空间偏低。', 'system.diskCritical': '系统盘快满了。',

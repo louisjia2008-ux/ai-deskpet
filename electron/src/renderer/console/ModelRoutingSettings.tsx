@@ -14,7 +14,7 @@ export function ModelRoutingSettings({providers,locale}: {providers:ProviderConf
   useEffect(() => {
     let live = true;
     void window.deskpet.providers.getRouting?.().then(result => { if (live) { setValue({...result,fallback:result.fallback ?? defaultModelFallback}); setReady(true); } })
-      .catch(() => { if (live) setNotice(zh ? '无法读取模型路由设置。' : 'Could not read model routing settings.'); });
+      .catch(() => { if (live) setNotice(zh ? '读不到模型选择设置。' : 'Could not read model routing settings.'); });
     return () => { live = false; };
   },[zh]);
   if (!ready) return notice ? <p role="alert">{notice}</p> : null;
@@ -34,15 +34,15 @@ export function ModelRoutingSettings({providers,locale}: {providers:ProviderConf
     const destination = routingDestination(provider);
     return destination === 'local' ? (zh ? '本机' : 'Local') : destination === 'cloud' ? (zh ? '云端' : 'Cloud') : (zh ? '位置未核实' : 'Location unverified');
   };
-  return <details><summary>{zh ? '模型路由与故障切换' : 'Model routing and fallback'}</summary>
+  return <details><summary>{zh ? '模型选择与自动切换' : 'Model routing and fallback'}</summary>
     <form className="stack-form" onSubmit={async event => {
       event.preventDefault(); setBusy(true); setNotice('');
-      try { setValue(await window.deskpet.providers.setRouting(value)); setNotice(zh ? '已保存模型路由与故障切换设置。' : 'Model routing and fallback settings saved.'); }
+      try { setValue(await window.deskpet.providers.setRouting(value)); setNotice(zh ? '已保存模型选择与自动切换设置。' : 'Model routing and fallback settings saved.'); }
       catch { setNotice(zh ? '无法保存，请检查已启用的模型。' : 'Could not save. Check the enabled providers.'); }
       finally { setBusy(false); }
     }}>
       <fieldset disabled={busy}>
-      <legend>{zh ? '本地与云端模型路由' : 'Local and cloud model routing'}</legend>
+      <legend>{zh ? '本机与云端模型的选择' : 'Local and cloud model routing'}</legend>
       <label><input type="checkbox" checked={value.enabled} onChange={event => setValue({...value,enabled:event.target.checked})} />
         {zh ? '桌面聊天优先使用本地模型' : 'Prefer a local model for desktop chat'}</label>
       <label>{zh ? '本地服务与模型' : 'Local provider and model'}<select value={value.localProviderId ?? ''} required={value.enabled}
@@ -58,7 +58,7 @@ export function ModelRoutingSettings({providers,locale}: {providers:ProviderConf
         <legend>{zh ? '模型故障切换' : 'Model fallback'}</legend>
         <label><input type="checkbox" checked={fallback.enabled} onChange={event => updateFallback({enabled:event.target.checked})} />
           {zh ? '模型响应前失败时尝试备用模型' : 'Try fallback models when a request fails before its first response'}</label>
-        <p>{zh ? '此开关独立于本地优先路由。按以下顺序尝试最多 3 个已启用的备用模型。只在本次任务首个模型响应之前发生可恢复错误时切换；不会重放工具，也不会重新发送已经开始输出的回复。' :
+        <p>{zh ? '这个开关和「优先用本机模型」互不影响。当前模型还没开始回答就出错时，会按下面的顺序换用最多 3 个备用模型；已经执行过的工具不会重复执行，已经开始输出的回复也不会重发。' :
           'This setting is independent of local-first routing. Try up to 3 enabled fallback models in this order. Switching is limited to recoverable failures before this task receives its first model response; tools and replies that have started are not replayed.'}</p>
         <ol aria-label={zh ? '备用模型顺序' : 'Fallback model order'}>
           {fallback.providerIds.map((id,index) => {
@@ -85,6 +85,6 @@ export function ModelRoutingSettings({providers,locale}: {providers:ProviderConf
         <small>{zh ? '云端请求可以切换到本机；本机请求和私密会话不会自动切换到云端，位置未核实的模型不会自动参与切换。适用于桌面聊天、QQ 普通聊天和桌面定时任务；Telegram 与带频道批准的计划暂不自动切换。' :
           'Cloud requests may fall back to this device. Local requests and private conversations never switch to the cloud automatically; models with an unverified location are skipped. Applies to desktop chat, ordinary QQ chat, and desktop scheduled jobs. Telegram and plans with channel approval do not switch automatically yet.'}</small>
       </fieldset>
-      <button type="submit" disabled={busy || fallback.enabled && !fallback.providerIds.length}>{zh ? '保存路由' : 'Save routing'}</button>{notice && <p role="status">{notice}</p>}
+      <button type="submit" disabled={busy || fallback.enabled && !fallback.providerIds.length}>{zh ? '保存' : 'Save routing'}</button>{notice && <p role="status">{notice}</p>}
     </form></details>;
 }

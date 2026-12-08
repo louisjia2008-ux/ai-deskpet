@@ -25,7 +25,7 @@ export const reaFailureText = (error: unknown, zh: boolean): string => {
     retainedEvidenceUnavailable: ['运行时没有返回可查看的分析结果，请检查运行时兼容性。', 'The runtime did not return a retained analysis result. Check runtime compatibility.'],
     resultLimit: ['本次分析的结果数量已达上限，请关闭后开始新分析。', 'This analysis reached its result limit. Close it and start a new analysis.'],
     targetLimit: ['打开的分析目标过多，请先关闭当前分析。', 'Too many analysis targets are open. Close the current analysis first.'],
-    cleanupUnconfirmed: ['未能确认分析进程已关闭，请再次取消或重启 DeskPet。', 'Could not confirm that the analysis process closed. Cancel again or restart DeskPet.'],
+    cleanupUnconfirmed: ['没能确认分析程序已经停下，请再取消一次或重启 DeskPet。', 'Could not confirm that the analysis process closed. Cancel again or restart DeskPet.'],
     toolTimeout: ['静态分析超时，请尝试较小的 JavaScript 目录。', 'Static analysis timed out. Try a smaller JavaScript directory.'],
     startupTimeout: ['REA 启动超时，请检查运行时。', 'REA startup timed out. Check the runtime.'],
   };

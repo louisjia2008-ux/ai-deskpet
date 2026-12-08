@@ -43,7 +43,7 @@ it('lets cancellation finish safely and ignores a late successful result', async
   expect(screen.getByText(/正在准备本机检索/u)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '取消检索' }));
   expect(f.api.cancel).toHaveBeenCalledWith({ operationId: f.api.search.mock.calls[0]![0].operationId });
-  expect(screen.getByText(/已派发的本机批次会安全收尾/u)).toBeTruthy();
+  expect(screen.getByText(/正在进行的本机处理会停下/u)).toBeTruthy();
   finish!(result);
   expect(await screen.findByText('已取消本次检索。')).toBeTruthy();
   expect(screen.queryByText('我喜欢平缓的步道。')).toBeNull();

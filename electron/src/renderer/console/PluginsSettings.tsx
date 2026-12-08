@@ -26,7 +26,7 @@ const probeFailure = (code: string, zh: boolean): string => {
   if (/auth|token|unauthorized/iu.test(code)) return zh ? '服务拒绝了认证，请核对 Crawl4AI 令牌。' : 'Authentication was rejected. Check the Crawl4AI token.';
   if (/timeout/iu.test(code)) return zh ? '服务响应超时，请检查服务和代理后重试。' : 'The service timed out. Check the service and proxy, then retry.';
   if (/json|format/iu.test(code)) return zh ? '服务返回格式不正确，请确认 SearXNG 已启用 JSON 输出，并核对服务地址。' : 'The service returned an unexpected format. Enable SearXNG JSON output and verify the service URL.';
-  if (/reaCleanupUnconfirmed/iu.test(code)) return zh ? 'REA 已关闭，但未能确认分析进程已退出。请再次保存以重试关闭；如仍失败，请重启 DeskPet。' : 'REA is disabled, but its analysis processes could not be confirmed closed. Save again to retry closing them; restart DeskPet if this continues.';
+  if (/reaCleanupUnconfirmed/iu.test(code)) return zh ? 'REA 已关闭，但没能确认分析程序已经停下。请再保存一次；还不行就重启 DeskPet。' : 'REA is disabled, but its analysis processes could not be confirmed closed. Save again to retry closing them; restart DeskPet if this continues.';
   if (/configurationRollbackFailed/iu.test(code)) return zh ? '保存未完成，令牌也未能恢复。请检查本地凭据存储，并重新保存令牌和插件设置。' : 'Saving failed and the previous token could not be restored. Check local credential storage, then save the token and plugin settings again.';
   if (/saveFailed/iu.test(code)) return zh ? '插件设置未保存，已保留上次配置。请检查本地存储后重试。' : 'Plugin settings were not saved; the previous configuration was kept. Check local storage, then retry.';
   if (/configurationChanged/iu.test(code)) return zh ? '测试期间配置已更改，请按最新配置重新测试。' : 'Configuration changed during the test. Retry with the saved configuration.';

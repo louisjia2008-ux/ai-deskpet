@@ -78,7 +78,7 @@ export function MemoryRecallPanel({ api, sessionId, sessionTitle, memoryVersion,
         {busy && <button type="button" className="secondary" disabled={cancelling} onClick={() => void cancel()}>{cancelling ? (zh ? '正在取消…' : 'Cancelling…') : (zh ? '取消检索' : 'Cancel search')}</button>}</div>
     </form>
     {busy && <p role="status">{cancelling
-      ? (zh ? '取消已请求；已派发的本机批次会安全收尾，不会采用其结果。' : 'Cancellation requested. A dispatched local batch will finish safely and its results will be discarded.')
+      ? (zh ? '已请求取消；正在进行的本机处理会停下，结果不会采用。' : 'Cancellation requested. A dispatched local batch will finish safely and its results will be discarded.')
       : (zh ? '正在准备本机检索…首次使用可能需要加载本地模型。' : 'Preparing local retrieval… the first search may need to load the local model.')}</p>}
     {error && <p role="status">{error}</p>}
     {result && <div className="memory-recall-results" aria-label={zh ? '记忆检索结果' : 'Memory search results'}>

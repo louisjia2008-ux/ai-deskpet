@@ -438,7 +438,7 @@ export const zhCN: Record<MessageKey, string> = {
   'chat.wechatDeliveryPartial': '微信只确认送达了这部分回复。',
   'chat.wechatGeneratedText': '查看生成的完整回复',
   'permission.rea': 'REA 静态应用分析',
-  'permission.rea.detail': '仅分析你明确选择的目标，只允许两个固定本地工具。REA 运行 worker、读取进程归属元数据并写本地明文工件，不执行目标，也未获得 OS 强制沙箱保护。',
+  'permission.rea.detail': '只分析你明确选择的文件，只用两个固定的本机工具。REA 会在本机运行分析程序、读取程序信息，并把结果以明文保存在本机；它不会运行被分析的程序，但没有系统级的沙箱保护。',
   'permission.automation': '定时与事件文本任务',
   'permission.automation.detail': '允许定时任务和应用里的事件让模型写文字（不动用工具），会计入 Token 用量。长期运行的任务需要选「始终允许」；撤回后，还没发出的请求和结果都会停下。',
   ...contextZhCN,
