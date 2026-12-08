@@ -478,6 +478,14 @@ const glassFrameSheetRuntime = {
   mainSHA256: '88f7ec00a06975a65f4d71e6e589bc57cce3e6a4bcd175151d4324826097dccb',
   asarSHA256: 'd6ab02d8155620f6636f9b9b825c78e2ea5d8f2c9f9e778c3880b9067455405f',
 };
+// Owner-requested 2026-12-08 sky glass page fixes (stale schedule tab strip,
+// filter chips, focus form, System Settings style list) over the sky build.
+// Renderer-only source change; no WeChat resource change.
+const skyGlassPagesRuntime = {
+  sourceSHA256: '9c471c01842cef7bb90fc37cb5525dec3e90e791720d8b22f1d6ac411d097cc5',
+  mainSHA256: '20d29c344db100c775176d60c87261b7e337f23698f7e2a2dd17c8df7a3fcd41',
+  asarSHA256: '6e8ca6f862bf31d09e5f7e494c875557afbe17a7b1b24e84927997dd4f965450',
+};
 // Owner-requested 2026-12-08 sky Liquid Glass (model colours, clear glass,
 // floating sidebar) over the frame + sheet build; main only moves the traffic
 // lights inside the sidebar pane. No WeChat resource change.
@@ -642,6 +650,7 @@ const reviewedRuntimeManifest = [
   { runtime: wechatColdOcrGlassRuntime, previous: qqAcceptanceIsolationRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: glassFrameSheetRuntime, previous: wechatColdOcrGlassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: skyLiquidGlassRuntime, previous: glassFrameSheetRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: skyGlassPagesRuntime, previous: skyLiquidGlassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
