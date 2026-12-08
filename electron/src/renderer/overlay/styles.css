@@ -98,3 +98,38 @@ body,
 .bubble-voice-draft { margin-top: 7px; }
 .bubble-voice-draft textarea { display: block; width: 100%; min-width: 125px; box-sizing: border-box; margin-bottom: 4px; font: inherit; color: inherit; background: transparent; resize: none; }
 .speech-bubble small { display: block; margin-top: 4px; }
+
+/* The drag handle stays out of sight: she can be dragged by her body, so the bar
+   only shows while the pointer is near her, while it has keyboard focus, or
+   during a drag. It stays in the DOM for keyboard moves. */
+.drag-handle i { width: 22px; opacity: 0; transition: opacity var(--motion-change) var(--motion-ease-out), background-color var(--motion-fast); }
+.overlay-root:hover .drag-handle i, .overlay-root.is-dragging .drag-handle i, .drag-handle:is(:hover, :focus-visible, :active) i { opacity: 1; }
+
+/* Sky glass, matching the console: pale sky fill, white liquid edge, navy text. */
+.overlay-root {
+  --sky-text: light-dark(#14213a, #eef5fe);
+  --sky-sub: light-dark(#4a5a72, #c6d3e4);
+  --sky-fill: color-mix(in srgb, light-dark(#f5faff, #182a45) calc(100% - var(--glass-level) * .45), transparent);
+  --sky-edge: linear-gradient(135deg, light-dark(rgb(255 255 255 / 100%), rgb(220 238 255 / 45%)), light-dark(rgb(255 255 255 / 35%), rgb(200 225 255 / 10%)) 30%, light-dark(rgb(255 255 255 / 12%), rgb(200 225 255 / 4%)) 62%, light-dark(rgb(255 255 255 / 80%), rgb(200 225 255 / 28%)));
+  --sky-rim: inset 1px 1px 1px light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 22%)), inset 0 0 14px light-dark(rgb(255 255 255 / 40%), rgb(170 210 255 / 6%));
+}
+.setup-card, .speech-bubble {
+  color: var(--sky-text); border: 1px solid transparent;
+  background: linear-gradient(var(--sky-fill), var(--sky-fill)) padding-box, var(--sky-edge) border-box;
+  box-shadow: var(--sky-rim), 0 8px 22px light-dark(rgb(30 80 150 / 18%), rgb(0 0 0 / 40%));
+}
+.speech-bubble { border-radius: 18px; }
+.speech-bubble::after { background: var(--sky-fill); border-color: light-dark(rgb(255 255 255 / 80%), rgb(200 225 255 / 25%)); }
+.setup-card { border-radius: 18px; }
+.setup-card span, .setup-card small, .speech-bubble small { color: var(--sky-sub); }
+.setup-card:hover { background: linear-gradient(light-dark(#ffffff, #1f3456), light-dark(#ffffff, #1f3456)) padding-box, var(--sky-edge) border-box; }
+.speech-bubble-reply { border: 0; border-radius: 99px; padding: 6px 14px; color: #fff; background: linear-gradient(180deg, light-dark(#4b8fdb, #4a90dc), light-dark(#2563b8, #2f6fc0)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%); }
+.bubble-voice-actions button, .bubble-voice-draft button { border: 0; border-radius: 99px; padding: 4px 10px; background: light-dark(rgb(37 99 184 / 10%), rgb(160 200 255 / 14%)); }
+.speech-bubble-close:hover { background: light-dark(rgb(37 99 184 / 10%), rgb(160 200 255 / 14%)); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .overlay-root { --sky-fill: light-dark(#ffffff, #182a45); }
+}
+@media (forced-colors: active) {
+  .setup-card, .speech-bubble { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+  .drag-handle i { opacity: 1; background: CanvasText; }
+}
