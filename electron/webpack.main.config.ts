@@ -1,9 +1,13 @@
 import type { Configuration } from 'webpack';
-import { DefinePlugin } from 'webpack';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 import { rules } from './webpack.rules';
 import { captureBuildIdentity } from './webpack.build-identity';
+
+// Forge loads this file through jiti. Use webpack's CommonJS export so its
+// lazy DefinePlugin getter retains its static methods on Windows.
+const { DefinePlugin } = createRequire(__filename)('webpack') as typeof import('webpack');
 
 export const mainConfig: Configuration = {
   plugins: [new DefinePlugin({ DESKPET_BUILD_IDENTITY_JSON: DefinePlugin.runtimeValue(
