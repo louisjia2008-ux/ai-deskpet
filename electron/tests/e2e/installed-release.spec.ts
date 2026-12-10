@@ -20,18 +20,21 @@ async function installedExecutable(requested: string): Promise<string> {
   return executable;
 }
 
-async function openInstalled(executable: string, root: string): Promise<ElectronApplication> {
+async function openInstalled(executable: string, profile: string, isolatedRoot?: string): Promise<ElectronApplication> {
   // An explicit executablePath skips Playwright's development Electron loader.
   // Inherit the OS login session (DPAPI or Secret Service/KWallet) and display.
   const application = await electron.launch({
-    executablePath: executable, args: [`--deskpet-isolated-profile=${root}`], chromiumSandbox: true, timeout: 45_000,
+    executablePath: executable, args: isolatedRoot ? [`--deskpet-isolated-profile=${isolatedRoot}`] : [],
+    chromiumSandbox: true, timeout: 45_000,
   });
   try {
     const identity = await application.evaluate(async ({ app, safeStorage }) => {
       await app.whenReady();
       return {
         packaged: app.isPackaged, executable: app.getPath('exe'), userData: app.getPath('userData'),
-        appPath: app.getAppPath(), mockKeychain: app.commandLine.hasSwitch('use-mock-keychain'),
+        appPath: app.getAppPath(), name: app.getName(), appData: app.getPath('appData'),
+        deskpetArgs: process.argv.filter(arg => arg.startsWith('--deskpet-')),
+        mockKeychain: app.commandLine.hasSwitch('use-mock-keychain'),
         available: safeStorage.isEncryptionAvailable(),
         backend: process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : process.platform,
       };
@@ -39,12 +42,28 @@ async function openInstalled(executable: string, root: string): Promise<Electron
     expect(identity.packaged, 'The launched process must be the packaged application.').toBe(true);
     expect(await realpath(identity.executable)).toBe(executable);
     expect(basename(identity.appPath)).toBe('app.asar');
-    expect(await realpath(identity.userData)).toBe(join(root, 'profile'));
+    expect(await realpath(identity.userData)).toBe(await realpath(profile));
+    if (isolatedRoot) {
+      expect(identity.name).toBe('DeskPet Electron Candidate');
+      expect(identity.deskpetArgs).toEqual([`--deskpet-isolated-profile=${isolatedRoot}`]);
+    } else {
+      expect(identity.name).toBe('DeskPet Electron');
+      expect(identity.deskpetArgs).toEqual([]);
+      expect(await realpath(identity.appData)).toBe(await realpath(dirname(profile)));
+    }
     expect(identity.mockKeychain, 'The release check must use the OS credential store.').toBe(false);
     expect(identity.available, `Electron secure storage is unavailable (backend ${identity.backend}).`).toBe(true);
     if (process.platform === 'linux') {
       expect(identity.backend, 'Start an unlocked Secret Service or KWallet in the same login/DBus session.').toMatch(/^(gnome_libsecret|kwallet(?:5|6)?)$/);
     }
+    expect(await application.evaluate(({ safeStorage }) => {
+      const sample = 'DeskPet release verification';
+      const sealed = safeStorage.encryptString(sample);
+      return !sealed.equals(Buffer.from(sample)) && safeStorage.decryptString(sealed) === sample;
+    }), 'The actual OS credential store must encrypt and decrypt a disposable value.').toBe(true);
+    await test.info().attach(`launch-${isolatedRoot ? 'isolated' : 'normal'}`, {
+      body: JSON.stringify(identity, null, 2), contentType: 'application/json',
+    });
     await expect.poll(() => application.windows().map(page => page.url()), {
       message: 'The installed application must open both DeskPet renderer windows.', timeout: 30_000,
     }).toEqual(expect.arrayContaining([
@@ -64,12 +83,24 @@ test('installed release opens both windows and preserves an appearance change af
   test.skip(requested === undefined, 'Set DESKPET_INSTALLED_EXE to run installed-release acceptance.');
   test.setTimeout(150_000);
   const executable = await installedExecutable(requested!);
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'deskpet-installed-')));
+  // The installer workflow owns a new VM. Only that disposable Windows/Linux
+  // desktop may exercise the default profile. Every local run uses isolation.
+  const hosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+    && (process.platform === 'win32' || process.platform === 'linux');
+  const root = hosted ? undefined : await realpath(await mkdtemp(join(tmpdir(), 'deskpet-installed-')));
   let application: ElectronApplication | undefined;
   try {
-    await writeFile(join(root, 'isolated-candidate.json'), JSON.stringify({ version: 1, purpose: 'deskpet-isolated-candidate' }), { flag: 'wx', mode: 0o600 });
+    let profile: string;
+    if (root) {
+      await writeFile(join(root, 'isolated-candidate.json'), JSON.stringify({ version: 1, purpose: 'deskpet-isolated-candidate' }), { flag: 'wx', mode: 0o600 });
+      profile = join(root, 'profile');
+    } else {
+      const appData = process.platform === 'win32' ? process.env.APPDATA : process.env.XDG_CONFIG_HOME;
+      if (!appData || !isAbsolute(appData)) throw new Error('The hosted installer session must provide an absolute APPDATA or disposable XDG_CONFIG_HOME.');
+      profile = join(appData, 'DeskPet Electron');
+    }
     for (const phase of ['first-launch', 'restarted'] as const) {
-      application = await openInstalled(executable, root);
+      application = await openInstalled(executable, profile, root);
       const consolePage = application.windows().find(page => page.url().startsWith('deskpet://app/main_window/'))!;
       const overlay = application.windows().find(page => page.url().startsWith('deskpet://app/overlay_window/'))!;
       const shell = consolePage.locator('.app-shell');
@@ -93,10 +124,11 @@ test('installed release opens both windows and preserves an appearance change af
       await application.close();
       application = undefined;
     }
-    const settings = JSON.parse(await readFile(join(root, 'profile', 'settings.json'), 'utf8'));
+    const settings = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
     expect(settings.data.theme).toBe('dark');
+    expect(settings.data.autoLaunch).toBe(false);
   } finally {
     await application?.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (root) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });

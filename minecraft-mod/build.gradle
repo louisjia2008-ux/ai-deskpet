@@ -8,7 +8,30 @@ base {
     archivesName = 'deskpet'
 }
 
+// Loom regenerates ZIP timestamps when remapping verified inputs. Resolve the
+// exact generated coordinates listed in the verification metadata only locally.
+def verification = new groovy.xml.XmlSlurper().parse(file('gradle/verification-metadata.xml'))
+def generatedJars = verification.configuration.'trusted-artifacts'.trust
+def generatedGroups = [
+    LoomLocalMinecraft: ['net.minecraft'],
+    LoomLocalRemappedMods: ['remapped.eu.pb4', 'remapped.net.fabricmc.fabric-api', 'remapped.xyz.nucleoid']
+]
+
 repositories {
+    generatedGroups.each { repositoryName, groups ->
+        def localRepository = repositories.getByName(repositoryName)
+        if (localRepository.url.scheme != 'file' || !localRepository.artifactUrls.empty) {
+            throw new GradleException("Expected a local file repository for ${repositoryName}")
+        }
+        exclusiveContent {
+            forRepositories(localRepository)
+            filter {
+                generatedJars.findAll { groups.contains(it.@group.text()) }.each { artifact ->
+                    includeVersion(artifact.@group.text(), artifact.@name.text(), artifact.@version.text())
+                }
+            }
+        }
+    }
     maven {
         name = 'Nucleoid'
         url = 'https://maven.nucleoid.xyz/'
