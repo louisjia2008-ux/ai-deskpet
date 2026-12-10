@@ -13,13 +13,13 @@ Electron 控制台的 **Minecraft 陪玩** 使用 Core 引擎。可让机器人�
 
 ## 下载与安装
 
-DeskPet Electron **0.1.1** 为 Windows 和 Linux 带来了天蓝玻璃风格的控制台和桌宠悬浮窗。安装包已包含运行环境，无需另装 Node.js 或 npm。[补丁版 v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/releases/tag/v2026.12.10.1) · [SHA-256 校验值](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/SHA256SUMS.txt)
+DeskPet Electron **0.1.1** 为 macOS、Windows 和 Linux 带来了天蓝玻璃风格的控制台和桌宠悬浮窗。安装包已包含运行环境，无需另装 Node.js 或 npm。[补丁版 v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/releases/tag/v2026.12.10.1) · [macOS 校验值](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-macOS-arm64.dmg.sha256) · [Windows 和 Linux 校验值](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/SHA256SUMS.txt)
 
 | 平台 | 安装方法 |
 |---|---|
 | Windows x64 | 下载并双击 [Windows 安装程序（.exe）](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Windows-x64-Setup.exe)。安装程序未签名，Windows 可能提示“未知发布者”。 |
 | Debian / Ubuntu amd64 | 下载 [Linux 安装包（.deb）](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Linux-amd64.deb)，在下载目录运行 `sudo apt install ./DeskPet-0.1.1-Linux-amd64.deb`，然后从应用菜单打开 DeskPet。请在桌面会话中解锁 GNOME Keyring 或 KWallet，以便桌宠保存加密数据。 |
-| macOS | 下载[本版源码](https://github.com/louisjia2008-ux/ai-deskpet/tree/v2026.12.10.1)，按下文的开发步骤构建。 |
+| macOS 预览版（Apple 芯片） | 打开 [macOS 磁盘映像（.dmg）](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-macOS-arm64.dmg)，将 `DeskPet Electron.app` 拖入“应用程序”。此预览版仅使用临时签名，未经 Apple 公证。**在默认安全设置下，Gatekeeper 会拦截从网上下载的应用首次启动。** |
 
 首次启动时，悬浮窗会显示设置卡片。要显示自己的角色，请导入官方 Cubism Core 和你有权使用的模型 ZIP。[首次设置步骤](#首启cubism-core-与模型)
 
@@ -42,13 +42,13 @@ DeskPet Electron **0.1.1** 为 Windows 和 Linux 带来了天蓝玻璃风格的�
 
 | 验收面 | 结果 |
 |---|---|
-| macOS Console 与透明 overlay 首启、本地协议、Core/模型缺失状态 | 开发 Mac 上 PASS |
+| macOS 27.2.1（Apple 芯片） | 只读挂载 DMG，将应用复制到独立的“应用程序”目录后卸载镜像。安装副本的代码签名哈希和应用资源归档哈希均与包内文件一致。安装副本使用独立的用户数据目录和模拟钥匙串启动。控制台和悬浮窗均正常打开，切换为深色主题后退出并重开，两个窗口都保留了主题。 |
 | macOS 导入合法 Core+模型后的渲染、拖动、命中、穿透、动作、多显示器、睡眠唤醒、全屏、DPI/Retina、托盘/快捷键 soak | 本次变更中尚未观察 |
 | Windows Server 2022 x64 | 在全新测试机上运行发布的 .exe，启动安装后的桌宠，使用 Windows DPAPI 保存加密数据。[Windows 验收记录](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48537351705/job/149120089379) |
 | Ubuntu 24.04 amd64 | 通过 APT 安装发布的 .deb，在 X11 虚拟显示（Xvfb）中启动桌宠，使用 GNOME Keyring 保存加密数据。[Linux 验收记录](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48538912938/job/149125575406) |
 | Linux Wayland | 桌面行为尚未验证。 |
 
-两边都打开了控制台和悬浮窗，切换为深色主题，退出并重开桌宠，确认两个窗口都保留了主题。本版尚未验证导入模型后的 Live2D 渲染，也未在 Windows 或 Linux 实体桌面上验证拖动、点击穿透等交互。
+Windows 和 Linux 的测试均打开了控制台和悬浮窗，切换为深色主题，退出并重开桌宠，确认两个窗口都保留了主题。本版尚未验证导入模型后的 Live2D 渲染，也未在 Windows 或 Linux 实体桌面上验证拖动、点击穿透等交互。
 
 ## 环境要求
 

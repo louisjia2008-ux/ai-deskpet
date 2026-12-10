@@ -13,13 +13,13 @@ The Electron edition provides one Live2D companion, a transparent desktop overla
 
 ## Download and install
 
-DeskPet Electron **0.1.1** brings the sky-blue glass console and companion overlay to Windows and Linux. The installers run without a separate Node.js or npm installation. [Release v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/releases/tag/v2026.12.10.1) · [SHA-256 checksums](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/SHA256SUMS.txt)
+DeskPet Electron **0.1.1** brings the sky-blue glass console and companion overlay to macOS, Windows, and Linux. The installers run without a separate Node.js or npm installation. [Release v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/releases/tag/v2026.12.10.1) · [macOS SHA-256](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-macOS-arm64.dmg.sha256) · [Windows and Linux SHA-256](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/SHA256SUMS.txt)
 
 | Platform | Install |
 |---|---|
 | Windows x64 | Download and double-click the [Windows installer (.exe)](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Windows-x64-Setup.exe). The installer is unsigned, so Windows may show an unknown-publisher warning. |
 | Debian / Ubuntu amd64 | Download the [Linux package (.deb)](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Linux-amd64.deb). In the download directory, run `sudo apt install ./DeskPet-0.1.1-Linux-amd64.deb`, then open DeskPet from the applications menu. Unlock GNOME Keyring or KWallet in your desktop session so DeskPet can save encrypted data. |
-| macOS | Build from the [source for this release](https://github.com/louisjia2008-ux/ai-deskpet/tree/v2026.12.10.1) using the development instructions below. |
+| macOS preview (Apple silicon) | Open the [macOS disk image (.dmg)](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-macOS-arm64.dmg) and drag `DeskPet Electron.app` into Applications. This preview is ad hoc signed and has not been notarized by Apple. **With the default macOS security settings, Gatekeeper blocks the first launch of the downloaded app.** |
 
 On first launch, the overlay shows a setup card. To display your character, import the official Cubism Core and a model ZIP you have permission to use. [First-launch guide](#first-launch-cubism-core-and-model)
 
@@ -42,13 +42,13 @@ The application reports each platform capability as `available`, `degraded`, or 
 
 | Acceptance surface | Result |
 |---|---|
-| macOS console and transparent overlay first launch, local protocol, missing-Core/model state | PASS on the development Mac |
+| macOS 27.2.1 (Apple silicon) | Mounted the DMG read-only, copied the app into an isolated Applications directory, and ejected the image. The installed app matched the packaged code signature and application archive. Using a separate profile and a mock Keychain, the installed app opened both windows and retained the dark theme in each after quitting and relaunching. |
 | macOS rendering with an imported legal Core and model, drag, model hit testing, click-through, motion, multi-display, sleep/wake, fullscreen, DPI/Retina, tray/hotkey soak | NOT OBSERVED in this Electron change |
 | Windows Server 2022 x64 | Installed the released .exe on a fresh runner and launched the installed app using Windows DPAPI for secure storage. [Windows test run](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48537351705/job/149120089379) |
 | Ubuntu 24.04 amd64 | Installed the released .deb with APT and launched the installed app on X11 (Xvfb) with GNOME Keyring. [Linux test run](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48538912938/job/149125575406) |
 | Linux Wayland | Desktop behavior remains unverified. |
 
-Both installer tests opened the console and the overlay, selected the dark theme, quit DeskPet, and verified that both windows kept the theme after relaunch. Live2D rendering with an imported model and interaction on physical Windows and Linux desktops remain untested in this release.
+The Windows and Linux installer tests opened the console and the overlay, selected the dark theme, quit DeskPet, and verified that both windows kept the theme after relaunch. Live2D rendering with an imported model and interaction on physical Windows and Linux desktops remain untested in this release.
 
 ## Requirements
 
