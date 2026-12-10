@@ -14,7 +14,7 @@ export const captureBuildIdentity = (project: string) => {
     }
   };
   walk(join(project, 'src'));
-  for (const name of ['package.json', 'package-lock.json', 'forge.config.ts', 'webpack.main.config.ts', 'webpack.renderer.config.ts', 'webpack.rules.ts', 'webpack.build-identity.ts', 'tsconfig.json']) {
+  for (const name of ['package.json', 'package-lock.json', 'forge.config.ts', 'webpack.main.config.ts', 'webpack.renderer.config.ts', 'webpack.rules.ts', 'webpack.build-identity.ts', 'webpack.licenses.ts', 'tsconfig.json']) {
     if (statSync(join(project, name)).isFile()) names.push(name);
   }
   const sources = [...new Set(names)].sort().map((name) => ({ name, sha256: createHash('sha256').update(readFileSync(join(project, name))).digest('hex') }));

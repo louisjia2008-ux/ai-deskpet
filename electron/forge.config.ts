@@ -35,6 +35,9 @@ const config: ForgeConfig = {
     prePackage: async (_config, platform, arch) => {
       if (platform === 'darwin') execFileSync(process.execPath, [join(__dirname, 'scripts/build-timer-notifications.mjs'), arch], { stdio: 'inherit' });
     },
+    packageAfterCopy: async (_config, buildPath) => {
+      execFileSync(process.execPath, [join(__dirname, 'scripts/package-licenses.mjs'), buildPath], { stdio: 'inherit' });
+    },
     postPackage: async (_config, result) => {
       if (result.platform !== 'darwin') return;
       if (!result.outputPaths.length) throw new Error('No macOS package was produced.');
