@@ -11,6 +11,18 @@ Electron 版包含单一 Live2D 伙伴、透明桌面悬浮层、托盘、Compan
 
 Electron 控制台的 **Minecraft 陪玩** 使用 Core 引擎。可让机器人连接 Java 版服务器，也可启动带 DeskPet 法杖 Mod 的本地专用服。使用方法见 [Minecraft 陪玩指南](electron/docs/MINECRAFT_COMPANION.md)。
 
+## 下载与安装
+
+DeskPet Electron **0.1.1** 为 Windows 和 Linux 带来了天蓝玻璃风格的控制台和桌宠悬浮窗。安装包已包含运行环境，无需另装 Node.js 或 npm。[补丁版 v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/releases/tag/v2026.12.10.1) · [SHA-256 校验值](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/SHA256SUMS.txt)
+
+| 平台 | 安装方法 |
+|---|---|
+| Windows x64 | 下载并双击 [Windows 安装程序（.exe）](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Windows-x64-Setup.exe)。安装程序未签名，Windows 可能提示“未知发布者”。 |
+| Debian / Ubuntu amd64 | 下载 [Linux 安装包（.deb）](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Linux-amd64.deb)，在下载目录运行 `sudo apt install ./DeskPet-0.1.1-Linux-amd64.deb`，然后从应用菜单打开 DeskPet。请在桌面会话中解锁 GNOME Keyring 或 KWallet，以便桌宠保存加密数据。 |
+| macOS | 下载[本版源码](https://github.com/louisjia2008-ux/ai-deskpet/tree/v2026.12.10.1)，按下文的开发步骤构建。 |
+
+首次启动时，悬浮窗会显示设置卡片。要显示自己的角色，请导入官方 Cubism Core 和你有权使用的模型 ZIP。[首次设置步骤](#首启cubism-core-与模型)
+
 ## 状态与支持矩阵
 
 | 能力 | macOS | Windows | Linux X11 | Linux Wayland |
@@ -19,27 +31,28 @@ Electron 控制台的 **Minecraft 陪玩** 使用 Core 引擎。可让机器人�
 | 透明桌宠悬浮层 | 支持 | 支持 | Electron/X11 支持 | 降级，取决于合成器 |
 | 精确定位与始终置顶 | 支持 | 支持 | 支持 | 降级，合成器可能忽略 |
 | 透明区域精确点击穿透 | 支持 | 支持 | 尽力支持 | 降级，不保证逐像素转发 |
-| 托盘、通知、开机启动 | 支持 | 支持 | 取决于桌面环境 | 取决于桌面环境 |
+| 托盘与通知 | 支持 | 支持 | 取决于桌面环境 | 取决于桌面环境 |
+| 在桌宠设置中启用登录时启动 | 支持 | 支持 | 不可用 | 不可用 |
 | 全局快捷键 | 默认 `Option+Space` | 默认 `Ctrl+Alt+P` | 默认 `Ctrl+Alt+P` | 可能需 Portal 授权，行为因桌面而异 |
 | Swift 原生版数据迁移 | 通过 macOS helper 支持 | 不可用 | 不可用 | 不可用 |
 
 应用会把每项平台能力显示为 `available`、`degraded` 或 `unavailable`，并给出真实原因。Electron API 存在不等于桌面环境一定遵守请求。DeskPet 不会自动修改用户的 Wayland/X11 启动参数。
 
-当前真实桌面证据刻意保持窄化：
+### 桌面与安装包验证记录
 
 | 验收面 | 结果 |
 |---|---|
 | macOS Console 与透明 overlay 首启、本地协议、Core/模型缺失状态 | 开发 Mac 上 PASS |
 | macOS 导入合法 Core+模型后的渲染、拖动、命中、穿透、动作、多显示器、睡眠唤醒、全屏、DPI/Retina、托盘/快捷键 soak | 本次变更中尚未观察 |
-| Windows 真实桌面 | 尚未观察 |
-| Linux X11 真实桌面 | 尚未观察 |
-| Linux Wayland 真实桌面 | 尚未观察；自动化能力判定不等于真机观察 |
+| Windows Server 2022 x64 | 在全新测试机上运行发布的 .exe，启动安装后的桌宠，使用 Windows DPAPI 保存加密数据。[Windows 验收记录](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48537351705/job/149120089379) |
+| Ubuntu 24.04 amd64 | 通过 APT 安装发布的 .deb，在 X11 虚拟显示（Xvfb）中启动桌宠，使用 GNOME Keyring 保存加密数据。[Linux 验收记录](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48538912938/job/149125575406) |
+| Linux Wayland | 桌面行为尚未验证。 |
 
-编译、E2E 冒烟或截图都不能替代未观察平台上的真实桌面 Live2D 验收。
+两边都打开了控制台和悬浮窗，切换为深色主题，退出并重开桌宠，确认两个窗口都保留了主题。本版尚未验证导入模型后的 Live2D 渲染，也未在 Windows 或 Linux 实体桌面上验证拖动、点击穿透等交互。
 
 ## 环境要求
 
-Electron 版需要 Node.js 22+、npm 10+ 和当前 Electron 支持的 macOS/Windows/Linux。macOS 构建迁移 helper 还需要 Swift 6/Xcode Command Line Tools。用户必须自行从官方 [Live2D Cubism SDK for Web](https://docs.live2d.com/en/cubism-sdk-manual/cubism-sdk-for-web/) 合法取得 Core，并准备有权使用的 Live2D 模型 ZIP。编译和默认 fixture 测试不需要 Provider 密钥。
+从源码构建 Electron 版需要 Node.js 22.13.0 或更高版本、npm 10 或更高版本，以及当前 Electron 支持的 macOS、Windows 或 Linux。macOS 构建迁移 helper 还需要 Swift 6/Xcode Command Line Tools。要渲染 Live2D 角色，请自行从官方 [Live2D Cubism SDK for Web](https://docs.live2d.com/en/cubism-sdk-manual/cubism-sdk-for-web/) 合法取得 Core，并准备有权使用的 Live2D 模型 ZIP。编译和默认 fixture 测试不需要 Provider 密钥。
 
 macOS 原生版需要 macOS 14+、Swift 6 和当前 Xcode Command Line Tools；只有通过 `project.yml` 重生 Xcode 工程时才需 XcodeGen。原生 Live2D 渲染还可选用你合法取得、哈希在 allowlist 内的 Cubism Core，并仅放在本机已忽略路径 `Resources/Live2DRuntime/live2dcubismcore.min.js`；不得提交该专有文件。
 
@@ -61,9 +74,9 @@ npm run test:e2e
 npm run audit:package
 ```
 
-`npm run build` 在 `electron/out/` 下生成未打包应用。E2E 前需先运行它以生成 production webpack bundle。`npm run make` 创建当前平台的未签名预览安装包。GitHub Actions 会构建 macOS ZIP、Windows x64 Squirrel `Setup.exe`、Linux x64 `.deb`，并上传覆盖率、Playwright 报告和仅含脱敏 fixture 的失败证据。
+`npm run build` 在 `electron/out/` 下生成打包后的应用。先运行它生成生产版 webpack 文件，再运行 E2E 测试。`npm run make` 创建当前平台的分发包。
 
-CI 只上传 artifact，不创建 GitHub Release。这些安装包是未签名预览版；Apple notarization 和 Windows Authenticode 是独立发布门槛。
+[预览构建流程](.github/workflows/electron-preview.yml)将开发版和测试报告上传到 GitHub Actions。本次 Releases 中的 Windows 和 Linux 安装包由[补丁版安装包工作流](https://github.com/louisjia2008-ux/ai-deskpet/blob/v2026.12.10.1/.github/workflows/desktop-installers.yml)构建并验证。
 
 ## 首启：Cubism Core 与模型
 
@@ -180,4 +193,4 @@ ThirdParty/       现有第三方来源与 Live2D 通知
 
 AIRI 派生 Live2D 算法保留固定来源 `moeru-ai/airi@00c6867b7fd8064938de1805814578db8273dafe`、版权通知和 `ThirdParty/` 下 MIT 文本。
 
-两套实现的已跟踪源码和 Electron 安装包都不包含 Cubism Core 或用户模型。原先的第三方示例角色、带本机路径的 rejected 评审证据和来源未确认的参考视频已从公开源码配置中移除。旧私有 Git 提交仍需经授权历史改写和全引用复扫，之后才能改变仓库可见性。源码公开本身不等于已经满足 Live2D 应用发布、签名、notarization 或商业分发要求。
+两套实现的已跟踪源码和 Electron 安装包都不包含 Cubism Core 或用户模型。原先的第三方示例角色、带本机路径的 rejected 评审证据和来源未确认的参考视频已从公开源码配置中移除。源码公开本身不等于已经满足 Live2D 应用发布、签名、notarization 或商业分发要求。

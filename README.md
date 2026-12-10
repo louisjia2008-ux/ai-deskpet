@@ -11,6 +11,18 @@ DeskPet is a local-first AI desktop companion with two parallel implementations:
 
 The Electron edition provides one Live2D companion, a transparent desktop overlay, tray integration, a Companion Console, chat, AI providers, tasks and focus, memories, relationship state, schedules, an auditable permission-gated agent runtime, and English/Simplified Chinese UI. It uses the separate application ID `com.deskpet.companion.electron` and the separate data directory `DeskPet Electron`, so both editions can be installed together.
 
+## Download and install
+
+DeskPet Electron **0.1.1** brings the sky-blue glass console and companion overlay to Windows and Linux. The installers run without a separate Node.js or npm installation. [Release v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/releases/tag/v2026.12.10.1) · [SHA-256 checksums](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/SHA256SUMS.txt)
+
+| Platform | Install |
+|---|---|
+| Windows x64 | Download and double-click the [Windows installer (.exe)](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Windows-x64-Setup.exe). The installer is unsigned, so Windows may show an unknown-publisher warning. |
+| Debian / Ubuntu amd64 | Download the [Linux package (.deb)](https://github.com/louisjia2008-ux/ai-deskpet/releases/download/v2026.12.10.1/DeskPet-0.1.1-Linux-amd64.deb). In the download directory, run `sudo apt install ./DeskPet-0.1.1-Linux-amd64.deb`, then open DeskPet from the applications menu. Unlock GNOME Keyring or KWallet in your desktop session so DeskPet can save encrypted data. |
+| macOS | Build from the [source for this release](https://github.com/louisjia2008-ux/ai-deskpet/tree/v2026.12.10.1) using the development instructions below. |
+
+On first launch, the overlay shows a setup card. To display your character, import the official Cubism Core and a model ZIP you have permission to use. [First-launch guide](#first-launch-cubism-core-and-model)
+
 ## Status and support matrix
 
 | Capability | macOS | Windows | Linux X11 | Linux Wayland |
@@ -19,33 +31,34 @@ The Electron edition provides one Live2D companion, a transparent desktop overla
 | Transparent companion overlay | Supported | Supported | Supported by Electron/X11 | Degraded; compositor-dependent |
 | Exact placement and always-on-top | Supported | Supported | Supported | Degraded; compositor may ignore requests |
 | Precise transparent click-through | Supported | Supported | Best effort | Degraded; per-pixel forwarding is not guaranteed |
-| Tray, notifications, auto-launch | Supported | Supported | Desktop-environment dependent | Desktop-environment dependent |
+| Tray and notifications | Supported | Supported | Desktop-environment dependent | Desktop-environment dependent |
+| Launch at login from DeskPet settings | Supported | Supported | Unavailable | Unavailable |
 | Global shortcut | `Option+Space` by default | `Ctrl+Alt+P` by default | `Ctrl+Alt+P` by default | Portal authorization or desktop-specific behavior may apply |
 | Native Swift data migration | Supported through the macOS helper | Unavailable | Unavailable | Unavailable |
 
 The application reports each platform capability as `available`, `degraded`, or `unavailable`, with a reason. An Electron API being present is not treated as proof that the desktop environment honors it. DeskPet never changes a user's Wayland/X11 startup configuration automatically.
 
-Current real-desktop evidence is intentionally narrow:
+### Desktop and installer verification
 
 | Acceptance surface | Result |
 |---|---|
 | macOS console and transparent overlay first launch, local protocol, missing-Core/model state | PASS on the development Mac |
 | macOS rendering with an imported legal Core and model, drag, model hit testing, click-through, motion, multi-display, sleep/wake, fullscreen, DPI/Retina, tray/hotkey soak | NOT OBSERVED in this Electron change |
-| Windows real desktop | NOT OBSERVED |
-| Linux X11 real desktop | NOT OBSERVED |
-| Linux Wayland real desktop | NOT OBSERVED; capability logic is automated, not a substitute for observation |
+| Windows Server 2022 x64 | Installed the released .exe on a fresh runner and launched the installed app using Windows DPAPI for secure storage. [Windows test run](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48537351705/job/149120089379) |
+| Ubuntu 24.04 amd64 | Installed the released .deb with APT and launched the installed app on X11 (Xvfb) with GNOME Keyring. [Linux test run](https://github.com/louisjia2008-ux/ai-deskpet/actions/runs/48538912938/job/149125575406) |
+| Linux Wayland | Desktop behavior remains unverified. |
 
-Compilation, E2E smoke tests, or screenshots must not be interpreted as real-desktop Live2D acceptance on an unobserved platform.
+Both installer tests opened the console and the overlay, selected the dark theme, quit DeskPet, and verified that both windows kept the theme after relaunch. Live2D rendering with an imported model and interaction on physical Windows and Linux desktops remain untested in this release.
 
 ## Requirements
 
 ### Electron edition
 
-- Node.js 22 or newer and npm 10 or newer
+- For source builds, Node.js 22.13.0 or newer and npm 10 or newer
 - macOS, Windows, or Linux supported by the pinned Electron release
 - On macOS, Swift 6/Xcode command-line tools are needed to build the migration helper
-- A legally obtained `live2dcubismcore.min.js` from the official [Live2D Cubism SDK for Web](https://docs.live2d.com/en/cubism-sdk-manual/cubism-sdk-for-web/)
-- A Live2D model ZIP that you are permitted to use
+- For Live2D rendering, a legally obtained `live2dcubismcore.min.js` from the official [Live2D Cubism SDK for Web](https://docs.live2d.com/en/cubism-sdk-manual/cubism-sdk-for-web/)
+- For Live2D rendering, a model ZIP that you are permitted to use
 
 No provider credential is needed for compilation or the fixture-based default test suite. Network provider features require a user-supplied key or a local provider.
 
@@ -78,14 +91,9 @@ npm run test:e2e
 npm run audit:package
 ```
 
-`npm run build` creates an unpacked application under `electron/out/`. Run it before E2E so the production webpack bundles exist. `npm run make` creates the current platform's unsigned preview installer. The GitHub Actions matrix builds:
+`npm run build` creates a packaged application under `electron/out/`. Run it before E2E so the production webpack bundles exist. `npm run make` creates a distributable for the current platform.
 
-- a macOS ZIP;
-- a Windows x64 Squirrel `Setup.exe`;
-- a Linux x64 `.deb`;
-- coverage, Playwright reports, and sanitized fixture-only failure evidence.
-
-CI uploads artifacts but does not create a GitHub Release. These packages are unsigned previews: Apple notarization and Windows Authenticode are separate release gates. Operating systems may warn or refuse normal launch until appropriate signing is added.
+The [preview workflow](.github/workflows/electron-preview.yml) uploads development builds and test reports to GitHub Actions. The [installer workflow for v2026.12.10.1](https://github.com/louisjia2008-ux/ai-deskpet/blob/v2026.12.10.1/.github/workflows/desktop-installers.yml) built and tested the Windows and Linux packages published under Releases.
 
 ## First launch: Cubism Core and model
 
@@ -231,8 +239,6 @@ The AIRI-derived Live2D algorithms retain the pinned origin `moeru-ai/airi@00c68
 Neither edition's tracked source nor generated Electron installers contain
 Cubism Core or user models. A former third-party demo character, rejected
 machine-local review evidence, and an unverified reference video were removed
-from the public source profile. Older private Git commits still require an
-authorized history rewrite and all-ref rescan before repository visibility can
-change. Public source availability does not by itself satisfy Live2D's
+from the public source profile. Public source availability does not by itself satisfy Live2D's
 application publication, signing, notarization, or commercial-distribution
 requirements.
