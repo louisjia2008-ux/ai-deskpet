@@ -10,8 +10,8 @@ async function installedExecutable(requested: string): Promise<string> {
   const executable = await realpath(requested);
   expect((await stat(executable)).isFile()).toBe(true);
   if (process.platform === 'linux') {
-    const files = execFileSync('dpkg-query', ['-L', 'deskpet-electron'], { encoding: 'utf8' }).split('\n');
-    expect(files, 'The installed deskpet-electron Debian package must own this executable.').toContain(executable);
+    const owner = execFileSync('dpkg-query', ['-S', executable], { encoding: 'utf8' }).trim();
+    expect(owner, 'The installed deskpet-electron Debian package must own this executable.').toBe(`deskpet-electron: ${executable}`);
   } else if (process.platform === 'win32') {
     expect(basename(executable).toLowerCase()).toBe('deskpet-electron.exe');
     expect(basename(dirname(executable)), 'Pass the application inside the installed Squirrel version directory.').toMatch(/^app-\d/i);
