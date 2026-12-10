@@ -57,12 +57,16 @@ jobs:
         run: npm ci --no-fund --no-audit
       - name: Prepare the pinned Electron test runtime
         run: node node_modules/electron/install.js
-      - name: Check types
-        run: npm run typecheck
-      - name: Test the console and overlay
-        run: npm test -- src/renderer/console src/renderer/overlay
       - name: Build the distribution installer
         run: npm run make
+      - name: Save Gradle dependency diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-diagnostics-${{ matrix.platform }}
+          path: minecraft-mod/build/reports/dependency-verification/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify packaged resources
         run: npm run audit:package
       - name: Check bundled Minecraft runtime
@@ -74,6 +78,10 @@ jobs:
       - name: Install Debian package and test installed application
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' dbus-run-session -- bash scripts/install-release-linux.sh
+      - name: Check types
+        run: npm run typecheck
+      - name: Test the console and overlay
+        run: npm test -- src/renderer/console src/renderer/overlay
       - name: Save the verified installer
         uses: actions/upload-artifact@v4
         with:
