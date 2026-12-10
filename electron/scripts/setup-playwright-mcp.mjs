@@ -13,7 +13,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'playwright-mcp
 delete process.env.PLAYWRIGHT_BROWSERS_PATH;
 const check = process.argv.includes('--check');
 if (!check) {
-  const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--prefix', root, '--ignore-scripts', '--no-audit', '--no-fund'], { stdio: 'inherit', shell: false });
+  // npm run supplies the actual CLI entry point, including on Windows where
+  // npm.cmd cannot be executed without a shell. Keep paths as separate arguments.
+  const npmCli = process.env.npm_execpath ?? (process.platform === 'win32'
+    ? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js') : undefined);
+  const installArgs = ['ci', '--prefix', root, '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'];
+  const result = npmCli
+    ? spawnSync(process.execPath, [npmCli, ...installArgs], { stdio: 'inherit' })
+    : spawnSync('npm', installArgs, { stdio: 'inherit' });
+  if (result.error) throw result.error;
   if (result.status !== 0) throw new Error('Could not install the pinned Playwright MCP runtime.');
   const browser = spawnSync(process.execPath, [join(root, 'node_modules', 'playwright-core', 'cli.js'), 'install', '--only-shell', 'chromium'], { stdio: 'inherit', shell: false });
   if (browser.status !== 0) throw new Error('Could not install the Playwright headless browser.');

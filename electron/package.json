@@ -1,7 +1,11 @@
 {
   "name": "deskpet-electron",
   "productName": "DeskPet Electron",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "author": {
+    "name": "DeskPet contributors",
+    "email": "louisjia2008-ux@users.noreply.github.com"
+  },
   "description": "A secure, cross-platform Live2D desktop companion that runs beside the native DeskPet app.",
   "license": "MIT",
   "private": true,

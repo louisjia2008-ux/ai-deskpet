@@ -77,7 +77,6 @@ const config: ForgeConfig = {
     new MakerZIP({}, ['darwin']),
     new MakerDeb({
       options: {
-        maintainer: 'DeskPet contributors',
         homepage: 'https://github.com/louisjia2008-ux/ai-deskpet',
       },
     }),

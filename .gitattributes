@@ -1,0 +1,2 @@
+# Package preparation checks these vendored files byte-for-byte against their pinned SHA-256 hashes.
+electron/minecraft-companion-runtime/** text=auto eol=lf

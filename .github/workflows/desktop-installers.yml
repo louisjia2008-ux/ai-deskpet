@@ -1,0 +1,93 @@
+name: Build and test desktop installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/desktop-installers-*']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Install and launch on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x64
+            installer: electron/out/make/squirrel.windows/x64/DeskPet-Electron-Setup.exe
+          - os: ubuntu-24.04
+            platform: linux-amd64
+            installer: electron/out/make/deb/x64/*.deb
+    defaults:
+      run:
+        working-directory: electron
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      npm_config_registry: https://registry.npmjs.org
+      npm_config_replace_registry_host: always
+    steps:
+      - name: Keep checked-out source bytes identical on Windows
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: electron/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Debian packaging and desktop test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg fakeroot xvfb xauth dbus-x11 gnome-keyring libsecret-tools libasound2t64
+      - name: Install locked dependencies
+        run: npm ci --no-fund --no-audit
+      - name: Prepare the pinned Electron test runtime
+        run: node node_modules/electron/install.js
+      - name: Check types
+        run: npm run typecheck
+      - name: Test the console and overlay
+        run: npm test -- src/renderer/console src/renderer/overlay
+      - name: Build the distribution installer
+        run: npm run make
+      - name: Verify packaged resources
+        run: npm run audit:package
+      - name: Check bundled Minecraft runtime
+        run: npm run smoke:minecraft-package
+      - name: Install Squirrel package and test installed application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/install-release-windows.ps1
+      - name: Install Debian package and test installed application
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' dbus-run-session -- bash scripts/install-release-linux.sh
+      - name: Save the verified installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          path: ${{ matrix.installer }}
+          compression-level: 0
+          if-no-files-found: error
+      - name: Save installation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-test-${{ matrix.platform }}
+          path: |
+            electron/out/release-verification/
+            electron/test-results/e2e/
+          if-no-files-found: ignore
+          retention-days: 14
