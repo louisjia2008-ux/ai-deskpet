@@ -89,6 +89,17 @@ describe('paired Telegram execution context', () => {
   });
 });
 
+it('restricts one-time background delegation to the private WeChat owner', () => {
+  const owner = parseChannelContext({ origin: 'wechat', binding: 'b'.repeat(64), sessionId: 's', memories: 'selected' });
+  expect(channelPermitsTool(owner, 'task.delegate')).toBe(true);
+  for (const channel of [DESKTOP_CHANNEL,
+    parseChannelContext({ ...owner, group: { id: 'a'.repeat(32), web: true } }),
+    qqChannel({ bindingId: 'b', senderId: 'owner' }),
+    parseChannelContext({ origin: 'telegram', bindingId: 'b', chatId: 'c', userId: 'u', memoryAllowed: true })]) {
+    expect(channelPermitsTool(channel, 'task.delegate')).toBe(false);
+  }
+});
+
 it('declares notes only in interactive private remote channels', () => {
   const ownerQq = qqChannel({ bindingId: 'b', senderId: 'owner', authorityId: 'a' });
   const groupQq = qqChannel({ bindingId: 'b', senderId: 'group:g', authorityId: 'a' });

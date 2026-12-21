@@ -64,6 +64,8 @@ function matchesExpectState({ kind, expect: expected, target }, actual, hasNatur
   if (kind === 'fill') return replaceable(actual);
   if (kind === 'build' || kind === 'furnish' || kind === 'scaffold') {
     return matchesState(expected, actual) || (replaceable(actual) && REPLACEABLE.has(name(expected)))
+      || (kind === 'scaffold' && expected === 'minecraft:dirt' && target === 'minecraft:air'
+        && actual === 'minecraft:grass_block[snowy=false]')
       || (kind === 'build' && expected === 'minecraft:dirt' && target === 'minecraft:farmland[moisture=0]'
         && id(actual) === 'minecraft:grass_block');
   }

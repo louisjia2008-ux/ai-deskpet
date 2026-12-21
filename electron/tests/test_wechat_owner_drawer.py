@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -44,6 +45,37 @@ class OwnerDrawerStateTest(unittest.TestCase):
         path = self.frame(paint)
         self.assertIsNone(listener.owner_drawer_state(SETTINGS, path))
         self.assertTrue(listener.owner_drawer_shadow(SETTINGS, path))
+
+    def test_partial_shadow_needs_three_settings_in_their_own_rows(self):
+        # Same proportions as the observed open panel. No conversation pixels.
+        def paint(pixels, row):
+            index = row - ROWS.start
+            left = CHAT if index < 32 else GREEN
+            pixels[EDGE - 1, row] = left
+            pixels[EDGE, row] = shade(left) if index < 228 else (42, 56, 49)
+
+        path = self.frame(paint)
+        self.assertIsNone(listener.owner_drawer_state(SETTINGS, path))
+        settings = {**SETTINGS, "ocr": "fixture"}
+
+        def labels(names):
+            return [dict(text=name, x=EDGE + 12, y=180 + center - 7, height=14)
+                    for name, center in zip(names, (192, 241, 273))]
+
+        english = labels(("Search Chat History", "Mute Notifications", "Pin to Top"))
+        chinese = labels(("查找聊天记录", "消息免打扰", "置顶聊天"))
+        for expected, lines in (
+            (True, english), (True, chinese), (False, english[:1]), (False, english[:2]),
+            (False, [*english[:2], {**english[2], "y": english[1]["y"]}]),
+            (False, [{**item, "x": EDGE - 30} for item in english]),
+        ):
+            with self.subTest(lines=lines), patch.object(listener.ui, "recognize", return_value=lines):
+                self.assertIs(listener.owner_drawer_shadow(settings, path), expected)
+
+        plain = self.frame(lambda pixels, row: None)
+        with patch.object(listener.ui, "recognize", return_value=english) as recognize:
+            self.assertFalse(listener.owner_drawer_shadow(settings, plain))
+            recognize.assert_not_called()
 
     def test_open_drawer_with_an_unobscured_divider(self):
         def paint(pixels, row):

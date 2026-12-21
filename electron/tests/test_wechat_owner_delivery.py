@@ -51,7 +51,7 @@ class OwnerDeliveryTest(unittest.TestCase):
         path.chmod(0o600)
 
     def run_delivery(self, request=None, *, revoke=False, uncertain=False, enroll=True, real_lock=False,
-                     preflight_error=None, report_preflight=None):
+                     preflight_error=None, report_preflight=None, open_effect=None):
         if enroll:
             with WeChatState(self.db) as state:
                 self.intake(state).enroll()
@@ -69,7 +69,7 @@ class OwnerDeliveryTest(unittest.TestCase):
         with ExitStack() as stack:
             if not real_lock:
                 stack.enter_context(patch.object(delivery.ui, 'vm_operation', side_effect=lambda *, wait: nullcontext()))
-            stack.enter_context(patch.object(delivery.ui, 'open_target'))
+            stack.enter_context(patch.object(delivery.ui, 'open_target', side_effect=open_effect))
             # Real verify_owner still compares the observed physical fingerprint to owner.json.
             stack.enter_context(patch.object(listener, 'owner_fingerprint', return_value=self.owner['fingerprint']))
             stack.enter_context(patch.object(delivery.ui, 'run_test', side_effect=send))
@@ -154,6 +154,23 @@ class OwnerDeliveryTest(unittest.TestCase):
         self.assertEqual(self.run_delivery(uncertain=True), 'uncertain')
         self.assertEqual(self.run_delivery(), 'uncertain')
         self.assertEqual(len(self.sent), 1)
+
+    def test_owner_send_recovers_a_shifted_window_before_reserving_delivery(self):
+        with patch.object(delivery.ui, 'realign_wechat', return_value=(294, 184)) as realign:
+            self.assertEqual(self.run_delivery(open_effect=[delivery.ui.WindowCaptureError(44), None]), 'sent')
+            self.assertEqual(self.run_delivery(), 'sent')
+            realign.assert_called_once_with(self.settings)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_unrecoverable_geometry_or_changed_window_never_starts_a_send(self):
+        for code, reason in [(44, 'send_window_geometry'), (46, 'send_window_changed')]:
+            with self.subTest(code=code), patch.object(delivery.ui, 'realign_wechat', return_value=None) as realign:
+                reasons = []
+                self.assertEqual(self.run_delivery(open_effect=delivery.ui.WindowCaptureError(code),
+                                                   report_preflight=reasons.append), 'retry')
+                self.assertEqual(realign.call_count, int(code == 44))
+                self.assertEqual(reasons, [reason])
+        self.assertEqual(self.sent, [])
 
     def test_safe_retry_keeps_the_allowlisted_preflight_reason_without_reserving_a_send(self):
         reasons = []

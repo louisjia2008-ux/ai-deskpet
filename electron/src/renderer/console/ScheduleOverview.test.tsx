@@ -3,13 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { TelegramChannelAPI, TelegramChannelStatus } from '../../shared/telegram-channel';
 import type { QqChannelStatus } from '../../shared/qq-channel';
 import type { ChatSession } from '../../shared';
-import type { ChatCronSchedule } from '../../shared/chat-cron';
+import type { ChatCronScheduleView } from '../../shared/chat-cron';
 import type { ChatWorkPanelApi } from '../../shared/chat-work-api';
 import { describeCron, ScheduleOverview } from './ScheduleOverview';
 
 afterEach(cleanup);
-const schedule = { id: 'c1', title: '上海每日早安与穿衣建议', expression: '0 7 * * *', timezone: 'Asia/Shanghai', enabled: true, nextRunAt: '2026-11-04T23:00:00.000Z', instruction: '查天气', allowedCapabilities: ['web.search'], revision: 3, cancelledAt: null } as unknown as ChatCronSchedule;
-const setup = (cron: Record<string, ChatCronSchedule[]>, telegram?: Pick<TelegramChannelAPI, 'setCronDelivery' | 'getState'>) => {
+const schedule = { id: 'c1', title: '上海每日早安与穿衣建议', expression: '0 7 * * *', timezone: 'Asia/Shanghai', enabled: true, nextRunAt: '2026-11-04T23:00:00.000Z', instruction: '查天气', allowedCapabilities: ['web.search'], revision: 3, cancelledAt: null } as unknown as ChatCronScheduleView;
+const setup = (cron: Record<string, ChatCronScheduleView[]>, telegram?: Pick<TelegramChannelAPI, 'setCronDelivery' | 'getState'>) => {
   const api = { listCron: vi.fn(async (id: string) => cron[id] ?? []), pauseCron: vi.fn(async () => undefined), resumeCron: vi.fn(async () => undefined), cancelCron: vi.fn(async () => undefined), onChanged: () => () => undefined } as unknown as ChatWorkPanelApi;
   const sessions = [{ id: 's1', title: '早安' }, { id: 's2', title: '别的对话' }, { id: 's3', title: '已删除', deletedAt: '2026-11-01T00:00:00.000Z' }] as unknown as ChatSession[];
   const open = vi.fn();
@@ -18,7 +18,7 @@ const setup = (cron: Record<string, ChatCronSchedule[]>, telegram?: Pick<Telegra
 };
 
 it('lists schedules made in any conversation, which the old page never showed', async () => {
-  const f = setup({ s1: [schedule], s2: [{ ...schedule, id: 'c2', title: '已取消', cancelledAt: '2026-11-02T00:00:00.000Z' } as ChatCronSchedule] });
+  const f = setup({ s1: [schedule], s2: [{ ...schedule, id: 'c2', title: '已取消', cancelledAt: '2026-11-02T00:00:00.000Z' } as ChatCronScheduleView] });
   expect(await screen.findByRole('heading', { name: '上海每日早安与穿衣建议' })).toBeTruthy();
   // The time zone is named only when it differs from this computer's.
   expect(screen.getByText(/^每天 07:00( · Asia\/Shanghai)?$/u)).toBeTruthy();
@@ -81,3 +81,11 @@ it('offers the bound QQ private chat as a destination and shows a stale grant as
     scheduleId: schedule.id, expectedRevision: schedule.revision, expectedBindingId: 'qq-binding', enabled: true,
   }));
 });
+
+it.each([['retry', '等待重试'], ['sent', '重试后已发送'], ['uncertain', '可能已发送，请查看微信'], ['failed', '未发出']] as const)(
+  'shows the last WeChat result independently of the enabled schedule (%s)', async (status, label) => {
+    const updatedAt = '2026-12-10T23:10:00.000Z';
+    setup({ s1: [{ ...schedule, latestWeChat: { status, updatedAt, firstFailureAt: updatedAt } }] });
+    expect(await screen.findByText(label, { exact: false })).toBeTruthy();
+    expect(screen.getByText('最近一次微信结果')).toBeTruthy();
+  });

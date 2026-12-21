@@ -27,6 +27,7 @@ from wechat_db_channel import DatabaseReader, DatabaseUnavailable
 from wechat_db_guest import digest_group_id
 from wechat_db_intake import DbIntake, DbScope
 from wechat_friend_replies import FriendReplyLane, authorize_friend
+from wechat_login_recovery import LoginRecovery
 from wechat_digest_groups import current_pins as digest_group_pins, digest_group_control
 from wechat_official_digest import official_source_control
 from wechat_friends import (
@@ -470,7 +471,27 @@ def owner_drawer_shadow(settings, path):
                 shadow += 1
     # Glyph edges inside a clipped bubble differ column to column, so those
     # rows prove nothing either way; only unshaded or non-flat rows contradict.
-    return flat * 50 >= len(rows) * 49 and plain * 50 <= len(rows) and shadow * 3 >= len(rows) * 2
+    if flat * 50 < len(rows) * 49 or plain * 50 > len(rows):
+        return False
+    if shadow * 3 >= len(rows) * 2:
+        return True
+    if shadow * 2 < len(rows):
+        return False
+
+    # A tall message can put glyphs under the divider for much of its height.
+    # Confirm the panel by its own three settings rows on this same frame.
+    crop = [edge + 2, y + 160, 234, 130]
+    controls = (
+        ({"searchchathistory", "查找聊天记录"}, 192),
+        ({"mutenotifications", "消息免打扰"}, 241),
+        ({"pintotop", "置顶聊天"}, 273),
+    )
+    labels = [(ui.normalize(line["text"]), line["x"], line["y"] + line["height"] / 2)
+              for line in ui.recognize(settings["ocr"], path, crop)]
+    return all(any(text in expected and edge + 5 <= left <= edge + 32
+                   and abs(center_y - (y + offset)) <= 12
+                   for text, left, center_y in labels)
+               for expected, offset in controls)
 
 
 def owner_profile(settings, path):
@@ -2114,6 +2135,7 @@ def run(state, settings, path, runtime, *, state_path=None):
     friend_lane = FriendReplyLane()
     send_failures = {}
     prune_samples_after = 0.0
+    login = LoginRecovery(settings, log)
     watchdog = None
     if state_path is not None:
         from wechat_app_watchdog import AppWatchdog
@@ -2154,6 +2176,10 @@ def run(state, settings, path, runtime, *, state_path=None):
                     recovered.add(binding)
                 stage = "database_observation"
                 statuses = observe_database(state, settings, path, runtime, groups, bindings, reader)
+                try:
+                    login.observe(statuses)
+                except (ui.TestError, OSError, ValueError, subprocess.SubprocessError):
+                    pass  # Looking at the login dialog must never stop normal work.
                 delay = ACTIVE_POLL
                 desktop_yielded = False
                 for entry, binding in bindings.items():
@@ -2742,7 +2768,7 @@ def main():
         recovery.add_argument("--group", default=LEGACY_GROUP)
     for action in ("run", "status", "pause", "resume", "plist", "channel-status", "reply-models", "recover-window", "db-enroll",
                    "open-viewer", "cloud-authorize", "cloud-bindings", "transcript-read", "transcript-ack", "owner-deliver",
-                   "moments-post", "moments-preview", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
+                   "moments-post", "moments-post-receipt", "moments-preview", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
                    "followup-group-select", "followup-group-read", "self-test", "vm-health", "app-outage-status", "restart-listener",
                    "official-list", "official-read", "friends-moments-read", "list-reply-friends", "reply-friend-roster"):
         actions.add_parser(action)
@@ -2760,6 +2786,11 @@ def main():
     actions.add_parser("group-remove").add_argument("--group", required=True)
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "moments-post-receipt":
+        from wechat_moments import moment_post_receipt
+
+        print(json.dumps({"status": moment_post_receipt(args.state, sys.stdin.buffer.read(257))}))
+        return
     if args.action == 'app-outage-status':
         from wechat_app_watchdog import outage_status
 

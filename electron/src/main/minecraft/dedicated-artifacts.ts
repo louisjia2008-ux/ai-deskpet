@@ -8,11 +8,35 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import serverArtifacts from '../../../../minecraft-mod/scripts/server-artifacts.json';
+import { atomicWriteFile } from '../persistence/atomic-file';
 
 export const DEDICATED_MINECRAFT_VERSION = '1.21.8';
 export const DEDICATED_HOST = '127.0.0.1';
 export const DEDICATED_DATA_DIRECTORY = 'minecraft-dedicated';
+export const DEDICATED_MAP_PORT = 38271;
+export const DEDICATED_MAP_URL = `http://${DEDICATED_HOST}:${DEDICATED_MAP_PORT}`;
+// Official v1.3.8 release, specifically the Fabric build for Minecraft 1.21.8.
+export const DEDICATED_MAP_ARTIFACT = Object.freeze({
+  version: '1.3.8', file: 'squaremap-fabric-mc1.21.8-1.3.8.jar', size: 8_849_492,
+  url: 'https://github.com/jpenilla/squaremap/releases/download/v1.3.8/squaremap-fabric-mc1.21.8-1.3.8.jar',
+  sha256: '3d7c46e83f531c7fc5963839549a39b1b70d3e18150b888a6b4782231fd635cf',
+});
 const run = promisify(execFile);
+
+/** Reapply the managed map boundary before every launch, including existing worlds. */
+export async function prepareDedicatedMapConfiguration(directory: string): Promise<void> {
+  // squaremap Fabric resolves its data directory relative to the game directory,
+  // not Fabric's config directory. Keep all map data local and disable update checks
+  // and remote player-head requests as this world belongs to this computer only.
+  await atomicWriteFile(join(directory, 'squaremap', 'config.yml'), [
+    'config-version: 2', 'settings:', '  update-checker: false',
+    `  web-address: '${DEDICATED_MAP_URL}'`, '  internal-webserver:',
+    '    enabled: true', `    bind: '${DEDICATED_HOST}'`, `    port: ${DEDICATED_MAP_PORT}`,
+    '    flush-json-immediately: true', 'world-settings:', '  default:',
+    '    map:', '      max-render-threads: 1', '      background-render:', '        max-render-threads: 1',
+    '    player-tracker:', '      nameplate:', '        show-head: false', "        heads-url: ''", '',
+  ].join('\n'));
+}
 
 // Eclipse Temurin release assets pinned from the Adoptium feature_releases/21/ga API.
 const JAVA_PACKAGES = {
@@ -224,6 +248,8 @@ export async function prepareDedicatedRuntime(root: string, directory: string, s
     () => ensureDownload(join(directory, 'server.jar'), mojang.url, 'sha1', MOJANG_SERVER_SHA1, operation, MOJANG_SERVER_BYTES, fetchArtifact),
     ...serverArtifacts.filter(artifact => artifact !== mojang)
       .map(artifact => () => ensureDownload(join(directory, artifact.path), artifact.url, 'sha256', artifact.sha256, operation, undefined, fetchArtifact)),
+    () => ensureDownload(join(directory, 'mods', DEDICATED_MAP_ARTIFACT.file), DEDICATED_MAP_ARTIFACT.url,
+      'sha256', DEDICATED_MAP_ARTIFACT.sha256, operation, DEDICATED_MAP_ARTIFACT.size, fetchArtifact),
   ];
   let next = 0;
   const workers = Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, tasks.length) }, async () => {
@@ -246,6 +272,6 @@ export async function prepareDedicatedRuntime(root: string, directory: string, s
     }
   }
   signal.throwIfAborted();
-  return { java: await extractJava(root, archive, signal), modArtifacts: serverArtifacts.filter(entry => entry.path.startsWith('mods/')).map(entry => basename(entry.path)),
+  return { java: await extractJava(root, archive, signal), modArtifacts: [...serverArtifacts.filter(entry => entry.path.startsWith('mods/')).map(entry => basename(entry.path)), DEDICATED_MAP_ARTIFACT.file],
     libraries: serverArtifacts.filter(entry => entry.path.startsWith('fabric-libraries/')).map(entry => entry.path) };
 }

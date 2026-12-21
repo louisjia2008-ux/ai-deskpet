@@ -14,6 +14,7 @@ guidelines.
 | Yarn | 1.21.8+build.1 | [CC0-1.0](https://github.com/FabricMC/yarn) |
 | Polymer | 0.13.8+1.21.8 | [LGPL-3.0-only](https://github.com/Patbox/polymer/tree/0.13.8%2B1.21.8) |
 | SGui | 1.10.2+1.21.8 | [LGPL-3.0](https://github.com/Patbox/sgui/tree/1.10.2%2B1.21.8) |
+| squaremap API (compile only; separate runtime attachment) | 1.3.8 | [MIT at the exact release tag](https://github.com/jpenilla/squaremap/blob/v1.3.8/LICENSE) |
 | Packet Tweaker (via Polymer) | 0.6.0-pre.1+1.21.2-pre3 | [LGPL-3.0](https://github.com/NucleoidMC/packet-tweaker) |
 | ASM | 9.10.1 | [BSD-3-Clause](https://asm.ow2.io/license.html) |
 | Fabric Mixin | 0.17.3+mixin.0.8.7 | [MIT](https://github.com/FabricMC/Mixin/blob/main/LICENSE.txt) |

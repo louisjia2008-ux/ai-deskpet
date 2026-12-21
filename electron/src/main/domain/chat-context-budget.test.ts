@@ -70,11 +70,17 @@ describe('chat request budget and consumption projection', () => {
   });
 
   it('rejects a required tool schema that exceeds the budget without silently hiding tools', () => {
+    // Encoding this unbroken string can take over five seconds under concurrent test load.
     const options = input({ tools: [{ name: 'synthetic.lookup', description: 'schema'.repeat(30000), parameters: { type: 'object' } }] });
     expect(() => prepareChatContext(options)).toThrow(ProviderRequestBudgetError);
     expect(options.tools).toHaveLength(1);
-  });
+  }, 30_000);
 
+  historyBudgetCases();
+  privacyBudgetCases();
+});
+
+function historyBudgetCases() {
   it('prioritizes complete recent history over optional memory and projects only retained sources', () => {
     const recent = [message('recent-user', 'user', 'A recent question.'), message('recent-reply', 'assistant', 'A recent answer.')];
     const baseline = prepareChatContext(input({ history: recent, query: 'remembered fact' }));
@@ -142,7 +148,9 @@ describe('chat request budget and consumption projection', () => {
     history[0]!.content = 'Changed source text';
     expect(prepareChatContext(input({history:[...history,changed],memories:[item]})).projection.historyMessageIds).not.toContain('derived-reply');
   });
+}
 
+function privacyBudgetCases() {
   it('sends only explicitly cloud-allowed memory to remote or undeclared endpoints', () => {
     const restricted = memory('private', 'PRIVATE_SYNTHETIC_MARKER');
     const shared = memory('shared', 'SHARED_SYNTHETIC_MARKER'); shared.contextMetadata!.privacy = 'cloud-allowed';
@@ -189,7 +197,7 @@ describe('chat request budget and consumption projection', () => {
     expect(result[0]?.role).toBe('system');
     expect(JSON.stringify(result)).not.toMatch(/HISTORY_MARKER|MEMORY_MARKER/u);
   });
-});
+}
 
 describe('bounded conversation continuity', () => {
   it('summarizes only authorized overflow, records exact source revisions, and retains the newest raw turn', () => {

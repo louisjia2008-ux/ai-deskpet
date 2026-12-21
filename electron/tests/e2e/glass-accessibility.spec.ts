@@ -2,6 +2,13 @@ import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { contentSecurityPolicy } from '../../src/main/content-security-policy';
+import { createRequire } from 'node:module';
+import { compileFunction } from 'node:vm';
+import ts from 'typescript';
+import { createElement, type ComponentType } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { glassRefractionFilter, glassStyle } from '../../src/renderer/glass';
 
 // Browser-only checks of production CSS. No Electron app, account, provider,
 // personal profile or actual operating-system accessibility preference is used.
@@ -10,13 +17,27 @@ const controlSelectors = ['.sidebar', '.chat-header', '.composer'];
 const selectors = ['.app-shell', ...controlSelectors, ...readingSelectors];
 type Material = 'macos' | 'fallback' | 'unmarked';
 
+// Playwright transforms imported JSX into component-test descriptors. Use the
+// repository's TypeScript JSX compiler for the same SVG markup as the app.
+const definitionsFile = join(__dirname, '../../src/renderer/console/LiquidGlassDefinitions.tsx');
+const definitions = readFile(definitionsFile, 'utf8').then(source => {
+  const { outputText } = ts.transpileModule(source, { compilerOptions: {
+    jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } });
+  const exports = {} as { LiquidGlassDefinitions: ComponentType };
+  compileFunction(outputText, ['exports', 'require'], { filename: definitionsFile })(exports, createRequire(definitionsFile));
+  return renderToStaticMarkup(createElement(exports.LiquidGlassDefinitions));
+});
+
 const loadSurfaces = async (page: Page, theme: string, percent: number, material: Material = 'macos'): Promise<void> => {
   await page.context().setOffline(true);
   await page.setViewportSize({ width: 1280, height: 800 });
-  const css = await Promise.all(['motion.css', 'glass.css', 'console/app.css', 'console/design.css']
+  const css = await Promise.all(['motion.css', 'glass.css', 'console/app.css', 'console/design.css', 'console/sky-glass.css']
     .map(file => readFile(join(__dirname, '../../src/renderer', file), 'utf8')));
+  const inlineGlassStyle = Object.entries(glassStyle(percent)).map(([name, value]) => `${name}:${value}`).join(';');
   const marker = material === 'unmarked' ? '' : `data-macos-material="${material === 'macos'}"`;
-  await page.setContent(`<style>${css.join('\n')}</style>
+  const policy = contentSecurityPolicy('deskpet://app/main_window/index.html');
+  await page.setContent(`<meta http-equiv="Content-Security-Policy" content="${policy}"><style>${css.join('\n')}</style>
     <style>
       /* Geometry only: keep production backgrounds, opacity and filters intact. */
       #synthetic-desktop { position: fixed; inset: 0; z-index: 0; background: black; forced-color-adjust: none; }
@@ -29,18 +50,22 @@ const loadSurfaces = async (page: Page, theme: string, percent: number, material
       .composer { min-height: 72px; margin-top: 20px; }
       #sample-history { max-height: 120px; overflow-y: auto; }
       .surface-paint-probe { position: absolute; right: 24px; bottom: 16px; width: 12px; height: 12px; pointer-events: none; }
+      #panel-center-probe { top: 47%; left: 58%; width: 8px; height: 8px; }
+      #panel-upper-probe { top: 15%; left: 30%; width: 8px; height: 8px; }
       #sidebar-paint-probe { top: 180px; bottom: auto; }
       #root-paint-probe { position: absolute; right: 48px; bottom: 48px; width: 16px; height: 16px; pointer-events: none; }
       #desktop-control-probe { position: fixed; left: 8px; top: 8px; z-index: 2; width: 16px; height: 16px; pointer-events: none; forced-color-adjust: none; }
     </style>
     <div id="synthetic-desktop"></div><div id="desktop-control-probe"></div>
-    <div class="app-shell" data-theme="${theme}" ${marker} style="--glass-transmission:${percent}%;--glass-filter:${percent === 0 ? 'none' : 'var(--glass-frost)'}">
+    <div class="app-shell" data-theme="${theme}" ${marker} style="${inlineGlassStyle}">
+      ${await definitions}
       <aside class="sidebar"><nav class="primary-navigation"><button class="nav-item"><span data-readable>Conversations</span></button></nav>
         <div id="sidebar-paint-probe" class="surface-paint-probe"></div>
       </aside><main class="content">
         <header class="chat-header"><span data-readable>Conversation navigation</span><div id="header-paint-probe" class="surface-paint-probe"></div></header>
         <section class="settings-panel"><h2 data-readable>Appearance</h2><p data-readable>Reading settings stays calm over a changing desktop.</p>
           <div id="settings-paint-probe" class="surface-paint-probe"></div>
+          <div id="panel-center-probe" class="surface-paint-probe"></div><div id="panel-upper-probe" class="surface-paint-probe"></div>
         </section>
         <div class="reply-bubbles" id="sample-history"><div class="reply-bubble"><p class="chat-markdown" data-readable>Reply text stays readable while the conversation grows.</p>
           <div id="reply-paint-probe" class="surface-paint-probe"></div>
@@ -113,7 +138,8 @@ const surfaceStyles = (page: Page, targets = selectors) => page.evaluate(targets
     const ancestorStyle = window.getComputedStyle(ancestor);
     const layer = rgba(ancestorStyle.backgroundColor);
     paintedBackground = paintedBackground.map((value, channel) => layer[channel]! * layer[3]! / 255 + value * (1 - layer[3]! / 255));
-    if (ancestorStyle.backgroundImage !== 'none') backgroundImages.push(ancestorStyle.backgroundImage);
+    // Forced colors can remove every painted layer but keep the CSS list as “none, none”.
+    if (!/^none(?:,\s*none)*$/u.test(ancestorStyle.backgroundImage)) backgroundImages.push(ancestorStyle.backgroundImage);
   }
   const outline = rgba(style.outlineColor);
   const outlineLight = luminance(outline.slice(0, 3).map((value, channel) => value * outline[3]! / 255 + paintedBackground[channel]! * (1 - outline[3]! / 255)));
@@ -228,10 +254,8 @@ const transmissions = async (page: Page, probes: string[]): Promise<number[]> =>
   expect(controlDelta, 'The exposed black/white control must really change in the rendered screenshot').toBeGreaterThan(250);
   return probes.map((_probe, index) => delta(index) / controlDelta);
 };
-// The window frame (where the sidebar lives) is the most transparent layer; the
-// content sheet over it is sturdier but still follows the level.
-const rootTransmission = async (page: Page): Promise<number> => (await transmissions(page, ['#sidebar-paint-probe']))[0]!;
-const sheetTransmission = async (page: Page): Promise<number> => (await transmissions(page, ['#root-paint-probe']))[0]!;
+// The content runs directly on the window frame. The sidebar is a separate glass pane.
+const rootTransmission = async (page: Page): Promise<number> => (await transmissions(page, ['#root-paint-probe']))[0]!;
 
 /** Count backdrop filters and foreground blur, including generated decoration,
  * instead of treating a constant token as evidence about the real element tree.
@@ -256,8 +280,50 @@ const setTransmission = async (page: Page, percent: number, preview = false): Pr
     const style = (element as HTMLElement).style;
     style.setProperty(input.preview ? '--preview-transmission' : '--glass-transmission', `${input.percent}%`);
     style.setProperty(input.preview ? '--preview-filter' : '--glass-filter', input.percent === 0 ? 'none' : 'var(--glass-frost)');
-  }, { percent, preview });
+    style.setProperty(input.preview ? '--preview-refraction' : '--glass-refraction', input.refraction);
+  }, { percent, preview, refraction: glassRefractionFilter(percent) });
 };
+
+test('the actual refraction filter bends a striped desktop under window controls while foreground type is unfiltered', async ({ page }, info) => {
+  await loadSurfaces(page, 'light', 100);
+  await page.locator('#synthetic-desktop').evaluate(node => {
+    (node as HTMLElement).style.background = 'repeating-linear-gradient(128deg,#18395a 0 27px,#e7ce8c 27px 54px)';
+  });
+  const displacement = page.locator('#deskpet-liquid-refraction feDisplacementMap');
+  const scale = Number(await displacement.getAttribute('scale'));
+  expect(scale).toBeGreaterThan(0);
+  for (const surface of ['.sidebar', '.composer']) {
+    await expect(page.locator(surface)).toHaveCSS('backdrop-filter', /url\(.*deskpet-liquid-refraction/u);
+  }
+  for (const foreground of ['.nav-item span', '.composer textarea']) {
+    await expect(page.locator(foreground)).toBeVisible();
+    await expect(page.locator(foreground)).toHaveCSS('filter', 'none');
+  }
+  const box = (await page.locator('.sidebar').boundingBox())!;
+  const clip = { x: Math.ceil(box.x + 6), y: Math.ceil(box.y + box.height * .4), width: 16, height: 104 };
+  const capture = async (amount: number) => {
+    await displacement.evaluate((node, value) => node.setAttribute('scale', String(value)), amount);
+    await page.evaluate(() => new Promise<void>(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))));
+    return (await page.screenshot({ clip, scale: 'css', animations: 'disabled' })).toString('base64');
+  };
+  const images = [await capture(0), await capture(scale)];
+  const difference = await page.evaluate(async frames => {
+    const pixels = await Promise.all(frames.map(async frame => {
+      const image = new window.Image(); image.src = 'data:image/png;base64,' + frame; await image.decode();
+      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height).data;
+    }));
+    let delta = 0;
+    for (let index = 0; index < pixels[0]!.length; index++) delta += Math.abs(pixels[0]![index]! - pixels[1]![index]!);
+    return delta / (pixels[0]!.length * .75);
+  }, images);
+  await info.attach('edge-pixel-difference', { body: String(difference), contentType: 'text/plain' });
+  expect(difference, 'The displacement must measurably change striped pixels near the pane edge').toBeGreaterThan(.5);
+  await setTransmission(page, 0);
+  await expect(page.locator('.sidebar')).toHaveCSS('backdrop-filter', 'none');
+  await expect(page.locator('.composer')).toHaveCSS('backdrop-filter', 'none');
+});
 
 for (const theme of ['light', 'dark']) {
   test(`macOS ${theme} window progressively transmits its backdrop without fading text`, async ({ page }) => {
@@ -266,13 +332,9 @@ for (const theme of ['light', 'dark']) {
       await loadSurfaces(page, theme, percent);
       await expectReadableText(page);
       if (percent === 0) await expectOpaqueSurfaces(page);
-      samples.push({ percent, alpha: await rootAlpha(page), transmission: await rootTransmission(page), sheet: await sheetTransmission(page) });
+      samples.push({ alpha: await rootAlpha(page), transmission: await rootTransmission(page) });
     }
     const [opaque, middle, clear] = samples;
-    expect(opaque!.sheet).toBeLessThan(0.01);
-    expect(clear!.sheet).toBeGreaterThan(middle!.sheet + 0.1);
-    expect(clear!.sheet).toBeGreaterThan(0.2);
-    expect(clear!.sheet, 'The reading sheet stays sturdier than the frame').toBeLessThan(clear!.transmission - 0.2);
     expect(opaque!.alpha).toBe(255);
     expect(middle!.alpha).toBeLessThan(opaque!.alpha - 40);
     expect(clear!.alpha).toBeLessThan(middle!.alpha - 30);
@@ -280,41 +342,37 @@ for (const theme of ['light', 'dark']) {
     expect(middle!.transmission).toBeGreaterThan(0.25);
     expect(clear!.transmission).toBeGreaterThan(middle!.transmission + 0.20);
     expect(clear!.transmission).toBeGreaterThan(0.65);
+    await page.getByRole('textbox', { name: 'Draft message' }).fill('Still writing on glass.');
+    await expect(page.getByRole('textbox', { name: 'Draft message' })).toHaveValue('Still writing on glass.');
   });
 
-  test(`${theme} reading panels resist backdrop changes more than navigation at 55 and 100`, async ({ page }, testInfo) => {
-    const samples: { percent: number; alpha: { selector: string; alpha: number }[]; transmission: number[] }[] = [];
-    for (const percent of [55, 100]) {
+  test(`${theme} glass transmits the desktop across reading panels and keeps their edges out of the interior`, async ({ page }, testInfo) => {
+    const probes = ['#panel-upper-probe', '#panel-center-probe', '#settings-paint-probe', '#reply-paint-probe', '#sidebar-paint-probe'];
+    const samples = [];
+    for (const percent of [0, 55, 100]) {
       await loadSurfaces(page, theme, percent);
       await expectReadableText(page);
-      const styles = await surfaceStyles(page);
-      const reading = styles.filter(style => readingSelectors.includes(style.selector));
-      const navigation = styles.filter(style => ['.sidebar', '.chat-header'].includes(style.selector));
-      for (const panel of reading) {
-        expect(panel.backdrop, `${panel.selector} must use a stable tint instead of its own blur`).toBe('none');
-        for (const control of navigation) {
-          expect(panel.alpha, `${percent}% ${panel.selector} needs a sturdier base than ${control.selector}`).toBeGreaterThan(control.alpha + 30);
-        }
-      }
-      const transmission = await transmissions(page, ['#settings-paint-probe', '#reply-paint-probe', '#sidebar-paint-probe', '#header-paint-probe']);
-      for (const readingResponse of transmission.slice(0, 2)) {
-        // Even at maximum glass, desktop changes should contribute little to a
-        // reading backplate. This broad bound leaves the tint recipe free.
-        expect(readingResponse, `${percent}% reading backplate must absorb most desktop contrast`).toBeLessThan(0.15);
-        for (const controlResponse of transmission.slice(2)) {
-          expect(readingResponse + 0.03, `${percent}% reading pixels must react less to black/white desktop changes than navigation`).toBeLessThan(controlResponse);
-        }
-      }
-      expect((await filterLayers(page)).filter(layer => layer.reading), 'Reading descendants and pseudo-elements must also stay free of backdrop filters and blur').toEqual([]);
-      samples.push({ percent, alpha: styles.map(({ selector, alpha }) => ({ selector, alpha })), transmission });
+      const values = await transmissions(page, probes);
+      samples.push(values);
+      expect((await filterLayers(page)).filter(layer => layer.reading), 'Reading surfaces must stay free of per-card blur').toEqual([]);
+      await testInfo.attach(`paint-${percent}`, { body: JSON.stringify(Object.fromEntries(probes.map((id, i) => [id, values[i]]))), contentType: 'application/json' });
     }
-    await testInfo.attach('material-hierarchy', { body: JSON.stringify({ probes: ['settings', 'reply', 'sidebar', 'header'], samples }, null, 2), contentType: 'application/json' });
+    for (const [index, probe] of probes.entries()) {
+      const [solid, medium, clear] = samples.map(sample => sample[index]!);
+      expect(solid, `${probe} at zero transparency`).toBeLessThan(0.01);
+      expect(medium, `${probe} at the midpoint`).toBeGreaterThan(solid! + .05);
+      expect(clear, `${probe} must follow the slider and transmit a significant part of the desktop`).toBeGreaterThan(Math.max(.4, medium! + .14));
+    }
+    // A gradient painted underneath the entire padding box washes out two corners
+    // even though its declared purpose is a border. Compare actual interior pixels.
+    const panel = samples[2]!.slice(0, 3);
+    expect(Math.max(...panel) - Math.min(...panel), 'Glass edges must stay near the perimeter').toBeLessThan(.22);
   });
 
   test(`${theme} growing the reply history keeps blur confined to a fixed set of controls`, async ({ page }, testInfo) => {
     await loadSurfaces(page, theme, 100);
     const before = await filterLayers(page);
-    // The window blur is the native material; page-level blur belongs only to floating menus and dialogs.
+    // The native window and stationary controls own the blur. Reading more replies must not add filters.
     expect(before.filter(layer => layer.reading)).toEqual([]);
     await page.locator('#sample-history').evaluate(history => {
       const reply = history.firstElementChild!;

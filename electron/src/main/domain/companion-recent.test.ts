@@ -62,6 +62,8 @@ async function fixture() {
     await service.note(source, session.id, [message.id]);
     return session;
   };
+  // These tests cover what the model writes: the owner has turned model summaries on.
+  await service.setModelSummary(true);
   return { repo, service, file, vault, note, requests, now: () => now, advance: (ms: number) => { now += ms; },
     remote: () => { local = false; }, intercept: (fn: () => Promise<void>) => { beforeSend = fn; } };
 }
@@ -86,6 +88,24 @@ it('keeps a bounded encrypted owner summary, with whole-window expiry and a dura
   await f.service.tick();
   expect(f.service.status().text).toBe('');
   expect(f.repo.read('companionRecent').entries).toEqual([]);
+});
+
+it('asks no model for the summary unless the owner turned it on, and keeps excerpts of their words instead', async () => {
+  const f = await fixture();
+  await f.service.setModelSummary(false);
+  expect(f.service.status().modelSummary).toBe(false);
+  await f.note('desktop', exam);
+  await f.service.tick();
+  expect(f.requests).toHaveLength(0);
+  expect(f.service.status().text).toContain(exam);
+  // A fresh profile starts with it off.
+  expect(createDefaultState().companionRecent.modelSummary).toBe(false);
+  await f.service.clear();
+  await f.service.setModelSummary(true);
+  f.advance(2);
+  await f.note('desktop', '下周去北京出差');
+  await f.service.tick();
+  expect(f.requests).toHaveLength(1);
 });
 
 it('omits local-only data on cloud requests, including replies derived from a revoked summary', async () => {

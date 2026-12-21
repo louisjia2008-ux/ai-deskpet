@@ -74,6 +74,7 @@ final class WandMenu extends SimpleGui {
                 renderStatus();
                 title("施工中");
             }
+            godEntries();
             return;
         }
         PlanCompiler.Result result = selection.result;
@@ -156,6 +157,16 @@ final class WandMenu extends SimpleGui {
         item(53, Items.RED_CONCRETE, "取消", List.of(), () -> {
             selection.invalidate();
             selection.close();
+        });
+        godEntries();
+    }
+
+    private void godEntries() {
+        if (!dev.deskpet.minecraft.god.GodWorldService.isOwner(selection.owner)) return;
+        item(0, Items.GRASS_BLOCK, "上帝", List.of(), () -> new dev.deskpet.minecraft.god.GodMenu(selection.owner).open());
+        item(1, Items.SPYGLASS, "看她", List.of(), () -> {
+            try { close(); dev.deskpet.minecraft.god.GodWorldService.switchIdentity(selection.owner, "watch"); }
+            catch (Exception error) { selection.owner.sendMessage(Text.literal(dev.deskpet.minecraft.god.GodWorldService.human(error)), false); }
         });
     }
 

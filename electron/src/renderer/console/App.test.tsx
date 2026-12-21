@@ -36,9 +36,10 @@ const character: CharacterState = {
 const on = () => () => undefined;
 const api = (locale: ResolvedLocale): DeskPetApi => ({
   companionRecent: {
-    status: vi.fn(async () => ({ text: '', updatedAt: null, localOnly: false, containsLocal: false })),
+    status: vi.fn(async () => ({ text: '', updatedAt: null, localOnly: false, containsLocal: false, modelSummary: false })),
     clear: vi.fn(),
     setLocalOnly: vi.fn(),
+    setModelSummary: vi.fn(),
     onChanged: () => () => undefined,
   },
   autoMemory: { status: vi.fn(async () => ({ enabled: true })), configure: vi.fn(async () => ({ enabled: true })) },

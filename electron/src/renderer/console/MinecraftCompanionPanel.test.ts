@@ -74,6 +74,44 @@ describe('MinecraftCompanionPanel', () => {
     await waitFor(() => expect(api.start).toHaveBeenCalledWith({ name: 'gatherMaterials', parameters: { chest: { x: 12, y: 65, z: -3 }, requirements: [{ key: 'cobblestone', count: 4 }] } }));
   });
 
+  it('shows the real managed server and offers handoff only on the mod body', async () => {
+    const local = { ...ready(), config: { host: '127.0.0.1', port: 25891, username: 'Companion', auth: 'offline' as const, version: '1.21.8' } };
+    const { api } = install(local);
+    Object.defineProperty(window.deskpet, 'minecraftDedicated', { configurable: true, value: {
+      getState: async () => ({ status: 'running', port: 25891, versions: { minecraft: '1.21.8' }, botName: 'Companion', ownerName: 'Owner', settings: { herBody: 'mod' } }),
+      onChanged: () => () => undefined,
+    } });
+    render(createElement(MinecraftCompanionPanel, { locale: 'zh-CN' }));
+    expect(await screen.findByText('localhost:25891')).toBeVisible();
+    expect(screen.getByText('橡木原木').parentElement).toHaveTextContent('× 2');
+    expect(screen.queryByRole('button', { name: '连接机器人' })).toBeNull();
+    api.start.mockResolvedValue(local);
+    const submit = screen.getByRole('button', { name: '开始基础任务' });
+    fireEvent.change(screen.getByLabelText('任务'), { target: { value: 'scoutDimension' } });
+    fireEvent.change(screen.getByLabelText('目的地'), { target: { value: 'the_end' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ name: 'scoutDimension', parameters: { dimension: 'the_end' } }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('任务'), { target: { value: 'collectionStation' } });
+    expect(screen.queryByLabelText('X')).toBeNull();
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ name: 'collectionStation', parameters: { chest: 'near_home' } }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('建造位置'), { target: { value: 'manual' } });
+    fireEvent.change(screen.getByLabelText('X'), { target: { value: '-12' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ name: 'collectionStation', parameters: { chest: { x: -12, y: 64, z: 0 } } }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('任务'), { target: { value: 'autoSmelter' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ name: 'autoSmelter', parameters: { chest: { x: -12, y: 64, z: 0 } } }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('任务'), { target: { value: 'giveOwner' } });
+    fireEvent.change(screen.getByLabelText('物资'), { target: { value: 'planks' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始基础任务' }));
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith({ name: 'giveOwner', parameters: { key: 'planks', count: 4 } }));
+  });
+
   it('keeps cancellation independent while connect is pending', async () => {
     const { api } = install();
     const pending = deferred<MinecraftCompanionSnapshot>();

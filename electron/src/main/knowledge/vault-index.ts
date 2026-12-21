@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
 import { lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
@@ -15,6 +15,7 @@ import {
   type KnowledgeEmbeddingModel,
   type KnowledgeEmbeddingStatus,
 } from '../../shared/knowledge-embedding';
+import { inspectVaultRoot, macVolumeUUID, recoverVaultIdentity, vaultGrantSchema, type VaultGrant as Grant, type VolumeIdentifier } from './vault-identity';
 import { KnowledgeIndexScheduler } from './index-scheduler';
 import type { KnowledgeEmbeddings } from './ollama-embedding';
 import { currentFolderPolicy, DEFAULT_WRITE_FOLDER, folderIdentity, folderPolicySchema, isFolderName, isShareable, noteFolder, pathMissing,
@@ -32,10 +33,9 @@ interface Deps {
   directory: string;
   vault: VaultKeyProvider;
   embeddings: KnowledgeEmbeddings;
+  volumeIdentity?: VolumeIdentifier;
   answerLocal?(input: KnowledgeModelInput): Promise<string>;
 }
-const rootSchema = z.object({ id: z.string().uuid(), path: z.string(), dev: z.number(), ino: z.number() }).strict();
-type Grant = z.infer<typeof rootSchema>;
 const embeddingProfileSchema = z.object({
   generation: z.string().uuid(),
   model: z.enum(KNOWLEDGE_EMBEDDING_MODELS),
@@ -49,7 +49,7 @@ const newEmbeddingProfile = (model: KnowledgeEmbeddingModel): EmbeddingProfile =
 });
 const metaSchema = z
   .object({
-    root: rootSchema.nullable(),
+    root: vaultGrantSchema.nullable(),
     indexedNotes: z.number(),
     indexedChunks: z.number(),
     lastIndexedAt: z.string().nullable(),
@@ -59,6 +59,7 @@ const metaSchema = z
     indexFailure: z.object({ consecutive: z.number().int().positive(), at: z.string(), code: z.string().regex(/^knowledge\.[A-Za-z]+$/u) }).strict().optional(),
     folders: folderPolicySchema.optional(),
     diary: diarySyncSchema.optional(),
+    diaryError: z.string().regex(/^knowledge\.[A-Za-z]+$/u).optional(),
   })
   .strict();
 type Meta = z.infer<typeof metaSchema>;
@@ -154,6 +155,7 @@ export class VaultKnowledgeService {
   #folderMutations = 0;
   #folderStorageUncertain = false;
   #loaded = false;
+  #identityBlocked = false;
   readonly #scheduler = new KnowledgeIndexScheduler(this);
   #embeddingCheck: { model: KnowledgeEmbeddingModel; expires: number; pending: Promise<KnowledgeEmbeddingStatus> } | undefined;
   #fullIndex: { signal: AbortSignal; pending: Promise<KnowledgeStatus> } | undefined;
@@ -176,6 +178,25 @@ export class VaultKnowledgeService {
         : persisted;
       this.#loaded = true;
       this.#sync();
+      const grant = this.#meta.root;
+      if (grant) {
+        try {
+          const actual = await inspectVaultRoot(grant.path, this.deps.volumeIdentity ?? macVolumeUUID, true);
+          const changed = grant.dev !== actual.dev || grant.ino !== actual.ino ||
+            grant.birthtimeMs !== undefined && grant.birthtimeMs !== actual.birthtimeMs;
+          this.#identityBlocked = !!grant.volumeUUID && !!actual.volumeUUID && grant.volumeUUID !== actual.volumeUUID;
+          if (changed || this.#identityBlocked || grant.volumeUUID && this.#meta.indexFailure?.code === 'knowledge.rootChanged') {
+            await this.#applyRecovery(grant, actual, false, this.#authority);
+          } else if ((!grant.volumeUUID && actual.volumeUUID) || (!grant.birthtimeMs && actual.birthtimeMs)) {
+            const meta = { ...this.#meta, root: { ...grant, ...actual } };
+            await this.#metaStore.save(meta); this.#meta = meta;
+          }
+        } catch (error) {
+          if (this.#folderStorageUncertain || !['knowledge.rootChanged','knowledge.originalUnverified','knowledge.originalFoldersChanged'].includes(publicError(error))) throw error;
+          this.#identityBlocked = true;
+          await this.#recordIndexFailure('knowledge.rootChanged');
+        }
+      }
     } catch {
       this.#status.lastError = 'knowledge.storageUnavailable';
     }
@@ -190,7 +211,7 @@ export class VaultKnowledgeService {
       retainedInvalidDiaries: this.#meta.diary?.copies.filter(copy => copy.retainedInvalid).length ?? 0,
       consecutiveIndexFailures: this.#meta.indexFailure?.consecutive ?? 0,
       lastIndexFailureAt: this.#meta.indexFailure?.at ?? null,
-      lastError: this.#meta.indexFailure?.code ?? null,
+      lastError: this.#meta.indexFailure?.code ?? this.#meta.diaryError ?? null,
       vaultName: this.#meta.root ? basename(this.#meta.root.path) : null,
       indexedNotes: this.#meta.indexedNotes,
       indexedChunks: this.#meta.indexedChunks,
@@ -273,10 +294,11 @@ export class VaultKnowledgeService {
     if (!this.#loaded || this.#meta.root?.id !== grant.id) throw new Error('knowledge.grantExpired');
     const st = await lstat(grant.path).catch(() => null);
     if (
-      !st?.isDirectory() ||
+      this.#identityBlocked || !st?.isDirectory() ||
       st.isSymbolicLink() ||
       st.dev !== grant.dev ||
       st.ino !== grant.ino ||
+      grant.birthtimeMs !== undefined && grant.birthtimeMs !== st.birthtimeMs ||
       (await realpath(grant.path).catch(() => null)) !== grant.path
     )
       throw new Error('knowledge.rootChanged');
@@ -288,9 +310,13 @@ export class VaultKnowledgeService {
   /** Host-only fence for provider delivery and saved tool results, including after restart. */
   policyToken(): string | null {
     const grant = this.#meta.root;
-    if (!grant || !this.#loaded || this.#folderMutations || this.#folderStorageUncertain) return null;
+    if (!grant || !this.#loaded || this.#identityBlocked || this.#folderMutations || this.#folderStorageUncertain) return null;
     const root = folderIdentity(grant.path, null);
     if (root?.dev !== grant.dev || root.ino !== grant.ino) return null;
+    if (grant.birthtimeMs !== undefined) {
+      try { if (lstatSync(grant.path).birthtimeMs !== grant.birthtimeMs) return null; }
+      catch { return null; }
+    }
     const policy = currentFolderPolicy(this.#meta.folders, grant.id);
     const available = policy.shareable.map(({ name }) => this.#isFolderShareable(policy, grant, name));
     return hash(JSON.stringify([grant.id, policy.revision, available]));
@@ -438,7 +464,7 @@ export class VaultKnowledgeService {
   }
   /** Reconcile through the grant's authority queue. The callback returns null
    * while journal provenance cannot be authenticated, so nothing is removed. */
-  async syncDiaryCopies(current: () => readonly KnowledgeDiaryCopy[] | null): Promise<KnowledgeStatus> {
+  async syncDiaryCopies(current: () => readonly KnowledgeDiaryCopy[] | null, preserveExisting = false): Promise<KnowledgeStatus> {
     const grant = this.#meta.root;
     if (!grant) return this.status();
     const signal = this.#lease.signal;
@@ -457,7 +483,7 @@ export class VaultKnowledgeService {
         const eligible = new Map(entries.map(entry => [entry.date, entry]));
         const reconciled: TrackedDiaryCopy[] = [];
         for (const copy of diary.copies) {
-          if (copy.removed) {
+          if (copy.removed || preserveExisting) {
             reconciled.push(copy);
             continue;
           }
@@ -526,12 +552,31 @@ export class VaultKnowledgeService {
         }
       });
     } catch (error) {
-      if (!signal.aborted) throw new Error(publicError(error, 'knowledge.diarySyncFailed'));
+      if (!signal.aborted) {
+        const code = publicError(error, 'knowledge.diarySyncFailed');
+        await this.#serial(async () => {
+          if (signal.aborted || this.#meta.root?.id !== grant.id) return;
+          if (this.#folderStorageUncertain) { this.#status.lastError = code; return; }
+          if (code === 'knowledge.rootChanged') await this.#recordIndexFailure(code);
+          else await this.#setDiaryError(code);
+        });
+        throw new Error(code);
+      }
     } finally {
       if (!signal.aborted && (removed || added.length > 1)) void this.reindex().catch(() => undefined);
       else if (!signal.aborted && added.length === 1) void this.indexNote(added[0]!, grant.id).catch(() => undefined);
     }
+    if (!signal.aborted && this.#meta.diaryError) await this.#serial(async () => {
+      if (!signal.aborted && this.#meta.root?.id === grant.id && current()) await this.#setDiaryError(undefined);
+    });
     return this.status();
+  }
+  async #setDiaryError(code: string | undefined): Promise<void> {
+    if (this.#meta.diaryError === code) return;
+    const meta = { ...this.#meta, diaryError: code };
+    await this.#metaStore.save(meta);
+    this.#meta = meta;
+    this.#sync();
   }
   async #ensureDiaryPlacement(grant: Grant, signal: AbortSignal, diary: DiarySyncState): Promise<DiarySyncState> {
     const before = folderIdentity(grant.path, null);
@@ -575,6 +620,7 @@ export class VaultKnowledgeService {
       throw new Error('knowledge.storageUnavailable');
     }
     this.#meta = meta;
+    this.#identityBlocked = false;
     this.#folderStorageUncertain = false;
     this.#status = baseStatus();
     this.#embeddingCheck = undefined;
@@ -586,20 +632,45 @@ export class VaultKnowledgeService {
     }
     return this.status();
   }
+  async #applyRecovery(prior: Grant, actual: Omit<Grant, 'id'>, ownerSelected: boolean, epoch: number): Promise<void> {
+    this.#assertMetadataWritable();
+    const folders = this.#meta.folders;
+    if (!folders || folders.grantId !== prior.id || epoch !== this.#authority || this.#meta.root !== prior) throw Error('knowledge.grantExpired');
+    const recovered = recoverVaultIdentity(prior, actual, folders, this.#meta.diary, ownerSelected);
+    const observed = folderIdentity(actual.path, null);
+    if (!observed || observed.dev !== actual.dev || observed.ino !== actual.ino) throw Error('knowledge.originalUnverified');
+    const meta = { ...this.#meta, ...recovered, indexFailure: undefined, diaryError: undefined };
+    try { await this.#metaStore.save(meta); }
+    catch { this.#folderStorageUncertain = true; throw Error('knowledge.storageUnavailable'); }
+    this.#identityBlocked = false;
+    this.#meta = meta;
+    this.#sync();
+    if (epoch !== this.#authority) throw Error('knowledge.grantExpired');
+  }
   async selectRoot(path: string): Promise<KnowledgeStatus> {
     const epoch = this.#invalidate();
     const status = await this.#mutateFolders(async () => {
-      const info = await lstat(path).catch(() => null);
-      if (!info?.isDirectory() || info.isSymbolicLink()) throw new Error('knowledge.invalidRoot');
-      const canonical = await realpath(path).catch(() => null);
-      if (!canonical) throw new Error('knowledge.rootChanged');
-      // Refuse a replaced picker entry between lstat and realpath.
-      const st = await lstat(canonical).catch(() => null);
-      if (!st?.isDirectory() || st.dev !== info.dev || st.ino !== info.ino) throw new Error('knowledge.rootChanged');
-      if (epoch !== this.#authority) throw new Error('knowledge.grantExpired');
       const prior = this.#meta.root;
-      if (!this.#folderStorageUncertain && prior?.path === canonical && prior.dev === st.dev && prior.ino === st.ino) return this.status();
-      return this.#setRoot({ id: randomUUID(), path: canonical, dev: st.dev, ino: st.ino }, epoch);
+      const volume = this.deps.volumeIdentity ?? macVolumeUUID;
+      const actual = await inspectVaultRoot(path, volume);
+      if (epoch !== this.#authority) throw new Error('knowledge.grantExpired');
+      if (prior) {
+        const old = folderIdentity(prior.path, null);
+        const oldStat = await lstat(prior.path).catch(() => null);
+        const originalUnavailable = this.#identityBlocked || old?.dev !== prior.dev || old.ino !== prior.ino ||
+          prior.birthtimeMs !== undefined && prior.birthtimeMs !== oldStat?.birthtimeMs ||
+          prior.path === actual.path && !!prior.volumeUUID && !!actual.volumeUUID && prior.volumeUUID !== actual.volumeUUID ||
+          this.#meta.indexFailure?.code === 'knowledge.rootChanged';
+        if (originalUnavailable) {
+          // A picker used for recovery cannot implicitly discard a diary ledger,
+          // sharing grants, or the old encrypted index to start a different vault.
+          if (path !== actual.path) throw Error('knowledge.originalUnverified');
+          await this.#applyRecovery(prior, actual, true, epoch);
+          return this.status();
+        }
+        if (!this.#folderStorageUncertain && prior.path === actual.path && prior.dev === actual.dev && prior.ino === actual.ino) return this.status();
+      }
+      return this.#setRoot({ id: randomUUID(), ...actual }, epoch);
     });
     this.#scheduler.refresh();
     return status;
@@ -757,6 +828,17 @@ export class VaultKnowledgeService {
       }
     }
   }
+  async #recordIndexFailure(code: string): Promise<void> {
+    const previous = this.#meta.indexFailure;
+    // Rechecking an unavailable identity is useful when a volume returns. Keep
+    // the first failure stable so the doctor does not raise the same issue anew.
+    const identityFailure = code === 'knowledge.rootChanged';
+    if (identityFailure && previous?.code === code && previous.consecutive === 1) return;
+    const indexFailure = { consecutive: identityFailure ? 1 : (previous?.consecutive ?? 0) + 1,
+      at: identityFailure && previous?.code === code ? previous.at : new Date().toISOString(), code };
+    this.#meta = { ...this.#meta, indexFailure }; this.#sync();
+    await this.#metaStore.save(this.#meta).catch(() => undefined);
+  }
   async #runIndex(grant: Grant, signal: AbortSignal, operation: () => Promise<void>): Promise<KnowledgeStatus> {
     this.#assertMetadataWritable();
     this.#status.indexing = true;
@@ -765,14 +847,7 @@ export class VaultKnowledgeService {
       await this.#ensure(grant, signal);
       await operation();
     } catch (error) {
-      if (!signal.aborted) {
-        const code = publicError(error);
-        const indexFailure = { consecutive: (this.#meta.indexFailure?.consecutive ?? 0) + 1,
-          at: new Date().toISOString(), code };
-        this.#meta = { ...this.#meta, indexFailure };
-        this.#sync();
-        await this.#metaStore.save(this.#meta).catch(() => undefined);
-      }
+      if (!signal.aborted) await this.#recordIndexFailure(publicError(error));
     } finally {
       this.#status.indexing = false;
     }
@@ -790,7 +865,29 @@ export class VaultKnowledgeService {
     }
     await this.#publishIndex(grant, signal, profile, indexedNotes, indexedChunks);
   }
+  async #retryMountedVolume(prior: Grant): Promise<void> {
+    const epoch = this.#authority;
+    await this.#serial(async () => {
+      if (epoch !== this.#authority || this.#meta.root !== prior) return;
+      try {
+        const actual = await inspectVaultRoot(prior.path, this.deps.volumeIdentity ?? macVolumeUUID, true);
+        // A stored UUID must be positively identified even if the mount's old
+        // device number has already come back.
+        if (!prior.volumeUUID || actual.volumeUUID !== prior.volumeUUID) throw Error('knowledge.originalUnverified');
+        await this.#applyRecovery(prior, actual, false, epoch);
+        this.#invalidate();
+      } catch (error) {
+        if (epoch !== this.#authority) return;
+        if (!['knowledge.rootChanged', 'knowledge.originalUnverified', 'knowledge.originalFoldersChanged'].includes(publicError(error))) throw error;
+        this.#identityBlocked = true;
+      }
+    });
+  }
   async reindex(force = false): Promise<KnowledgeStatus> {
+    const prior = this.#meta.root;
+    if (prior?.volumeUUID && (this.#identityBlocked || folderIdentity(prior.path, null)?.dev !== prior.dev)) {
+      await this.#retryMountedVolume(prior);
+    }
     const grant = this.#meta.root;
     if (!grant) throw new Error('knowledge.noVault');
     const signal = this.#lease.signal;

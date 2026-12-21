@@ -75,6 +75,8 @@ export interface AgentRunControls {
   /** Keep low-frequency declarations behind run-local metadata discovery. */
   desktopToolCatalog?: boolean;
   desktopMcpToolAvailable?: (id: string) => boolean;
+  /** Groups the host already described in the prompt, declared from the first turn. */
+  desktopToolGroups?: readonly 'skills'[];
   /** Desktop-only: reserve a bounded, normally approved file delivery phase. */
   fileDelivery?: boolean;
   fileRequest?: { id: string; goal: string; followups?: readonly string[]; path?: string; priorSources?: readonly string[] };
@@ -156,7 +158,7 @@ export class AgentRuntime {
   ): Promise<AgentRunResult> {
     const controller = new AbortController();
     this.#controllers.set(requestedRunId, controller);
-    const catalog = controls.desktopToolCatalog ? new DesktopToolCatalog(controls.desktopMcpToolAvailable) : null;
+    const catalog = controls.desktopToolCatalog ? new DesktopToolCatalog(controls.desktopMcpToolAvailable, controls.desktopToolGroups) : null;
     const messages: ModelTurnMessage[] = [...structuredClone(context), { role: 'user', content: userInput }];
     const file = controls.fileRequest;
     const delivery = controls.fileDelivery ? new FileDelivery(file?.goal ?? userInput, file?.id ?? requestedRunId, file?.path, file?.priorSources) : null;

@@ -332,6 +332,7 @@ it('captures real loopback model wires for cross-channel context, consent, state
   for await (const _event of (await capture()).adapter.streamChat({ model: f.route.model,
     messages: [...desktopIdentity, { role: 'user', content: '我明天要考试' }] })) { void _event; }
   const written = await say(desktop.id, '我明天要考试');
+  await recent.setModelSummary(true); // the owner chose model-written summaries
   await recent.note('desktop', desktop.id, [written.id]);
   await recent.tick();
   expect(recent.status().text).toBe('主人明天要考试');

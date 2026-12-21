@@ -22,16 +22,37 @@ export const minecraftCompanionConfigSchema = z.object({
 });
 
 export const minecraftCompanionMaterialSchema = z.enum(['log', 'planks', 'stick', 'cobblestone']);
-export const minecraftCompanionTaskSchema = z.discriminatedUnion('name', [
+export const minecraftSingleTaskSchema = z.discriminatedUnion('name', [
   z.object({ name: z.literal('gatherLogs'), parameters: z.object({ count: z.number().int().min(1).max(64) }).strict() }).strict(),
   z.object({ name: z.literal('gatherMaterials'), parameters: z.object({
-    chest: coordinate,
+    chest: z.union([coordinate, z.literal('home')]),
     requirements: z.array(z.object({ key: minecraftCompanionMaterialSchema, count: z.number().int().min(1).max(64) }).strict()).min(1).max(8),
   }).strict() }).strict(),
   z.object({ name: z.literal('homestead'), parameters: z.object({ anchor: coordinate.optional(), nearOwner: z.boolean().optional() }).strict() }).strict(),
   z.object({ name: z.literal('farm'), parameters: z.object({ center: coordinate.optional(), plots: z.number().int().min(1).max(16).optional(), bread: z.number().int().min(1).max(16).optional() }).strict() }).strict(),
   /** Walk to the configured owner player; `stay` keeps following and guarding them until cancelled. */
   z.object({ name: z.literal('followOwner'), parameters: z.object({ stay: z.boolean().optional() }).strict() }).strict(),
+  /** Hand the owner player this much of one material (gathered first when she has too little). Mod body only. */
+  z.object({ name: z.literal('giveOwner'), parameters: z.object({ key: minecraftCompanionMaterialSchema, count: z.number().int().min(1).max(64) }).strict() }).strict(),
+]);
+
+// Standalone expeditions and contraptions are explicit orders. Never chain a dimension change into a job in another world.
+export const minecraftStandaloneTaskSchema = z.discriminatedUnion('name', [
+  ...minecraftSingleTaskSchema.options,
+  z.object({ name: z.literal('scoutDimension'), parameters: z.object({
+    dimension: z.enum(['the_nether', 'the_end', 'overworld']),
+  }).strict() }).strict(),
+  z.object({ name: z.literal('autoSmelter'), parameters: z.object({ chest: z.union([coordinate, z.literal('near_home')]) }).strict() }).strict(),
+  z.object({ name: z.literal('collectionStation'), parameters: z.object({ chest: z.union([coordinate, z.literal('near_home')]) }).strict() }).strict(),
+]);
+
+// One approval covers the exact ordered list. No nested lists or open-ended follow before another job.
+export const minecraftCompanionTaskSchema = z.discriminatedUnion('name', [
+  ...minecraftStandaloneTaskSchema.options,
+  z.object({ name: z.literal('sequence'), parameters: z.object({
+    tasks: z.array(minecraftSingleTaskSchema).min(2).max(4).refine(tasks =>
+      !tasks.slice(0, -1).some(task => task.name === 'followOwner' && task.parameters.stay)),
+  }).strict() }).strict(),
 ]);
 
 export type MinecraftCompanionConfig = z.infer<typeof minecraftCompanionConfigSchema>;

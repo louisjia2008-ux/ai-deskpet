@@ -524,6 +524,27 @@ WECHAT_LOGIN_LABELS = frozenset(normalize(label) for label in (
 ))
 
 
+def remembered_login_button(path, geometry, line):
+    """Recognize the centered green entry button of the remembered-account dialog."""
+    x, y, width, height = geometry
+    center_x = line["x"] + line["width"] / 2 - x
+    center_y = line["y"] + line["height"] / 2 - y
+    if not (width * .45 <= center_x <= width * .55 and height * .74 <= center_y <= height * .81):
+        return False
+    with Image.open(path) as source:
+        if x < 0 or y < 0 or x + width > source.width or y + height > source.height:
+            return False
+        pixels = source.convert("RGB")
+        # In the native dialog the button spans 20–80% of its width. Check
+        # both flanks away from the label, then the dialog background outside it.
+        for fraction, color in ((.15, (250, 250, 250)), (.25, (0, 195, 117)),
+                                (.75, (0, 195, 117)), (.85, (250, 250, 250))):
+            for level in (.76, .79):
+                if pixels.getpixel((x + int(width * fraction), y + int(height * level))) != color:
+                    return False
+    return True
+
+
 def visible_wechat_state(settings, path, window):
     if not window.mapped or snapshot(path) != settings["size"] or active_window_id() != window.xid:
         return "layout_changed"
@@ -532,12 +553,59 @@ def visible_wechat_state(settings, path, window):
     ):
         return "already_open"
     _, _, width, height = window.geometry
-    if width <= 560 and height <= 640 and any(
-        normalize(line["text"]) in WECHAT_LOGIN_LABELS for line in points(settings["ocr"], path, window.geometry)
-    ):
-        return "login_required"
+    if width <= 560 and height <= 640:
+        for line in points(settings["ocr"], path, window.geometry):
+            label = normalize(line["text"])
+            if label in WECHAT_LOGIN_LABELS or (label in {"enterweixin", "进入微信"}
+                                                and remembered_login_button(path, window.geometry, line)):
+                return "login_required"
     return "layout_changed"
 
+
+
+WECHAT_QR_LABELS = frozenset(normalize(label) for label in (
+    "Scan QR Code to Log In", "Scan the QR code to log in", "扫码登录", "请使用微信扫码登录", "使用微信扫描二维码登录",
+))
+
+
+def enter_remembered_account(settings, path):
+    """Press the green entry button of the remembered-account dialog once. Never touches a QR login,
+    Switch Account or any other control. The caller holds vm_operation()."""
+    if settings.get("window_class", "").casefold() != "wechat":
+        return "unavailable"
+    try:
+        desktop = wechat_desktop(tuple(settings["window"]))
+        if desktop is None or not desktop.windows:
+            return "unavailable"
+        window = next((item for item in desktop.windows if item.xid == desktop.active and item.mapped), None)
+        if window is None:
+            return "not_login_screen"
+        left, top, width, height = window.geometry
+        if width > 560 or height > 640 or snapshot(path) != settings["size"] or active_window_id() != window.xid:
+            return "not_login_screen"
+        lines = points(settings["ocr"], path, window.geometry)
+        labels = {normalize(line["text"]) for line in lines}
+        if labels & WECHAT_QR_LABELS:
+            return "qr_required"
+        button = next((line for line in lines if normalize(line["text"]) in {"enterweixin", "进入微信"}
+                       and remembered_login_button(path, window.geometry, line)), None)
+        if button is None:
+            return "not_login_screen"
+        x = int(button["x"] + button["width"] / 2)
+        y = int(button["y"] + button["height"] / 2)
+        if not (left <= x < left + width and top <= y < top + height):
+            return "not_login_screen"
+        result = guest(WECHAT_X11_IDENTITY + f'''
+            export LC_ALL=C
+            if [ "$(xdotool getactivewindow)" != "{int(window.xid)}" ]; then
+                printf changed
+            else
+                xdotool mousemove {x} {y} mousedown 1 sleep 0.12 mouseup 1
+            fi
+        ''')
+        return "not_login_screen" if result == b"changed" else "entered"
+    except (TestError, OSError, ValueError, subprocess.TimeoutExpired):
+        return "unavailable"
 
 def recover_window(settings, path):
     """Inspect or restore the official guest window. The caller holds vm_operation()."""
@@ -626,6 +694,8 @@ CAPTURE_FAILURES = {
     45: "虚拟桌面截图命令执行失败。",
     46: "截图期间，微信主窗口的位置或焦点已改变。",
 }
+# Pixels the main window may drift from its calibrated size and still be put back (seen: 880 -> 878).
+SIZE_DRIFT = 8
 CAPTURE_CODES = {41: "send_window_missing", 42: "send_window_identity", 43: "send_window_geometry",
                  44: "send_window_geometry", 45: "send_capture_failed", 46: "send_window_changed"}
 
@@ -672,8 +742,10 @@ def refocus_wechat(settings):
 def realign_wechat(settings, desktop=None):
     """Move the single verified WeChat window back to its calibrated place.
 
-    The window manager can re-place a re-shown window with a cascade offset. Only the
-    position is restored; a changed size means a changed layout and stays for the owner.
+    The window manager can re-place a re-shown window with a cascade offset, and WeChat can
+    reopen its main window a few pixels off the calibrated size after re-entering an account.
+    Position and such a small size drift are restored; a clearly different size means a
+    changed layout and stays for the owner.
     """
     geometry = tuple(settings["window"])
     desktop = wechat_desktop(geometry) if desktop is None else desktop
@@ -682,15 +754,21 @@ def realign_wechat(settings, desktop=None):
         return None
     window = normal[0]
     x, y, width, height = map(int, geometry)
-    if not window.mapped or window.geometry == geometry or window.geometry[2:] != (width, height):
+    if not window.mapped or window.geometry == geometry:
         return None
-    left, top = window.geometry[:2]
+    left, top, now_width, now_height = window.geometry
+    if abs(now_width - width) > SIZE_DRIFT or abs(now_height - height) > SIZE_DRIFT:
+        return None
+    resize = (f'xdotool windowsize "$window" {width} {height} && sleep 0.3'
+              if (now_width, now_height) != (width, height) else ":")
+    # windowmove --sync waits for a move, so it only runs when the position is off.
+    move = (f'xdotool windowmove --sync "$window" {x} {y}' if (left, top) != (x, y) else ":")
     guest(WECHAT_X11_IDENTITY + f'''
         export LC_ALL=C
         window={int(window.xid)}
         props=$(wechat_window_props "$window") && wechat_normal_window "$props" || exit 1
-        [ "$(wechat_window_geometry "$window")" = '{left} {top} {width} {height} IsViewable' ] || exit 1
-        xdotool windowmove --sync "$window" {x} {y} windowactivate --sync "$window"
+        [ "$(wechat_window_geometry "$window")" = '{left} {top} {now_width} {now_height} IsViewable' ] || exit 1
+        {resize} && {move} && xdotool windowactivate --sync "$window"
         [ "$(wechat_window_geometry "$window")" = '{x} {y} {width} {height} IsViewable' ] || exit 1
     ''')
     return left, top

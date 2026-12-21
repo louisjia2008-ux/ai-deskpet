@@ -36,6 +36,8 @@ public final class DeskPetMod implements ModInitializer {
         if (!rawTestItem) {
             WandInteractions.register();
             PlanService.init();
+            dev.deskpet.minecraft.god.GodWorldService.init();
+            dev.deskpet.minecraft.life.HerLife.init();
         }
     }
 }

@@ -15,13 +15,15 @@ const taskTiming = z.discriminatedUnion('kind', [
 ]);
 const taskSpec = z.object({
   id: wechatOwnerDigest, binding: wechatOwnerDigest, instruction: z.string().min(1).max(290),
-  timing: taskTiming, authority: wechatScheduledTaskAuthoritySchema,
+  timing: taskTiming, authority: wechatScheduledTaskAuthoritySchema, delegated: z.literal(true).optional(),
+  source: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid(), contentSHA256: wechatOwnerDigest }).optional(),
 }).strict();
-const taskOutcome = z.enum(['sent', 'missed', 'interrupted', 'failed', 'authority_changed', 'restored']);
+const taskOutcome = z.enum(['sent', 'missed', 'interrupted', 'failed', 'authority_changed', 'delivery_expired', 'restored']);
 const taskRun = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('running'), id: z.uuid(), deliveryId: wechatOwnerDigest }).strict(),
   z.object({ phase: z.enum(['ready', 'delivering', 'uncertain']), id: z.uuid(), deliveryId: wechatOwnerDigest,
-    text: z.string().min(1).max(1_000) }).strict(),
+    text: z.string().min(1).max(1_000), failure: z.enum(['failed', 'interrupted']).optional(),
+    attempts: z.number().int().min(0).max(6).optional(), nextAttemptAt: date.optional() }).strict(),
 ]);
 
 export const wechatOwnerCommandsSchema = z.object({

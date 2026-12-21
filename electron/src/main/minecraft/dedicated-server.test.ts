@@ -42,6 +42,9 @@ test('requires explicit consent, merges queued settings and honors a persistent 
     const accepted = await server.acceptEula();
     expect(accepted.status).toBe('stopped');
     expect(accepted.settings).toEqual({ enabled: false, memoryGb: 5, allowPlanApproval: false, offlineModelDailyLimit: 0 });
+    expect(() => server.setSettings({ difficulty: 'normal\nenable-rcon=true' as 'normal' })).toThrow();
+    await server.setSettings({ difficulty: 'normal' });
+    await server.setSettings({ memoryGb: 4 });
     const consent = accepted.eulaAcceptedAt;
     expect(consent).not.toBeNull();
     expect(await readFile(join(managed, 'server', 'eula.txt'), 'utf8')).toMatch(/^eula=true$/mu);
@@ -49,6 +52,7 @@ test('requires explicit consent, merges queued settings and honors a persistent 
     reopened = new MinecraftDedicatedServer(options);
     expect((await reopened.start()).status).toBe('stopped');
     expect(reopened.getState().eulaAcceptedAt).toBe(consent);
+    expect(reopened.getState().settings).toMatchObject({ memoryGb: 4, difficulty: 'normal' });
     expect(reopened.getState()).toMatchObject({ ownerName: 'TestOwner', botName: 'TestRobot' });
     await expect(stat(join(managed, 'downloads'))).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {

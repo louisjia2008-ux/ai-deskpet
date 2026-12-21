@@ -34,11 +34,12 @@ export class ChatResponseWriter {
 
   stop(): void { if (this.#timer !== null) clearInterval(this.#timer); this.#timer = null; }
 
-  async finish(status: ChatMessage['status'], errorCode: string | null = null): Promise<ChatMessage> {
+  async finish(status: ChatMessage['status'], errorCode: string | null = null, finalContent?: string): Promise<ChatMessage> {
     this.stop();
     await this.#pending;
-    const content = cleanReplyText(this.#text);
-    const emptyReply = status === 'complete' && !content.trim() && content !== this.#text;
+    const raw = finalContent ?? this.#text;
+    const content = cleanReplyText(raw);
+    const emptyReply = status === 'complete' && !content.trim() && content !== raw;
     return this.chat.updateMessage(this.id, { content, status: this.#failed || emptyReply ? 'failed' : status,
       errorCode: this.#failed ? 'chat.persistenceFailed' : emptyReply ? 'chat.runFailed' : errorCode });
   }

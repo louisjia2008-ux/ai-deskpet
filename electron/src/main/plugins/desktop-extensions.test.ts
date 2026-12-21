@@ -12,7 +12,8 @@ import { SkillToolAccess } from '../tools/skill-tools';
 import type { LocalToolModel } from './mcp-local-turn';
 import { DesktopExtensions } from './desktop-extensions';
 import { mcpEndpoint } from '../../shared/desktop-extensions';
-import { DesktopToolCatalog } from '../runtime/desktop-tool-catalog';
+import { DesktopToolCatalog, savedMethodsPrompt } from '../runtime/desktop-tool-catalog';
+import { z } from 'zod';
 import { ToolRegistry } from '../runtime/tool-registry';
 import { chatMcpApprovalInput, chatMcpAvailable, chatMcpToolAvailable, registerChatMcpTools } from '../tools/chat-mcp-tools';
 
@@ -558,4 +559,42 @@ it('blocks credentials echoed through a tool definition or result before they re
   }
   expect(JSON.stringify(f.host.approve.mock.calls)).not.toContain(token);
   expect(f.host.localModel).not.toHaveBeenCalled();
+});
+
+it('saves a method from her offer enabled, for cloud models only when the conversation was not private, and settles the offer', async () => {
+  const f = await fixture();
+  const offer = async (privateSession: boolean) => {
+    const used = await skillUseTask(f.repo, privateSession ? 'Private work' : 'Public work');
+    await used.complete('SYNTHETIC_RESULT');
+    const id = randomUUID();
+    await f.repo.transaction(state => {
+      if (privateSession) state.chatSessions.find(item => item.id === used.session.id)!.historyPrivacy = 'local-only';
+      state.methodProposals.push({ id, sessionId: used.session.id, assistantMessageId: used.task.assistantMessageId, taskId: used.task.id, skillId: null,
+        reason: 'multi-step', goal: 'Compare sources', status: 'pending', createdAt: new Date().toISOString(), decidedAt: null, savedSkillId: null });
+    });
+    return { id, taskId: used.task.id };
+  };
+  await expect(f.service.saveMethod({ name: 'No offer', text: '# No offer\n## Steps\n1. x', enable: true })).rejects.toThrow('extensions.changed');
+  const open = await offer(false);
+  const saved = (await f.service.saveMethod({ name: 'Compare', text: '# Compare\n## Steps\n1. Read two sources', proposalId: open.id, enable: true, cloud: true, sourceTaskId: open.taskId })).skills[0]!;
+  expect(saved).toMatchObject({ userMethod: true, enabled: true, exposure: 'public' });
+  expect(f.repo.snapshot().methodProposals.find(item => item.id === open.id)).toMatchObject({ status: 'saved', savedSkillId: saved.id });
+  expect(f.service.enabledSkillCatalog().map(item => item.id)).toContain(saved.id);
+  await expect(f.service.saveMethod({ name: 'Again', text: '# Again\n## Steps\n1. other', proposalId: open.id, enable: true })).rejects.toThrow('extensions.changed');
+  const hidden = await offer(true);
+  await expect(f.service.saveMethod({ name: 'Private', text: '# Private\n## Steps\n1. y', proposalId: hidden.id, enable: true, cloud: true })).rejects.toThrow('extensions.privateMethod');
+  const local = (await f.service.saveMethod({ name: 'Private', text: '# Private\n## Steps\n1. y', proposalId: hidden.id, enable: true })).skills.find(item => item.name === 'Private')!;
+  expect(local).toMatchObject({ enabled: true, exposure: 'local-only' });
+});
+
+it('declares the skills tools from the first turn when the host already named the owner methods', () => {
+  const registry = new ToolRegistry();
+  for (const id of ['skills.list', 'skills.read', 'web.read']) registry.register({ id, title: id, capabilityId: id, risk: 'low', sideEffect: false, inputSchema: z.object({}).strict(), execute: async () => ({}) });
+  const plain = new DesktopToolCatalog().describe(registry.describe()).map(tool => tool.id);
+  const named = new DesktopToolCatalog(undefined, ['skills']).describe(registry.describe()).map(tool => tool.id);
+  expect(plain).not.toContain('skills.read');
+  expect(named).toEqual(expect.arrayContaining(['skills.list', 'skills.read', 'web.read']));
+  const prompt = savedMethodsPrompt([{ id: 'a1', name: '财报要点', description: '先看现金流量表' }]);
+  expect(prompt).toContain('- a1: 财报要点 — 先看现金流量表');
+  expect(prompt).toContain('grants no permission');
 });

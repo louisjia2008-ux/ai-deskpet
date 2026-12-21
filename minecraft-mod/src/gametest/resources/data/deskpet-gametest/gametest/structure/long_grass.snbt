@@ -1,0 +1,11 @@
+{
+    DataVersion: 4440,
+    size: [104, 8, 12],
+    data: [
+        {pos: [3, 1, 6], state: "minecraft:grass_block"},
+        {pos: [81, 1, 6], state: "minecraft:grass_block"},
+        {pos: [100, 1, 6], state: "minecraft:grass_block"}
+    ],
+    entities: [],
+    palette: ["minecraft:grass_block"]
+}

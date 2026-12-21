@@ -28,6 +28,9 @@ function selectJavaHome() {
 
 await rm(target, { recursive: true, force: true });
 await mkdir(target, { recursive: true });
+// This directory is an existing extraResource. Keep the attachment's exact MIT
+// and Leaflet BSD notices with packaged builds as well as in the source tree.
+await writeFile(join(target, 'THIRD_PARTY_NOTICES.md'), await readFile(join(electron, '..', 'THIRD_PARTY_NOTICES.md')));
 const javaHome = selectJavaHome();
 if (!javaHome) {
   // A prior candidate JAR must never survive a build without Java 21.

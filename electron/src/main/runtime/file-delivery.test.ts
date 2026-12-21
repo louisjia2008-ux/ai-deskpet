@@ -88,6 +88,16 @@ it('chooses a stable path for an unnamed output without guessing destinations, e
   expect(first.savedPaths).toEqual([]);
 });
 
+it('leaves an unnamed note destination to the linked vault while retaining explicit file goals', () => {
+  for (const text of ['VAULT_SAVE: Please save the fixture Markdown to my notes.', 'Save this report in my notes.',
+    'Export a summary into the notebook', '帮我把总结保存到我的笔记里']) {
+    expect(new FileDelivery(text).required, text).toBe(false);
+  }
+  expect(new FileDelivery('Save reports/result.md to my notes.').paths).toEqual(['reports/result.md']);
+  expect(new FileDelivery('Save the notes as reports/notes.md.').paths).toEqual(['reports/notes.md']);
+  expect(new FileDelivery('Save a Markdown file.').required).toBe(true);
+});
+
 it('counts unique school rows with a date and a citation to a page actually read, including quoted CSV cells', () => {
   const file = new FileDelivery('查三所学校的报名截止日期，保存对比表。', 'turn'), path = file.paths[0]!;
   const page = 'https://example.org/deadlines';

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatCronBinding, ChatCronInput, ChatCronState, ChatCronStore } from '../../shared/chat-cron';
+import type { ChatCronBinding, ChatCronInput, ChatCronRun, ChatCronState, ChatCronStore } from '../../shared/chat-cron';
 import { ChatCronService } from '../domain/chat-cron-service';
 import { ToolRegistry, type ToolContext } from '../runtime/tool-registry';
 import { registerChatCronTools } from './chat-cron-tools';
@@ -107,4 +107,24 @@ describe('host-bound cron tools', () => {
     expect(f.toolContext.assertAuthorized).toHaveBeenCalledTimes(6);
     expect(f.service.list(f.owner.sessionId)[0]).toMatchObject({ enabled: false, instruction: 'New public task', allowedCapabilities: ['time.read'] });
   });
+});
+
+it('explains a WeChat delivery failure using allowlisted facts and keeps private payload identifiers out of the tool result', async () => {
+  const f = fixture();
+  const day = '2026-12-10T23:00:00.000Z', later = '2026-12-10T23:01:00.000Z', expiresAt = '2026-12-11T01:00:00.000Z';
+  const sourceId = randomUUID(), privateBinding = 'f'.repeat(64), contentSHA256 = 'e'.repeat(64);
+  const run: ChatCronRun = { id: randomUUID(), key: 'fixture', scheduleId: randomUUID(), sessionId: f.owner.sessionId, scheduleRevision: 1,
+    createdAt: day, startedAt: day, finishedAt: day, status: 'succeeded', dueAt: day, errorCode: null,
+    wechatDelivery: { binding: privateBinding, sourceId, contentSHA256, locale: 'zh-CN', status: 'retry', attempts: 2, expiresAt,
+      nextAttemptAt: later, updatedAt: day, firstFailureAt: day, firstErrorCode: 'wechat.send_receipt_baseline',
+      lastFailureAt: day, lastErrorCode: 'untrusted fixture diagnostic' } };
+  vi.spyOn(f.service, 'history').mockReturnValue([run]);
+  const result = await f.call('cron.history', {});
+  expect(result).toMatchObject({ runs: [{ wechatDelivery: { status: 'retry', firstFailureAt: day, firstErrorCode: 'wechat.send_receipt_baseline',
+    lastErrorCode: null, lastFailureAt: day, nextAttemptAt: later, attempts: 2, expiresAt } }] });
+  for (const secret of [sourceId, privateBinding, contentSHA256, 'untrusted fixture diagnostic']) expect(JSON.stringify(result)).not.toContain(secret);
+  delete run.wechatDelivery;
+  run.status = 'reserved'; run.wechatBindingWait = { firstAt: day, nextCheckAt: later, expiresAt }; run.errorCode = 'wechat.send_target_unbound';
+  expect(await f.call('cron.history', {})).toMatchObject({ runs: [{ wechatDelivery: { status: 'waiting_for_owner', attempts: 0,
+    firstFailureAt: day, lastErrorCode: 'wechat.send_target_unbound', nextAttemptAt: later, expiresAt } }] });
 });

@@ -1,0 +1,51 @@
+import { count, woolColour } from '../items';
+import type { Inventory } from '../items';
+import { distance } from '../protocol';
+import { returnFromMine } from '../mining';
+import { exhaustedSlope, fieldTripPaused } from '../field';
+import { shelterBed } from '../pastures';
+import { grainMove } from '../granary';
+import type { BrainInput } from './common';
+import { isNight, homePoint, blocked, planContext } from './common';
+export function context(input: BrainInput) {
+  const { obs, memory, now } = input;
+  const inv: Inventory = obs.inventory ?? {};
+  const health = obs.health ?? 20, food = obs.food ?? 20;
+  const home = homePoint(obs, memory);
+  const indoors = !memory.home.repair && !!memory.home.builtAt && !!memory.home.inside && !!obs.at && distance(obs.at, memory.home.inside) < 2;
+  const refuge = memory.home.repair || (!memory.home.builtAt && !!memory.home.origin) ? null : memory.home.inside ?? home;
+  const ctx = planContext(obs, memory, now);
+  const isBlocked = blocked(memory, now);
+  const night = isNight(obs);
+  const farmPaused = fieldTripPaused(memory.farm, obs.time);
+  const movePlot = exhaustedSlope(memory, obs.time.tick);
+  const safety = { obs, memory, now, isBlocked, refuge, home, indoors, night, recentHurt: input.recentHurt ?? null };
+  const back = returnFromMine(memory, obs, isBlocked);
+  const base = memory.explore?.base;
+  const exit = home ?? (obs.at && base && base[1] - obs.at[1] >= 8 && distance(obs.at, base) <= 64 ? base : null);
+  const deep = home && obs.at && obs.sky === false && !obs.surface && home[1] - obs.at[1] >= 12;
+  const rangeHome = home && obs.at ? distance(obs.at, home) : Infinity;
+  const verifyPath = rangeHome > 10 && (rangeHome <= 112 || deep)
+  && Boolean(memory.blocked['home:no_path'] && memory.blocked['home:no_path'].until > now);
+  const escape = exit ? { x: exit[0], y: exit[1], z: exit[2], ...(verifyPath ? { pathFailed: true } : {}) } : {};
+  const needsFood = (food <= 12 || health < 16 && food < 18) && count.food(inv) === 0;
+  const bed = shelterBed(obs, memory);
+  const outside = obs.sky !== false || obs.surface === true;
+  const justHurt = input.recentHurt && now - input.recentHurt.at <= 20_000;
+  const batch = obs.furnaceWork;
+  const ticket = obs.stationWork;
+  const pantry = memory.home.chest;
+  const reserve = pantry && memory.pantry && distance(memory.pantry.at, pantry) === 0 ? memory.pantry.bread : 0;
+  const bread = inv['minecraft:bread'] ?? 0;
+  const nearPantry = pantry && memory.home.builtAt && obs.at && distance(obs.at, pantry) <= 32;
+  const grain = !input.request && !night && !input.ownerFresh ? grainMove(memory, obs, isBlocked) : null;
+  const evening = bed ?? (memory.home.builtAt ? memory.home.inside : undefined);
+  const plan = obs.plan;
+  const here = obs.at;
+  const sheepInReach = !!here && memory.home.builtAt && !bed && !woolColour(inv) && obs.time.timeOfDay < 6000 && !isBlocked('hunt:sheep')
+    && (obs.sightings ?? []).some(seen => seen.type === 'minecraft:sheep' && distance(here, seen.at) <= 40);
+  const bedInHand = Object.keys(inv).some(id => id.endsWith('_bed') && (inv[id] ?? 0) > 0);
+  const needsBed = !bed || memory.home.campBed;
+  return { input, food, obs, memory, now, inv, health, home, indoors, refuge, ctx, isBlocked, night, farmPaused, movePlot, safety, back, base, exit, deep, rangeHome, verifyPath, escape, needsFood, bed, outside, justHurt, batch, ticket, pantry, reserve, bread, nearPantry, grain, evening, plan, here, sheepInReach, bedInHand, needsBed };
+}
+export type Context = ReturnType<typeof context>;

@@ -150,7 +150,9 @@ public final class WandInteractions {
                 if (!selection.isManagement()) selection.showManagement(active);
                 selection.open();
             } else {
-                message(player, "用法杖右键方块设置两个角");
+                if (dev.deskpet.minecraft.god.GodWorldService.isOwner(player)) {
+                    new dev.deskpet.minecraft.god.GodMenu(player).open();
+                } else message(player, "用法杖右键方块设置两个角");
             }
         }
         return ActionResult.SUCCESS;

@@ -51,7 +51,15 @@ export class CompanionRecentService {
     const state = this.repository.snapshot();
     const summary = currentRecent(state, this.#now());
     return { text: summary?.text ?? '', updatedAt: summary?.updatedAt ?? null,
-      localOnly: state.companionRecent.localOnly, containsLocal: summary?.localOnly ?? false };
+      localOnly: state.companionRecent.localOnly, containsLocal: summary?.localOnly ?? false, modelSummary: state.companionRecent.modelSummary };
+  }
+
+  /** Whether her model writes the summary. Off, it is short excerpts of the owner's own words and no model is asked. */
+  async setModelSummary(enabled: boolean): Promise<CompanionRecentStatus> {
+    this.#abort?.abort();
+    await this.repository.transaction(state => { state.companionRecent.modelSummary = enabled; });
+    this.controls.changed();
+    return this.status();
   }
 
   async clear(): Promise<CompanionRecentStatus> {
@@ -175,7 +183,8 @@ export class CompanionRecentService {
     const shareable = state.companionRecent.localOnly ? [] : selected.filter(source => !source.localOnly);
     let generated = '', generatedFull = false;
     try {
-      const binding = await this.controls.capture();
+      // No model unless the owner turned model summaries on: the excerpt fallback below needs none.
+      const binding = state.companionRecent.modelSummary ? await this.controls.capture() : null;
       const destination = binding ? resolveContextDestination({ providerId: binding.provider.id, kind: binding.provider.kind,
         model: binding.model, baseUrl: binding.provider.baseUrl, localExecutionConfirmed: binding.provider.localExecutionConfirmed === true,
         serviceExecution: binding.inspection.executionDestination }) : 'unknown';

@@ -68,7 +68,9 @@ export const extensionInputs = {
   'extensions:read-skill': z.object({ id: z.string().uuid() }).strict(),
   'extensions:update-skill': z.object({ id: z.string().uuid() }).strict(),
   'extensions:set-skill-exposure': z.object({ id: z.string().uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/u), revision: z.number().int().positive(), exposure: z.enum(['local-only', 'public']) }).strict(),
-  'extensions:save-method': z.object({ id: z.string().uuid().optional(), expectedDigest: z.string().regex(/^[a-f0-9]{64}$/u).optional(), expectedRevision: z.number().int().positive().optional(), name: z.string().trim().min(1).max(160), text: z.string().trim().min(1).max(32_000), sourceTaskId: z.string().uuid().optional() }).strict(),
+  'extensions:save-method': z.object({ id: z.string().uuid().optional(), expectedDigest: z.string().regex(/^[a-f0-9]{64}$/u).optional(), expectedRevision: z.number().int().positive().optional(), name: z.string().trim().min(1).max(160), text: z.string().trim().min(1).max(32_000), sourceTaskId: z.string().uuid().optional(),
+    // From her offer in chat: the owner read the whole text in the editor, so it may start enabled, and with `cloud` also for cloud models.
+    proposalId: z.string().uuid().optional(), enable: z.boolean().optional(), cloud: z.boolean().optional() }).strict(),
   'extensions:toggle': z.object({ kind: z.enum(['skill','server']), id: z.string().uuid(), enabled: z.boolean() }).strict(),
   'extensions:remove': z.object({ kind: z.enum(['skill','server']), id: z.string().uuid() }).strict(),
   'extensions:run-skill': z.object({ id: z.string().uuid(), operationId: z.string().uuid(), providerId: z.string().uuid(), model: z.string().trim().min(1).max(240), task: z.string().trim().min(1).max(8000) }).strict(),

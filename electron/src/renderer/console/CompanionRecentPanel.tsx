@@ -33,6 +33,13 @@ export function CompanionRecentPanel({ api, locale }: { api: CompanionRecentAPI;
       const localOnly = event.currentTarget.checked;
       void update(() => api.setLocalOnly(localOnly));
     }} /> {zh ? '仅本地使用摘要' : 'Keep the summary local'}</label>}
+    {value && <label className="check-row"><input type="checkbox" checked={value.modelSummary} disabled={busy} aria-describedby="companion-recent-model-help" onChange={event => {
+      const enabled = event.currentTarget.checked;
+      void update(() => api.setModelSummary(enabled));
+    }} /> {zh ? '用模型写摘要' : 'Write the summary with the model'}</label>}
+    {value && <small id="companion-recent-model-help">{zh
+      ? '开启后，你和她聊过之后，她会在后台用你选的模型把最近 36 小时的事写成一段摘要。关闭时只摘录你说过的原话片段，不调用模型。'
+      : 'When on, after you chat she uses your chosen model in the background to write the last 36 hours into a summary. When off she keeps short excerpts of your own words and no model is asked.'}</small>}
     {value?.containsLocal && !value.localOnly && <small>{zh ? '当前摘要含仅本地内容。' : 'The current summary contains local-only material.'}</small>}
     {error && <p role="alert">{zh ? '暂时无法读取或更新摘要。' : 'The summary could not be loaded or updated.'}</p>}
     {value?.text && <div className="button-row">

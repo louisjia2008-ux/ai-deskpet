@@ -21,24 +21,26 @@
   --fish: light-dark(#d8a45a, #e2b571);
 
   /* Glass materials. */
-  --frame-base: light-dark(#cde5f9, #0e1c33);
+  --frame-base: light-dark(#e5eef8, #0e1c33);
   --sheet-base: light-dark(#f6fafe, #142238);
   --float-base: light-dark(#f8fbff, #17263d);
   --frame-fill: color-mix(in srgb, var(--frame-base) calc(100% - var(--glass-level) * .92), transparent);
   --sheet-fill: color-mix(in srgb, var(--sheet-base) calc(100% - var(--glass-level) * .45), transparent);
   --pane-fill: color-mix(in srgb, light-dark(#f5faff, #1c2e4a) calc(100% - var(--glass-level) * var(--pane-k, .86)), transparent);
   --float-fill: color-mix(in srgb, var(--float-base) calc(100% - var(--glass-level) * .42), transparent);
-  --float-blur: blur(30px) saturate(1.8);
+  --float-blur: blur(24px) saturate(1.45);
+  --glass-frost: blur(10px) saturate(1.45);
   /* Follows the glass setting: off at 0%, so a solid window has no blur at all. */
   --pane-blur: var(--glass-backdrop);
+  --liquid-backdrop: var(--preview-refraction, var(--glass-refraction, var(--pane-blur)));
   --rim-top: light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 22%));
   --rim-edge: light-dark(rgb(255 255 255 / 55%), rgb(170 210 255 / 14%));
   --rim-low: light-dark(rgb(80 140 210 / 14%), rgb(0 0 0 / 35%));
   /* Liquid edge: light catches the top-left and bottom-right of each pane, and
      a soft inner glow makes the glass look thick instead of flat. */
-  --glass-rim: inset 1px 1px 1px var(--rim-top), inset -1px -1px 1px var(--rim-edge), inset 0 0 0 .5px var(--rim-edge), inset 0 0 16px light-dark(rgb(255 255 255 / 38%), rgb(170 210 255 / 6%));
+  --glass-rim: inset 1px 1px 1px var(--rim-top), inset -1px -1px 1px var(--rim-edge), inset 0 0 0 .5px var(--rim-edge), inset 0 0 8px light-dark(rgb(255 255 255 / 8%), rgb(170 210 255 / 4%));
   --edge: linear-gradient(135deg, light-dark(rgb(255 255 255 / 100%), rgb(220 238 255 / 45%)), light-dark(rgb(255 255 255 / 35%), rgb(200 225 255 / 10%)) 30%, light-dark(rgb(255 255 255 / 12%), rgb(200 225 255 / 4%)) 62%, light-dark(rgb(255 255 255 / 80%), rgb(200 225 255 / 28%)));
-  --glass-glint: linear-gradient(170deg, light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 7%)), transparent 42%);
+  --glass-glint: linear-gradient(170deg, light-dark(rgb(255 255 255 / 16%), rgb(255 255 255 / 5%)), transparent 42%);
   --pane-shadow: var(--glass-rim), 0 10px 30px light-dark(rgb(40 100 170 / 14%), rgb(0 0 0 / 40%)), 0 1px 3px light-dark(rgb(40 100 170 / 10%), rgb(0 0 0 / 30%));
   --capsule-fill: color-mix(in srgb, light-dark(#ffffff, #23395a) calc(100% - var(--glass-level) * var(--capsule-k, .82)), transparent);
   --capsule-shadow: var(--glass-rim), 0 2px 8px light-dark(rgb(40 100 170 / 10%), rgb(0 0 0 / 28%));
@@ -47,7 +49,7 @@
   --hairline: light-dark(rgb(60 120 190 / 14%), rgb(160 200 255 / 12%));
   --sheet-raised: var(--capsule-fill);
   --frame-raised: var(--capsule-fill);
-  --reading-fill: color-mix(in srgb, light-dark(#ffffff, #1a2b45) calc(100% - var(--glass-level) * var(--read-k, .74)), transparent);
+  --reading-fill: color-mix(in srgb, light-dark(#ffffff, #1a2b45) calc(100% - var(--glass-level) * var(--read-k, .82)), transparent);
   --control-selection: light-dark(rgb(37 99 184 / 12%), rgb(108 182 245 / 18%));
 
   /* Palette used by the rest of the console. */
@@ -73,14 +75,14 @@
   --frame-fill: var(--frame-base); --sheet-fill: var(--sheet-base);
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  .app-shell { --pane-blur: none; --glass-glint: none; }
+  .app-shell, .app-shell[data-theme] { --pane-blur: none; --liquid-backdrop: none; --glass-glint: none; }
 }
 
 /* The window: sky glass with a faint glow of the model's colours in the corners. */
 .app-shell {
   background:
-    linear-gradient(180deg, color-mix(in srgb, light-dark(#bfdcf6, #15294a) calc(var(--glass-level) * .5), transparent), transparent 70%),
-    radial-gradient(90% 70% at 0% 100%, color-mix(in srgb, var(--blush) calc(var(--glass-level) * .12), transparent), transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, light-dark(#bfdcf6, #15294a) calc(var(--glass-level) * .14), transparent), transparent 70%),
+    radial-gradient(90% 70% at 0% 100%, color-mix(in srgb, var(--blush) calc(var(--glass-level) * .06), transparent), transparent 55%),
     var(--frame-fill);
 }
 /* Content runs edge to edge on the window glass; no second card. */
@@ -179,7 +181,7 @@
 .app-shell .attention-filters button:not(:disabled) { border: 0; border-radius: 99px; padding: 7px 14px; color: var(--text); background: var(--capsule-fill); box-shadow: var(--capsule-shadow); }
 .app-shell .attention-filters button:not(:disabled):hover { background: color-mix(in srgb, var(--capsule-fill), light-dark(#fff, rgb(255 255 255 / 20%)) 40%); }
 .app-shell .attention-filters button[aria-pressed=true]:not(:disabled) { color: var(--bow-deep); background: linear-gradient(180deg, light-dark(rgb(255 255 255 / 70%), rgb(140 195 255 / 20%)), light-dark(rgb(207 229 248 / 85%), rgb(70 130 200 / 22%))); }
-.app-shell :is(.attention-empty, .media-empty, .extension-empty) { border: 1px solid transparent; background: linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; box-shadow: var(--capsule-shadow); }
+.app-shell :is(.attention-empty, .media-empty, .extension-empty) { border: 1px solid var(--rim-edge); background: var(--reading-fill); box-shadow: var(--capsule-shadow); }
 
 /* Focus page: labels sit left of their fields on one grid; the task form wraps instead of squeezing its button. */
 .app-shell .focus-time { margin: 20px 0 28px; font-size: 72px; font-weight: 300; letter-spacing: -1px; }
@@ -202,8 +204,8 @@
 .app-shell .settings-tabs [role=tab] { display: flex; align-items: center; gap: 10px; }
 @media (min-width: 1101px) {
   .app-shell .settings-layout { grid-template-columns: 224px minmax(0, 1fr); gap: 20px; }
-  .app-shell .settings-tabs { position: sticky; top: 0; max-height: calc(100dvh - 150px); overflow-y: auto; padding: 8px; border: 1px solid transparent; border-radius: 18px;
-    background: var(--glass-glint) padding-box, linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; box-shadow: var(--capsule-shadow); }
+  .app-shell .settings-tabs { position: sticky; top: 0; max-height: calc(100dvh - 150px); overflow-y: auto; padding: 8px; border: 1px solid var(--rim-edge); border-radius: 18px;
+    background: var(--glass-glint), var(--reading-fill); box-shadow: var(--capsule-shadow); }
   .app-shell .settings-tab-heading { display: none; }
   .app-shell .settings-tab-group { gap: 1px; }
   .app-shell .settings-tab-group + .settings-tab-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); }
@@ -215,12 +217,21 @@
   .settings-tab-icon { width: 18px; height: 18px; flex-basis: 18px; border-radius: 5px; font-size: 12px; }
 }
 
-/* Big glass surfaces get the gradient edge as a 1px border. */
-.app-shell .sidebar { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--pane-fill), var(--pane-fill)) padding-box, var(--edge) border-box; }
-.app-shell .composer { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--capsule-fill), var(--capsule-fill)) padding-box, var(--edge) border-box; }
-.app-shell :is(.panel, .stat-card, .memory-card, .hero-card, .settings-panel, .chat-work-panel) { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; }
-.app-shell .reply-bubbles .reply-bubble { border: 1px solid transparent; background: linear-gradient(var(--reading-fill), var(--reading-fill)) padding-box, var(--edge) border-box; }
-.app-shell :is(.conversation-popup, .conversation-dialog) { border: 1px solid transparent; background: var(--glass-glint) padding-box, linear-gradient(var(--float-fill), var(--float-fill)) padding-box, var(--edge) border-box; }
+/* Paint the edge separately: a border-box gradient under a translucent fill
+   also covers its centre and hides the native window material. */
+.app-shell .sidebar { border: 1px solid var(--rim-edge); background: var(--glass-glint), var(--pane-fill); }
+.app-shell .composer { border: 1px solid var(--rim-edge); background: var(--glass-glint), var(--capsule-fill); }
+.app-shell :is(.panel, .stat-card, .memory-card, .hero-card, .settings-panel, .chat-work-panel) { border: 1px solid var(--rim-edge); background: var(--glass-glint), var(--reading-fill); }
+.app-shell .reply-bubbles .reply-bubble { border: 1px solid var(--rim-edge); background: var(--reading-fill); }
+.app-shell :is(.conversation-popup, .conversation-dialog) { border: 1px solid var(--rim-edge); background: var(--glass-glint), var(--float-fill); }
+.app-shell :is(.sidebar, .composer) { position: relative; }
+.app-shell :is(.sidebar, .composer)::after {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
+  background: var(--edge); pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
 /* Your messages: sky glass that lets the window show through. */
 .app-shell .message.user .message-body { background: linear-gradient(180deg, color-mix(in srgb, light-dark(#e4f1fc, #24476f) calc(100% - var(--glass-level) * .5), transparent), color-mix(in srgb, var(--user) calc(100% - var(--glass-level) * .45), transparent)); box-shadow: var(--glass-rim), 0 1px 3px light-dark(rgb(37 99 184 / 10%), rgb(0 0 0 / 25%)); }
 
@@ -242,3 +253,16 @@
 /* Two related pages shown one after the other under one tab. */
 .app-shell .stacked-sections { display: grid; gap: 28px; }
 .app-shell .stacked-sections > section > .section-title { margin: 0 0 12px; font-size: 17px; font-weight: 650; }
+
+/* The backdrop bends at the pane edge while all foreground content stays sharp. */
+.app-shell .liquid-glass-definitions { position: absolute; pointer-events: none; }
+.app-shell :is(.sidebar, .composer) { backdrop-filter: var(--liquid-backdrop); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .app-shell, .app-shell[data-theme] { --liquid-backdrop: none; }
+  .app-shell :is(.sidebar, .composer)::after { display: none; }
+}
+
+/* Keep the keyboard and selection outlines over solid fills in increased contrast. */
+@media (prefers-contrast: more) {
+  .app-shell, .app-shell .nav-item.active, .app-shell .settings-tabs [role=tab][aria-selected=true] { background-image: none; }
+}

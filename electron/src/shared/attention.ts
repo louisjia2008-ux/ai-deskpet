@@ -1,7 +1,7 @@
 import type { DoctorStatus } from './doctor';
 import type { ModelBindingIssue } from './model-bindings';
 import type { WeChatMomentStage } from './wechat-moment-stages';
-export type AttentionSource = 'background-job' | 'delegation' | 'consolidation' | 'proactive';
+export type AttentionSource = 'background-job' | 'delegation' | 'consolidation' | 'proactive' | 'method';
 export type AttentionKind = 'action' | 'review' | 'result' | 'notice';
 export type AttentionStatus = 'completed' | 'failed' | 'interrupted' | 'blocked' | 'mixed' | 'expired' | 'invalid' | 'review';
 export interface AttentionTarget { kind: AttentionSource; id: string; sessionId: string | null }

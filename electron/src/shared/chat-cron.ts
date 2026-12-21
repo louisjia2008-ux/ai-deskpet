@@ -25,17 +25,42 @@ export interface ChatCronSchedule extends ChatCronBinding, ChatCronInput {
   updatedAt: string;
   cancelledAt: string | null;
   channel?: ChatCronChannelRef | undefined;
+  wechatOwnerBinding?: string | undefined;
   telegramDelivery?: { bindingId: string; revision: number; grantedAt: string } | undefined;
   /** The owner's choice to also send this desktop schedule's results to their own QQ private chat. */
   qqDelivery?: { bindingId: string; revision: number; grantedAt: string } | undefined;
 }
 export type ChatCronRunStatus = 'reserved' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'missed';
+export type WeChatCronStatus = 'queued' | 'sending' | 'retry' | 'sent' | 'failed' | 'uncertain';
+export interface WeChatCronSource {
+  binding: string;
+  sourceId: string;
+  contentSHA256: string;
+  locale: 'en' | 'zh-CN';
+  stickerAsset?: string | undefined;
+}
+export interface WeChatCronDelivery extends WeChatCronSource {
+  status: WeChatCronStatus;
+  attempts: number;
+  expiresAt: string;
+  nextAttemptAt: string;
+  updatedAt: string;
+  firstFailureAt: string | null;
+  firstErrorCode: string | null;
+  lastFailureAt: string | null;
+  lastErrorCode: string | null;
+}
+export type ChatCronScheduleView = ChatCronSchedule & {
+  latestWeChat?: { status: WeChatCronStatus; updatedAt: string; firstFailureAt: string | null; reason?: string | null | undefined; nextAttemptAt?: string | null | undefined } | undefined;
+};
 export interface ChatCronRun {
   id: string;
   key: string;
   scheduleId: string;
   sessionId: string;
   scheduleRevision: number;
+  wechatBindingWait?: { firstAt: string; nextCheckAt: string; expiresAt: string } | undefined;
+  wechatDelivery?: WeChatCronDelivery | undefined;
   dueAt: string;
   status: ChatCronRunStatus;
   createdAt: string;
@@ -50,5 +75,6 @@ export interface ChatCronState {
 }
 export interface ChatCronStore {
   snapshot(): ChatCronState;
+  read?(key: 'chatCronRuns'): ChatCronRun[];
   transaction<T>(mutation: (state: ChatCronState) => T | Promise<T>): Promise<T>;
 }

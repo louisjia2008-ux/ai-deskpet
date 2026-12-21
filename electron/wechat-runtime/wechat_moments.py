@@ -264,6 +264,37 @@ class MomentLedger:
             ).rowcount == 1
 
 
+def moment_post_receipt(state_path, raw):
+    """Inspect one existing reservation. Never initialize a missing ledger on this path."""
+    try:
+        if len(raw) > 256:
+            return "unavailable"
+        # Pairs also let us reject a repeated id rather than silently taking the last one.
+        fields = json.loads(raw, object_pairs_hook=tuple)
+        if not isinstance(fields, tuple) or len(fields) != 1:
+            return "unavailable"
+        name, post_id = fields[0]
+        if name != "id" or not isinstance(post_id, str) or not POST_ID.fullmatch(post_id):
+            return "unavailable"
+        if not stat.S_ISREG(state_path.lstat().st_mode):
+            return "unavailable"
+        with WeChatState(state_path, read_only=True) as state:
+            columns = {(column[1], column[2].upper(), column[5]) for column in state.db.execute(
+                "PRAGMA table_info(wechat_moment_posts)")}
+            if not {("id", "TEXT", 1), ("digest", "TEXT", 0), ("status", "TEXT", 0)}.issubset(columns):
+                return "unavailable"
+            row = state.db.execute("SELECT status, digest FROM wechat_moment_posts WHERE id = ? COLLATE BINARY",
+                                   (post_id,)).fetchone()
+        if row is None:
+            return "absent"
+        status, digest = row
+        if not isinstance(digest, str) or not POST_ID.fullmatch(digest):
+            return "unavailable"
+        return {"posted": "posted", "attempted": "uncertain", "uncertain": "uncertain"}.get(status, "unavailable")
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        return "unavailable"
+
+
 def parse_post(raw):
     value = json.loads(raw.decode("utf-8"))
     if not isinstance(value, dict) or set(value) != {"id", "text", "visibility", "images"}:
@@ -349,12 +380,48 @@ def label_matches(text, names, *, prefix=False):
     return False
 
 
+def public_scope_option(lines, subtitles):
+    """Resolve the English scope dialog's first radio row, never the composer's readback."""
+    def exactly(text):
+        return [line for line in lines if key(line["text"]) == text]
+
+    private, ok, cancel = exactly("Private"), exactly("OK"), exactly("Cancel")
+    if any(len(hits) != 1 for hits in (subtitles, private, ok, cancel)):
+        return None
+    subtitle, private, ok, cancel = subtitles[0], private[0], ok[0], cancel[0]
+    unit = max(1, subtitle["height"])
+    if not (0 < private["y"] - subtitle["y"] <= 4 * unit and abs(private["x"] - subtitle["x"]) <= unit
+            and private["y"] + private["height"] < min(ok["y"], cancel["y"])
+            and abs(ok["y"] - cancel["y"]) <= unit and ok["x"] + ok["width"] < cancel["x"]):
+        return None
+
+    # The dialog also has a "Visible To" *option* below Private. Only the heading above this row counts.
+    headers = [line for line in exactly("Visible To")
+               if 0 < subtitle["y"] - line["y"] <= 7 * unit and abs(line["x"] - subtitle["x"]) <= 3 * unit]
+    if len(headers) != 1:
+        return None
+    # Vision reads the small All as AII or AlI, sometimes joined to its radio bullet.
+    # Only use such a glyph beside the independent exact "All contacts" description.
+    row = [line for line in lines
+           if headers[0]["y"] + headers[0]["height"] < line["y"] < subtitle["y"]
+           and subtitle["y"] - line["y"] <= 2 * unit
+           and abs(line["x"] + line["width"] / 2 - subtitle["x"]) <= 2 * unit]
+    if len(row) != 1 or not re.fullmatch(r"(?:[•●]\s*)?A[lI]{2}", key(row[0]["text"])):
+        return None
+    return row[0]
+
+
 def find_label(settings, path, region, names, *, prefix=False, seconds=0.0):
     deadline = time.monotonic() + seconds
     while True:
-        hits = [line for line in lines_in(settings, path, region) if label_matches(line["text"], names, prefix=prefix)]
-        if len(hits) == 1 or time.monotonic() >= deadline:
-            return hits[0] if len(hits) == 1 else None
+        lines = lines_in(settings, path, region)
+        if names == LABELS["all"] and (subtitles := [line for line in lines if key(line["text"]) == "All contacts"]):
+            found = public_scope_option(lines, subtitles)
+        else:
+            hits = [line for line in lines if label_matches(line["text"], names, prefix=prefix)]
+            found = hits[0] if len(hits) == 1 else None
+        if found is not None or time.monotonic() >= deadline:
+            return found
         time.sleep(0.4)
 
 

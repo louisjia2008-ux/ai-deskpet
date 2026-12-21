@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { operationUuid } from './operation-uuid';
+import { type WeChatCronOrigin, initialWeChatDelivery, WeChatCronDeliveryService } from '../channels/wechat/wechat-cron-delivery';
+import type { WeChatCronSource, ChatCronScheduleView } from '../../shared/chat-cron';
 import { z } from 'zod';
 import { providerFailureCode } from '../../shared/provider-errors';
 import type { ChatCronBinding, ChatCronChannelRef, ChatCronInput, ChatCronRun, ChatCronSchedule, ChatCronState, ChatCronStore, ChatCronUpdate } from '../../shared/chat-cron';
@@ -13,7 +15,12 @@ import { intersectQqCronCapabilities } from '../security/channel-policy';
 interface Options {
   now?: () => number;
   changed?: () => void;
-  execute(schedule: ChatCronSchedule, runId: string, signal: AbortSignal, assertCurrent: () => void): Promise<void>;
+  execute(schedule: ChatCronSchedule, runId: string, signal: AbortSignal, assertCurrent: () => void, wechatBinding?: string): Promise<void | WeChatCronSource>;
+  wechat?: {
+    available(): boolean;
+    origin?(sessionId: string, expected?: string, previouslyWaiting?: boolean): Promise<WeChatCronOrigin>;
+    send: ConstructorParameters<typeof WeChatCronDeliveryService>[1];
+  };
   maxRunsPerTick?: number;
   maxConcurrentRuns?: number;
   /** Live channel policy at reservation and every in-flight authorization. */
@@ -40,8 +47,15 @@ export class ChatCronService {
   #tickWork: Promise<number> | null = null;
   #operations = 0;
 
-  constructor(private readonly store: ChatCronStore, private readonly options: Options) { this.#now = options.now ?? Date.now; }
-  get active(): boolean { return this.#active.size > 0 || this.#tickWork !== null || this.#operations > 0; }
+  readonly #wechat: WeChatCronDeliveryService | null;
+  constructor(private readonly store: ChatCronStore, private readonly options: Options) {
+    this.#now = options.now ?? Date.now;
+    const host = options.wechat;
+    this.#wechat = host ? new WeChatCronDeliveryService(store, host.send, () => !this.#closed && host.available(),
+      id => this.#blockedSchedules.has(id), () => this.#changed(), this.#now) : null;
+  }
+  #wakeDeliveries(): void { void this.#wechat?.tick().catch(() => undefined); }
+  get active(): boolean { return this.#active.size > 0 || this.#tickWork !== null || this.#operations > 0 || !!this.#wechat?.active; }
   /** Stop this occurrence only; the approved recurring schedule remains enabled. */
   cancelRun(runId: string): boolean {
     const active = this.#active.get(runId);
@@ -68,6 +82,24 @@ export class ChatCronService {
   list(sessionId: string): ChatCronSchedule[] {
     return structuredClone(this.store.snapshot().chatCronSchedules.filter((item) => item.sessionId === sessionId));
   }
+  listWithDelivery(sessionId: string): ChatCronScheduleView[] {
+    const state = this.store.snapshot();
+    const latest = new Map<string, ChatCronRun>();
+    for (const run of state.chatCronRuns) {
+      if (run.sessionId === sessionId && (!latest.has(run.scheduleId) || latest.get(run.scheduleId)!.dueAt < run.dueAt)) latest.set(run.scheduleId, run);
+    }
+    return state.chatCronSchedules.filter(s => s.sessionId === sessionId).map(schedule => {
+      const run = latest.get(schedule.id), d = run?.wechatDelivery;
+      if (!d && run && (run.wechatBindingWait || run.errorCode?.startsWith('wechat.'))) {
+        const status = pending(run) ? 'retry' : 'failed';
+        return { ...schedule, latestWeChat: { status, updatedAt: run.finishedAt ?? run.wechatBindingWait?.firstAt ?? run.createdAt,
+          firstFailureAt: run.wechatBindingWait?.firstAt ?? null, reason: run.errorCode,
+          nextAttemptAt: run.status === 'reserved' ? run.wechatBindingWait?.nextCheckAt : null } };
+      }
+      return d ? { ...schedule, latestWeChat: { status: d.status, updatedAt: d.updatedAt, firstFailureAt: d.firstFailureAt,
+        reason: d.status === 'sent' ? null : d.lastErrorCode, nextAttemptAt: d.status === 'retry' ? d.nextAttemptAt : null } } : schedule;
+    });
+  }
   history(sessionId: string, scheduleId?: string): ChatCronRun[] {
     const state = this.store.snapshot();
     if (scheduleId !== undefined) this.#owned(state, sessionId, scheduleId);
@@ -78,6 +110,12 @@ export class ChatCronService {
     assertAuthorized(); if (this.#closed) throw new Error('cron.closed');
     if (channel !== undefined) throw new Error('qq.confirmationRequired');
     const owner = bindingSchema.parse(binding), input = chatCronInputSchema.parse(raw);
+    let origin: WeChatCronOrigin | undefined;
+    if (this.options.wechat?.origin) {
+      this.#operations++;
+      try { origin = await this.options.wechat.origin(owner.sessionId); }
+      finally { this.#operations--; }
+    }
     const id = operationId(idempotencyKey), now = this.#now(), nextRunAt = this.#next(input, now);
     return this.#write((state) => {
       assertAuthorized(); if (this.#closed) throw new Error('cron.closed'); this.#session(state, owner.sessionId);
@@ -88,7 +126,7 @@ export class ChatCronService {
         return structuredClone(existing);
       }
       if (state.chatCronSchedules.length >= 200) throw new Error('cron.scheduleLimit');
-      const schedule: ChatCronSchedule = { ...owner, ...input, id, enabled: true, revision: 1, nextRunAt, createdAt: instant(now), updatedAt: instant(now), cancelledAt: null, ...(channel === undefined ? {} : { channel }) };
+      const schedule: ChatCronSchedule = { ...owner, ...input, ...(origin?.kind === 'owner' ? { wechatOwnerBinding: origin.binding } : {}), id, enabled: true, revision: 1, nextRunAt, createdAt: instant(now), updatedAt: instant(now), cancelledAt: null, ...(channel === undefined ? {} : { channel }) };
       state.chatCronSchedules.push(schedule); return structuredClone(schedule);
     });
   }
@@ -203,25 +241,53 @@ export class ChatCronService {
     this.#active.set(runId, active);
     active.promise = Promise.resolve().then(async () => {
       try {
-        await this.#write((state) => {
+        const previous = this.store.snapshot().chatCronRuns.find(run => run.id === runId);
+        const origin = schedule.channel ? undefined : await this.options.wechat?.origin?.(schedule.sessionId, schedule.wechatOwnerBinding, !!previous?.wechatBindingWait);
+        const ready = await this.#write((state) => {
           controller.signal.throwIfAborted(); if (this.#closed || this.#blockedSchedules.has(schedule.id)) throw new Error('cron.interrupted');
           const current = this.#owned(state, schedule.sessionId, schedule.id); this.#session(state, schedule.sessionId);
           const run = state.chatCronRuns.find((item) => item.id === runId);
           if (!run || run.status !== 'reserved' || !current.enabled || current.cancelledAt || current.revision !== schedule.revision) throw new Error('cron.scheduleChanged');
-          run.status = 'running'; run.startedAt = instant(this.#now());
+          if (origin && origin.kind !== 'desktop') {
+            const now = this.#now();
+            const next = nextCronOccurrence(schedule.expression, schedule.timezone, Date.parse(run.dueAt));
+            const deadline = Math.min(Date.parse(run.dueAt) + 2 * 3_600_000, next ? Date.parse(next) : Infinity);
+            if (origin.kind === 'revoked' || now >= deadline) {
+              run.status = 'failed'; run.finishedAt = instant(now); run.errorCode = origin.kind === 'revoked' ? 'wechat.cronRevoked' : 'wechat.cronExpired';
+              return false;
+            }
+            if (origin.kind === 'waiting') {
+              run.wechatBindingWait = { firstAt: run.wechatBindingWait?.firstAt ?? instant(now), nextCheckAt: instant(Math.min(now + 30_000, deadline)), expiresAt: instant(deadline) };
+              run.errorCode = 'wechat.send_target_unbound';
+              return false;
+            }
+            if (origin.kind === 'owner') current.wechatOwnerBinding = origin.binding;
+          }
+          run.status = 'running'; run.errorCode = null; run.startedAt = instant(this.#now());
+          return true;
         });
+        if (!ready) return;
         const assertCurrent = () => this.#assertCurrent(schedule, runId, controller.signal);
-        assertCurrent(); await this.options.execute(structuredClone(schedule), runId, controller.signal, assertCurrent); assertCurrent();
-        await this.#finish(runId, 'succeeded', null);
+        assertCurrent();
+        const source = await this.options.execute(structuredClone(schedule), runId, controller.signal, assertCurrent, origin?.kind === 'owner' ? origin.binding : undefined);
+        assertCurrent();
+        await this.#finish(runId, 'succeeded', null, source || undefined);
+        if (source) this.#wakeDeliveries();
       } catch (error) {
         const cancelled = controller.signal.aborted || this.#closed;
         await this.#finish(runId, cancelled ? 'cancelled' : 'failed', cancelled ? 'cron.interrupted' : providerFailureCode(error, 'cron.executionFailed')).catch(() => undefined);
       }
     }).finally(() => { this.#active.delete(runId); this.#changed(); });
   }
-  async #finish(runId: string, status: 'succeeded' | 'failed' | 'cancelled', errorCode: string | null): Promise<void> {
+  async #finish(runId: string, status: 'succeeded' | 'failed' | 'cancelled', errorCode: string | null, source?: WeChatCronSource): Promise<void> {
     await this.#write((state) => { const run = state.chatCronRuns.find((item) => item.id === runId);
-      if (run && pending(run)) { run.status = status; run.errorCode = errorCode; run.finishedAt = instant(this.#now()); }
+      if (run && pending(run)) {
+        if (source) {
+          const schedule = this.#owned(state, run.sessionId, run.scheduleId);
+          if (schedule.channel || schedule.revision !== run.scheduleRevision || !schedule.enabled || schedule.cancelledAt) throw new Error('cron.scheduleChanged');
+          run.wechatDelivery = initialWeChatDelivery(source, run, nextCronOccurrence(schedule.expression, schedule.timezone, Date.parse(run.dueAt)), this.#now());
+        }
+        run.status = status; run.errorCode = errorCode; run.finishedAt = instant(this.#now()); }
     });
   }
   tick(options: { startup?: boolean; suspended?: boolean } = {}): Promise<number> {
@@ -241,15 +307,27 @@ export class ChatCronService {
         schedule.revision++;
         schedule.updatedAt = instant(this.#now());
       }
-      for (const run of state.chatCronRuns) if (pending(run) && !this.#active.has(run.id)) {
+      for (const run of state.chatCronRuns) if (pending(run) && !this.#active.has(run.id) && !(run.status === 'reserved' && run.wechatBindingWait)) {
         run.status = 'interrupted'; run.finishedAt = instant(this.#now()); run.errorCode = 'cron.interruptedNoReplay';
       }
     });
     this.#initialized = true;
+    this.#wakeDeliveries();
     const limit = Math.max(1, Math.min(8, this.options.maxRunsPerTick ?? 4));
     const concurrency = Math.max(1, Math.min(8, this.options.maxConcurrentRuns ?? 2));
     let launched = 0, processed = 0;
-    const due = this.store.snapshot().chatCronSchedules.filter((schedule) => schedule.enabled && !schedule.cancelledAt && schedule.nextRunAt !== null && Date.parse(schedule.nextRunAt) <= this.#now())
+    const state = this.store.snapshot();
+    for (const run of state.chatCronRuns) {
+      if (processed >= limit || this.#active.size >= concurrency || this.#closed) break;
+      if (run.status !== 'reserved' || !run.wechatBindingWait || Date.parse(run.wechatBindingWait.nextCheckAt) > this.#now()) continue;
+      if ([...this.#active.values()].some(active => active.sessionId === run.sessionId)) continue;
+      const schedule = state.chatCronSchedules.find(s => s.id === run.scheduleId);
+      if (!schedule || schedule.revision !== run.scheduleRevision || !schedule.enabled || schedule.cancelledAt || this.#blockedSchedules.has(schedule.id)) {
+        await this.#finish(run.id, 'cancelled', 'cron.scheduleChanged'); continue;
+      }
+      this.#launch(schedule, run.id); processed++; launched++;
+    }
+    const due = state.chatCronSchedules.filter((schedule) => schedule.enabled && !schedule.cancelledAt && schedule.nextRunAt !== null && Date.parse(schedule.nextRunAt) <= this.#now())
       .sort((a, b) => a.nextRunAt!.localeCompare(b.nextRunAt!) || a.id.localeCompare(b.id));
     for (const item of due) {
       if (this.#closed) break;
@@ -286,5 +364,6 @@ export class ChatCronService {
     await this.#tickWork?.catch(() => undefined);
     for (const active of this.#active.values()) active.controller.abort();
     await Promise.allSettled([...this.#active.values()].map((active) => active.promise));
+    await this.#wechat?.drain().catch(() => undefined);
   }
 }

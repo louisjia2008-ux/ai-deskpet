@@ -43,7 +43,6 @@ export function runProcess(command: string, args: string[], options: {
     let timedOut = false;
     let handlerError: unknown;
     let escalation: NodeJS.Timeout | undefined;
-    let drain: NodeJS.Timeout | undefined;
     const signalGroup = (signal: NodeJS.Signals) => {
       if (child.pid === undefined) return;
       try { process.kill(-child.pid, signal); } catch (error) {
@@ -51,7 +50,10 @@ export function runProcess(command: string, args: string[], options: {
       }
     };
     const stop = () => {
-      if (escalation || exited) return;
+      // Once the direct process has exited, only inherited pipes can hold close open.
+      // Cancellation/deadline still needs to release them immediately.
+      if (exited) { child.stdout.destroy(); child.stderr.destroy(); return; }
+      if (escalation) return;
       signalGroup('SIGTERM');
       escalation = setTimeout(() => signalGroup('SIGKILL'), 2000);
       escalation.unref();
@@ -87,19 +89,15 @@ export function runProcess(command: string, args: string[], options: {
     child.once('error', error => { handlerError = error; });
     child.once('exit', () => {
       exited = true;
-      // A command can leave descendants with an inherited pipe. Terminate its
-      // process group promptly and bound how long those pipes can hold us open.
+      // Exit does not mean stdout has drained. Kill descendants promptly, then
+      // wait for actual EOF/close; a fixed drain timer can discard queued final
+      // JSON events under load. The existing task deadline still bounds pipes.
       signalGroup('SIGKILL');
-      drain = setTimeout(() => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      }, 500);
-      drain.unref();
+      if (options.signal.aborted || timedOut) { child.stdout.destroy(); child.stderr.destroy(); }
     });
     child.once('close', (code, signal) => {
       clearTimeout(timeout);
       clearTimeout(escalation);
-      clearTimeout(drain);
       options.signal.removeEventListener('abort', stop);
       if (pending && !oversizedLine) processLine(pending);
       if (handlerError) reject(handlerError);

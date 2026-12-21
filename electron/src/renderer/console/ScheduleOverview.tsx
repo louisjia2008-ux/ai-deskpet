@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import type { ChatSession } from '../../shared';
-import type { ChatCronSchedule } from '../../shared/chat-cron';
+import { describeWeChatSendDiagnostics } from '../../shared/wechat-send-diagnostics';
+import type { ChatCronScheduleView } from '../../shared/chat-cron';
 import type { TelegramChannelAPI, TelegramChannelStatus } from '../../shared/telegram-channel';
 import type { QqChannelAPI, QqChannelStatus } from '../../shared/qq-channel';
 import type { ChatWorkPanelApi } from '../../shared/chat-work-api';
 
 const copy = {
   en: {
+    retryAt: 'Next check', expired: 'This result expired.', revoked: 'The chat or its permission changed.', delivery: 'Last WeChat result', recovered: 'Sent after a retry', status: { sent: 'Sent', queued: 'Waiting to send', sending: 'Sending', retry: 'Waiting to try again', failed: 'Did not send', uncertain: 'May have been sent · check WeChat' },
     telegram: 'Send results to my paired Telegram account', pairFirst: 'Pair Telegram in Settings to receive results here.',
     qq: 'Send results to my QQ private chat', qqBindFirst: 'Bind QQ in Settings to receive results there.',
     title: 'Schedules', detail: 'Tasks that run on their own and report back in the conversation that made them. They run while DeskPet is open.',
@@ -18,6 +20,7 @@ const copy = {
     days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
   },
   'zh-CN': {
+    retryAt: '下次检查', expired: '这条消息已经过时。', revoked: '原对话、绑定或授权有变。', delivery: '最近一次微信结果', recovered: '重试后已发送', status: { sent: '已发送', queued: '待发送', sending: '发送中', retry: '等待重试', failed: '未发出', uncertain: '可能已发送，请查看微信' },
     telegram: '将结果发送到我配对的 Telegram 账号', pairFirst: '请先在设置中配对 Telegram 账号，再选择要推送的任务。',
     qq: '将结果发送到我的 QQ 私聊', qqBindFirst: '请先在设置中绑定 QQ，再选择要推送的任务。',
     title: '定时任务', detail: '到点自动执行，结果发回创建它的对话。DeskPet 打开时才会运行。',
@@ -43,12 +46,13 @@ export const describeCron = (expression: string, locale: 'en' | 'zh-CN'): string
   return /^[0-6]$/u.test(weekday) ? t.weekly(t.days[Number(weekday)]!, time) : expression;
 };
 
-type Row = ChatCronSchedule & { sessionId: string; sessionTitle: string; desktopSession: boolean };
+type Row = ChatCronScheduleView & { sessionId: string; sessionTitle: string; desktopSession: boolean };
 
 export const ScheduleOverview = ({ api, telegram, qq, sessions, locale, onOpenSession, timers, children }: {
   api: ChatWorkPanelApi; telegram?: Pick<TelegramChannelAPI, 'getState' | 'setCronDelivery'>; qq?: Pick<QqChannelAPI, 'getState' | 'setCronDelivery'>; sessions: readonly ChatSession[]; locale: 'en' | 'zh-CN'; onOpenSession(id: string): void; timers?: ReactNode; children: ReactNode;
 }): JSX.Element => {
   const t = copy[locale];
+  const reasons: Record<string, string> = { ...describeWeChatSendDiagnostics(locale), 'wechat.cronExpired': t.expired, 'wechat.cronRevoked': t.revoked };
   const [rows, setRows] = useState<Row[] | null>(null);
   const [target, setTarget] = useState<TelegramChannelStatus | null>(null);
   const [qqTarget, setQqTarget] = useState<QqChannelStatus | null>(null);
@@ -89,6 +93,10 @@ export const ScheduleOverview = ({ api, telegram, qq, sessions, locale, onOpenSe
         <span className={`status-pill ${item.enabled ? 'succeeded' : ''}`}>{item.enabled ? t.active : t.paused}</span></div>
       <dl>
         <dt>{t.next}</dt><dd>{item.enabled && item.nextRunAt ? <time dateTime={item.nextRunAt}>{date(item.nextRunAt, item.timezone)}</time> : t.none}</dd>
+        {item.latestWeChat && <><dt>{t.delivery}</dt><dd>{item.latestWeChat.status === 'sent' && item.latestWeChat.firstFailureAt ? t.recovered : t.status[item.latestWeChat.status]} · <time dateTime={item.latestWeChat.updatedAt}>{date(item.latestWeChat.updatedAt, item.timezone)}</time>
+          {item.latestWeChat.reason && reasons[item.latestWeChat.reason] && <small> {reasons[item.latestWeChat.reason]}</small>}
+          {item.latestWeChat.nextAttemptAt && <small> {t.retryAt} <time dateTime={item.latestWeChat.nextAttemptAt}>{date(item.latestWeChat.nextAttemptAt, item.timezone)}</time></small>}
+        </dd></>}
         <dt>{t.from}</dt><dd>{item.sessionTitle}</dd>
         <dt>{t.tools}</dt><dd>{item.allowedCapabilities.length > 0 ? item.allowedCapabilities.join(', ') : t.noTools}</dd>
       </dl>

@@ -46,6 +46,11 @@
   {"kind":"furnish","expect":"minecraft:barrel[facing=north,open=false]","actual":"minecraft:barrel[facing=north,open=true]","naturalLog":false,"matches":true},
   {"kind":"scaffold","expect":"minecraft:dirt","actual":"minecraft:dirt","naturalLog":false,"matches":true},
   {"kind":"scaffold","expect":"minecraft:dirt","actual":"minecraft:grass_block[snowy=false]","naturalLog":false,"matches":false},
+  {"kind":"scaffold","expect":"minecraft:dirt","target":"minecraft:air","actual":"minecraft:grass_block[snowy=false]","naturalLog":false,"matches":true},
+  {"kind":"scaffold","expect":"minecraft:dirt","target":"minecraft:air","actual":"minecraft:grass_block[snowy=true]","naturalLog":false,"matches":false},
+  {"kind":"scaffold","expect":"minecraft:dirt","target":"minecraft:air","actual":"minecraft:oak_planks","naturalLog":false,"matches":false},
+  {"kind":"scaffold","expect":"minecraft:air","target":"minecraft:dirt","actual":"minecraft:grass_block[snowy=false]","naturalLog":false,"matches":false},
+  {"kind":"build","expect":"minecraft:dirt","target":"minecraft:air","actual":"minecraft:grass_block[snowy=false]","naturalLog":false,"matches":false},
   {"kind":"scaffold","expect":"minecraft:air","actual":"minecraft:air","naturalLog":false,"matches":true},
   {"kind":"unknown","expect":"minecraft:air","actual":"minecraft:air","naturalLog":false,"matches":false}
 ]

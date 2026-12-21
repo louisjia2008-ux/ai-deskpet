@@ -5,6 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.deskpet.minecraft.PlanChannel;
 import dev.deskpet.minecraft.WorldIdentity;
+import dev.deskpet.minecraft.life.HerBody;
+import dev.deskpet.minecraft.life.Things;
 import dev.deskpet.minecraft.wand.PlanCompiler;
 import dev.deskpet.minecraft.wand.WandInteractions;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -14,6 +16,12 @@ import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.ChestBlock;
+import net.minecraft.block.enums.ChestType;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.inventory.Inventory;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -35,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import static dev.deskpet.minecraft.plan.SurveyPlan.Status.*;
 
@@ -383,7 +392,7 @@ public final class PlanService {
             case "chest_full" -> " · 等材料箱腾出空间";
             case "materials" -> {
                 var requirements = new ArrayList<String>();
-                plan.missing.entrySet().forEach(entry -> requirements.add(entry.getKey() + " ×" + entry.getValue().getAsInt()));
+                plan.missing.entrySet().forEach(entry -> requirements.add(materialLabel(entry.getKey()) + " ×" + entry.getValue().getAsInt()));
                 yield " · 等材料" + (requirements.isEmpty() ? "" : " " + String.join("、", requirements));
             }
             default -> "";
@@ -407,7 +416,7 @@ public final class PlanService {
             case "preview_conflicts" -> "有现场冲突，不能确认";
             case "overlapping_plan" -> "已有进行中的计划和此选区重叠";
             case "bot_busy" -> "机器人正在处理另一份计划";
-            case "bot_unavailable" -> "机器人尚未连接计划频道";
+            case "bot_unavailable" -> "她现在不在世界里，请等她回来再确认";
             case "bot_died" -> "机器人死亡";
             case "bot_wrong_dimension" -> "机器人不在计划所在维度";
             case "disconnected" -> "断线";
@@ -431,7 +440,37 @@ public final class PlanService {
             case "supply_chest_changed" -> "材料箱已发生变化";
             case "worksite_unreachable" -> "无法走到施工区域";
             case "site_changed" -> "施工现场已发生变化";
+            case "owner_block" -> "这里有你放下的方块，请调整圈选";
+            case "station_unreachable" -> "找不到安全的落脚处，请检查建造周围的路";
+            case "dig_refused" -> "这里没有拆开，请检查方块和工具";
+            case "unsupported_block" -> "这块材料暂时无法放好，请调整设计";
+            case "missing_tool" -> "还缺合适的工具";
+            case "inventory_full" -> "背包已满，请腾出一些位置";
             default -> reason;
+        };
+    }
+
+    static String materialLabel(String item) {
+        return switch (item) {
+            case "minecraft:wooden_hoe" -> "锄头";
+            case "minecraft:wooden_pickaxe" -> "镐";
+            case "minecraft:wheat_seeds" -> "小麦种子";
+            case "minecraft:water_bucket" -> "水桶";
+            case "minecraft:oak_planks" -> "橡木木板";
+            case "minecraft:oak_log" -> "橡木原木";
+            case "minecraft:oak_stairs" -> "橡木楼梯";
+            case "minecraft:oak_slab" -> "橡木台阶";
+            case "minecraft:dirt" -> "泥土";
+            case "minecraft:cobblestone" -> "圆石";
+            case "minecraft:glass" -> "玻璃";
+            case "minecraft:diamond_block" -> "钻石块";
+            case "minecraft:oak_door" -> "橡木门";
+            case "minecraft:red_bed" -> "红色床";
+            case "minecraft:torch" -> "火把";
+            case "minecraft:chest" -> "箱子";
+            case "minecraft:crafting_table" -> "工作台";
+            case "minecraft:furnace" -> "熔炉";
+            default -> "建造材料";
         };
     }
 
@@ -462,7 +501,9 @@ public final class PlanService {
             return deny(store, store.plans.get(plan.id), plan.id, method, "authorization_revoked");
         }
         var bot = config.findBot(server);
-        if (bot == null || !bot.isAlive() || !bot.getUuid().equals(plan.botUuid) || !PlanChannel.canReceiveGrant(bot)) {
+        boolean localBody = bot instanceof HerBody;
+        if (bot == null || !bot.isAlive() || !bot.getUuid().equals(plan.botUuid)
+            || (!localBody && !PlanChannel.canReceiveGrant(bot))) {
             return deny(store, store.plans.get(plan.id), plan.id, method, "bot_unavailable");
         }
         if (store.plans.values().stream().anyMatch(other -> !other.id.equals(plan.id)
@@ -480,18 +521,20 @@ public final class PlanService {
             return deny(store, store.plans.get(plan.id), plan.id, method, "grant_too_large");
         }
         plan.status = CONFIRMED;
+        plan.localBodyGrant = localBody;
         plan.reason = "";
         plan.lastDenial = "";
         plan.phase = "";
         plan.waiting = "";
         plan.missing = new JsonObject();
+        plan.bodyRequired = new JsonObject();
         plan.blockage = null;
         plan.heartbeatDeadline = System.nanoTime() + HEARTBEAT_NANOS;
         store.plans.put(plan.id, plan);
         store.retireComparison(plan.id, "preview_superseded");
         store.markDirty();
 
-        for (int index = 0; index < chunks; index++) {
+        for (int index = 0; !localBody && index < chunks; index++) {
             int offset = index * CHUNK_BYTES;
             var chunk = new JsonObject();
             chunk.addProperty("type", "grant_chunk");
@@ -560,6 +603,188 @@ public final class PlanService {
         return plan.status == CONFIRMED || plan.status == RUNNING;
     }
 
+    /** An immutable view of an approved plan for her server-side hands. */
+    public record BodyPlan(UUID id, UUID grantId, JsonObject document, JsonArray remaining, JsonObject status) {}
+
+    private static boolean localBodyAlive(MinecraftServer server, SurveyPlan plan) {
+        var player = server.getPlayerManager().getPlayer(plan.botUuid);
+        return player instanceof HerBody body && body.isAlive() && config.isBot(body)
+            && plan.localBodyGrant && plan.ownerUuid.equals(config.ownerUuid()) && contextCheck(body.getWorld(), plan) == null;
+    }
+
+    private static SurveyPlan bodyGrant(HerBody body, UUID id) {
+        var server = body.getWorld().getServer();
+        if (!config.enabled() || !config.isBot(body) || !body.isAlive()
+            || server.getPlayerManager().getPlayer(body.getUuid()) != body) return null;
+        var store = PlanStore.get(server);
+        var plan = id == null ? PlanStatusFeed.current(store, config, body) : store.plans.get(id);
+        if (plan == null || !body.getUuid().equals(plan.botUuid) || !plan.ownerUuid.equals(config.ownerUuid())
+            || !plan.localBodyGrant || !hasGrant(plan) || plan.grantId == null) return null;
+        String contextError = contextCheck(body.getWorld(), plan);
+        if (contextError != null) {
+            revoke(server, store, plan, PAUSED, contextError, false);
+            return null;
+        }
+        plan.heartbeatDeadline = System.nanoTime() + HEARTBEAT_NANOS;
+        return plan;
+    }
+
+    public static boolean bodyGrantValid(HerBody body, UUID id) {
+        return bodyGrant(body, id) != null;
+    }
+
+    public static boolean bodyGrantValid(HerBody body, UUID id, UUID grantId) {
+        var plan = bodyGrant(body, id);
+        return plan != null && plan.grantId.equals(grantId);
+    }
+
+    /** Begin or continue work only while the owner's current grant is active. */
+    public static BodyPlan bodyPlan(HerBody body, String planId) {
+        UUID id;
+        try { id = planId == null || planId.isBlank() ? null : UUID.fromString(planId); }
+        catch (IllegalArgumentException invalid) { return null; }
+        var plan = bodyGrant(body, id);
+        if (plan == null) return null;
+        if (plan.status == CONFIRMED) {
+            plan.status = RUNNING;
+            plan.execute = true;
+            var server = body.getWorld().getServer();
+            PlanPresentation.transition(server, plan, CONFIRMED);
+            PlanStore.get(server).markDirty();
+            PlanStatusFeed.transition(server, PlanStore.get(server), config, plan);
+        }
+        return new BodyPlan(plan.id, plan.grantId, plan.document.deepCopy(), plan.remaining(), PlanStatusFeed.snapshot(plan));
+    }
+
+    /** A safety/eating/night/material interruption keeps approval, but releases the strict build-only guard. */
+    public static void bodyYield(HerBody body, UUID id) {
+        var plan = bodyGrant(body, id);
+        if (plan == null || plan.status != RUNNING) return;
+        plan.status = CONFIRMED;
+        var server = body.getWorld().getServer();
+        PlanStore.get(server).markDirty();
+        PlanStatusFeed.transition(server, PlanStore.get(server), config, plan);
+    }
+
+    public static void bodyState(HerBody body, UUID id, String phase, String waiting, JsonObject missing) {
+        var plan = bodyGrant(body, id);
+        if (plan == null) return;
+        if (phase != null && (phase.isEmpty() || plan.phases.contains(phase))) plan.phase = phase;
+        plan.waiting = waiting == null ? "" : waiting;
+        plan.missing = missing == null ? new JsonObject() : missing.deepCopy();
+        plan.bodyRequired = new JsonObject();
+        if (plan.waiting.equals("materials")) {
+            for (var entry : plan.missing.entrySet()) {
+                plan.bodyRequired.addProperty(entry.getKey(), entry.getValue().getAsInt()
+                    + body.hands.count(bodyMaterial(entry.getKey())));
+            }
+        }
+        var server = body.getWorld().getServer();
+        PlanStore.get(server).markDirty();
+        PlanStatusFeed.transition(server, PlanStore.get(server), config, plan);
+    }
+
+    public static void bodySupplyChest(HerBody body, UUID id, BlockPos chest) {
+        var plan = bodyGrant(body, id);
+        if (plan != null) plan.bodyChest = chest == null ? null : chest.toImmutable();
+    }
+
+    private static Predicate<ItemStack> bodyMaterial(String item) {
+        Predicate<ItemStack> match = item.equals("minecraft:wooden_hoe") ? stack -> stack.isIn(ItemTags.HOES) : Things.items(List.of(item));
+        return match.and(stack -> !stack.contains(DataComponentTypes.BLOCK_STATE)
+            && !stack.contains(DataComponentTypes.BLOCK_ENTITY_DATA) && !stack.contains(DataComponentTypes.CUSTOM_DATA));
+    }
+
+    private static int chestStock(HerBody body, SurveyPlan plan, Predicate<ItemStack> material) {
+        BlockPos chest = plan.bodyChest;
+        if (chest == null && plan.document.has("supplyChest") && plan.document.get("supplyChest").isJsonObject()) {
+            chest = SurveyPlan.readPosition(plan.document.getAsJsonObject("supplyChest"));
+        }
+        if (chest == null || !body.getWorld().isChunkLoaded(chest)) return 0;
+        var state = body.getWorld().getBlockState(chest);
+        if (!(state.getBlock() instanceof ChestBlock)) return 0;
+        int count = inventoryStock(body, chest, material);
+        if (state.get(ChestBlock.CHEST_TYPE) != ChestType.SINGLE) {
+            count += inventoryStock(body, chest.offset(ChestBlock.getFacing(state)), material);
+        }
+        return count;
+    }
+
+    private static int inventoryStock(HerBody body, BlockPos pos, Predicate<ItemStack> material) {
+        if (!body.getWorld().isChunkLoaded(pos)
+            || !(body.getWorld().getBlockEntity(pos) instanceof Inventory inventory)) return 0;
+        int count = 0;
+        for (int slot = 0; slot < inventory.size(); slot++) {
+            ItemStack stack = inventory.getStack(slot);
+            if (material.test(stack)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    /** Settling uses server-observed operations and final blocks, never a claimed counter. */
+    public static boolean bodyProgress(HerBody body, UUID id) {
+        var store = PlanStore.get(body.getWorld().getServer());
+        var existing = store.plans.get(id);
+        if (existing != null && existing.status == COMPLETED && body.getUuid().equals(existing.botUuid)) return true;
+        var plan = bodyGrant(body, id);
+        if (plan == null) return false;
+        plan.reportedProgress = plan.appliedCount;
+        finishIfDone(body.getWorld(), store, plan);
+        store.markDirty();
+        PlanStatusFeed.transition(body.getWorld().getServer(), store, config, plan);
+        return plan.status == COMPLETED;
+    }
+
+    public static void bodyBlocked(HerBody body, UUID id, String reason, String detail, BlockPos pos) {
+        var plan = bodyGrant(body, id);
+        if (plan == null) return;
+        var blockage = new JsonObject();
+        blockage.addProperty("reason", reason);
+        if (detail != null && !detail.isBlank()) blockage.addProperty("detail", detail);
+        if (pos != null) blockage.add("pos", position(pos));
+        plan.blockage = blockage;
+        var server = body.getWorld().getServer();
+        revoke(server, PlanStore.get(server), plan, PAUSED, reason, false);
+    }
+
+    /** Read-only status for the body transport; it does not need a network helper subscription. */
+    public static JsonElement bodyStatus(MinecraftServer server, HerBody body) {
+        if (body == null || !config.isBot(body)) return com.google.gson.JsonNull.INSTANCE;
+        var plan = PlanStatusFeed.current(PlanStore.get(server), config, body);
+        return plan == null ? com.google.gson.JsonNull.INSTANCE : PlanStatusFeed.snapshot(plan);
+    }
+
+    /** Filter candidates before pathfinding. The interaction guard still checks every actual write. */
+    public static Predicate<BlockPos> gatheringArea(HerBody body) {
+        String dimension = dimension(body.getWorld());
+        var sites = PlanStore.get(body.getWorld().getServer()).plans.values().stream()
+            .filter(p -> p.botUuid.equals(body.getUuid()) && p.dimension.equals(dimension)
+                && (p.status.holdsSelection() || p.status == SurveyPlan.Status.COMPLETED)).toList();
+        return pos -> {
+            for (var site : sites) if (site.nearSite(pos)) return false;
+            return true;
+        };
+    }
+
+    public static JsonObject bodyMissing(MinecraftServer server, HerBody body) {
+        if (body == null || !config.isBot(body)) return new JsonObject();
+        var plan = PlanStatusFeed.current(PlanStore.get(server), config, body);
+        if (plan == null) return new JsonObject();
+        if (plan.waiting.equals("materials") && !plan.bodyRequired.isEmpty()) {
+            var missing = new JsonObject();
+            for (var entry : plan.bodyRequired.entrySet()) {
+                var material = bodyMaterial(entry.getKey());
+                int lack = entry.getValue().getAsInt() - body.hands.count(material) - chestStock(body, plan, material);
+                if (lack > 0) missing.addProperty(entry.getKey(), lack);
+            }
+            if (!missing.equals(plan.missing)) {
+                plan.missing = missing;
+                PlanStore.get(server).markDirty();
+            }
+        }
+        return plan.missing.deepCopy();
+    }
+
     private static boolean expired(SurveyPlan plan) {
         return plan.document.get("expiresAt").getAsLong() <= System.currentTimeMillis();
     }
@@ -573,6 +798,7 @@ public final class PlanService {
         plan.reason = reason;
         plan.waiting = "";
         plan.missing = new JsonObject();
+        plan.bodyRequired = new JsonObject();
         if (plan.execute && !stopping) {
             var owner = server.getPlayerManager().getPlayer(plan.ownerUuid);
             if (owner != null) owner.sendMessage(Text.literal(describe(plan)), true);
@@ -582,7 +808,10 @@ public final class PlanService {
             store.recordFinish(plan);
         }
         if (!stopping && plan.ownerUuid.equals(config.ownerUuid())) PlanPresentation.transition(server, plan, previous);
-        if (oldGrant != null) {
+        // A body running on this server has no delayed client packets or acknowledgement.
+        // Its next skill tick checks the live grant before moving either hand.
+        boolean localBody = plan.localBodyGrant;
+        if (oldGrant != null && !localBody) {
             store.revocations.put(plan.id, new PlanStore.Revocation(plan, oldGrant, System.nanoTime() + REVOKE_NANOS));
         }
         store.markDirty();
@@ -614,6 +843,12 @@ public final class PlanService {
         for (var plan : store.plans.values()) {
             if (plan.status == PREVIEWED && expired(plan)) {
                 expirePreview(server, store, plan);
+            } else if (hasGrant(plan) && localBodyAlive(server, plan)) {
+                plan.heartbeatDeadline = System.nanoTime() + HEARTBEAT_NANOS;
+                if (plan.status == RUNNING && server.getTicks() % 20 == 0) {
+                    var owner = server.getPlayerManager().getPlayer(plan.ownerUuid);
+                    if (owner != null) owner.sendMessage(Text.literal(progressLabel(plan)), true);
+                }
             } else if (hasGrant(plan) && System.nanoTime() >= plan.heartbeatDeadline) {
                 revoke(server, store, plan, PAUSED, "disconnected", true);
             } else if (plan.status == RUNNING && plan.execute && server.getTicks() % 20 == 0) {
@@ -940,12 +1175,12 @@ public final class PlanService {
             });
             if (positions.isEmpty()) continue;
             store.markDirty();
-            if (plan.execute) {
+            if (plan.execute && !plan.localBodyGrant) {
                 var applied = identity(plan);
                 applied.addProperty("type", "applied");
                 applied.add("positions", positions);
                 PlanChannel.send(player, applied);
-            } else {
+            } else if (!plan.execute) {
                 finishIfDone(world, store, plan);
             }
         }
@@ -996,7 +1231,7 @@ public final class PlanService {
     private static boolean rejectMisplacement(PlanStore store, SurveyPlan plan, ServerPlayerEntity player, BlockPos pos,
                                               String expected, BlockState state) {
         rejectChange(store, plan, "place", pos, "wrong_block_state", BlockDenial.MISPLACEMENT);
-        if (plan.execute) {
+        if (plan.execute && !plan.localBodyGrant) {
             var message = identity(plan);
             message.addProperty("type", "misplacement");
             message.add("pos", position(pos));

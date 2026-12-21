@@ -63,7 +63,7 @@ final class PlanStatusFeed {
         return plan.ownerUuid.equals(config.ownerUuid()) && bot.getUuid().equals(plan.botUuid);
     }
 
-    private static SurveyPlan current(PlanStore store, PlanConfig config, ServerPlayerEntity bot) {
+    static SurveyPlan current(PlanStore store, PlanConfig config, ServerPlayerEntity bot) {
         SurveyPlan latest = null;
         for (var plan : store.plans.values()) {
             if (!visible(plan, config, bot)) continue;
@@ -83,6 +83,15 @@ final class PlanStatusFeed {
         if (!plan.phase.isEmpty()) view.addProperty("phase", plan.phase);
         if (!plan.waiting.isEmpty()) view.addProperty("waiting", plan.waiting);
         if (plan.blockage != null) view.add("blocked", plan.blockage.deepCopy());
+        else if (plan.waiting.equals("materials") && !plan.missing.isEmpty()) {
+            var materials = new java.util.ArrayList<String>();
+            plan.missing.entrySet().forEach(entry -> materials.add(PlanService.materialLabel(entry.getKey())
+                + " ×" + entry.getValue().getAsInt()));
+            var blocked = new JsonObject();
+            blocked.addProperty("reason", "missing_materials");
+            blocked.addProperty("detail", "还缺" + String.join("、", materials) + "，请放进材料箱，准备好后她会继续。");
+            view.add("blocked", blocked);
+        }
         view.addProperty("completed", plan.completed());
         view.addProperty("total", plan.total());
         view.addProperty("violations", plan.violations);

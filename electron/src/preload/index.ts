@@ -89,6 +89,7 @@ const api: DeskPetApi = {
     prepare: () => invoke('speech:prepare', {}), transcribe: pcm => invoke('speech:transcribe', { pcm }), cancel: () => invoke('speech:cancel', {}),
   },
   journal: { preferences: () => invoke('journal:preferences', {}), configure: value => invoke('journal:configure', value),
+    failures: () => invoke('journal:failures', {}), retry: input => invoke('journal:retry', input),
     list: () => invoke('journal:list', {}), edit: input => invoke('journal:edit', input), remove: input => invoke('journal:remove', input) },
   knowledge: {
     getState: () => invoke('knowledge:get-state', {}), chooseVault: () => invoke('knowledge:choose-vault', {}),
@@ -224,6 +225,7 @@ const api: DeskPetApi = {
     clear: () => invoke('companion-recent:clear', {}),
     onChanged: (listener) => on<null>('companion-recent:changed', listener),
     setLocalOnly: (localOnly) => invoke('companion-recent:local-only', { localOnly }),
+    setModelSummary: (enabled) => invoke('companion-recent:model-summary', { enabled }),
   },
   autoMemory: {
     status: () => invoke('auto-memory:status', {}),
@@ -281,6 +283,12 @@ const api: DeskPetApi = {
     cancel: () => invoke('minecraft-companion:cancel', {}),
     disconnect: () => invoke('minecraft-companion:disconnect', {}),
     onChanged: listener => on<MinecraftCompanionSnapshot>('minecraft-companion:changed', listener),
+  },
+  minecraftWorld: {
+    getState: () => invoke('minecraft-world:get-state', {}),
+    mapReady: () => invoke('minecraft-world:map-ready', {}),
+    request: input => invoke('minecraft-world:request', input),
+    setPaused: paused => invoke('minecraft-world:set-paused', { paused }),
   },
   minecraftDedicated: {
     getState: () => invoke('minecraft-dedicated:get-state', {}),
@@ -350,6 +358,9 @@ const api: DeskPetApi = {
   chatWork: {
     list: (sessionId) => invoke('chat-work:list', {sessionId}),
     get: (sessionId, id) => invoke('chat-work:get', {sessionId,id}),
+    methodProposals: (sessionId) => invoke('chat-work:method-proposals', {sessionId}),
+    draftMethod: (id) => invoke('chat-work:draft-method', {id}),
+    dismissMethod: (id) => invoke('chat-work:dismiss-method', {id}),
     openArtifact: (input) => invoke('chat-work:open-artifact', input),
     searchArtifacts: (input) => invoke('chat-work:search-artifacts', input),
     previewArtifact: (input) => invoke('chat-work:preview-artifact', input),

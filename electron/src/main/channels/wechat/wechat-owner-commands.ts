@@ -1,3 +1,5 @@
+import { parseCareFrequencyCommand, type CareFrequencyCommand } from '../../../shared/care-frequency';
+import type { CareFrequencyCommit } from '../../domain/event-proactive-service';
 import { createHash } from 'node:crypto';
 import { nextCronOccurrence, parseCronExpression } from '../../domain/cron-expression';
 import { parseDirectToolCommand } from '../../domain/direct-tool-command';
@@ -14,7 +16,27 @@ export type { WeChatScheduledTaskAuthority } from './wechat-owner-command-schema
 export { WECHAT_SCHEDULED_TASK_LIMITS, WECHAT_SCHEDULED_TASK_TOOLS } from './wechat-scheduled-tasks';
 export type { WeChatScheduledTaskRun } from './wechat-scheduled-tasks';
 
-export interface WeChatOwnerInput { binding: string; eventId: string; text: string }
+export interface WeChatOwnerInput {
+  binding: string; eventId: string; text: string; messageReference?: NonNullable<WeChatOwnerCommandState['tasks'][number]['source']>;
+  /** The owner's own messages just before this one (newest last), e.g. a link followed by "整理这篇". */
+  context?: readonly string[];
+}
+
+const DELEGATION_LIMIT = 290;
+/** Carry the owner's preceding messages into the task, newest first, while the whole stays displayable. */
+export function delegationInstruction(text: string, context: readonly string[] = []): string | null {
+  const instruction = printableWeChatLine(text);
+  if (!instruction || [...instruction].length > 145) return null;
+  const kept: string[] = [];
+  for (const raw of [...context].reverse()) {
+    const line = printableWeChatLine(raw);
+    if (!line) continue;
+    const next = [line, ...kept];
+    if ([...`${instruction}（参考你之前发的：${next.join(' ｜ ')}）`].length > DELEGATION_LIMIT) break;
+    kept.unshift(line);
+  }
+  return kept.length ? `${instruction}（参考你之前发的：${kept.join(' ｜ ')}）` : instruction;
+}
 export interface WeChatOwnerDelivery { binding: string; deliveryId: string; text: string }
 export interface WeChatOwnerHost {
   available(): boolean;
@@ -22,6 +44,7 @@ export interface WeChatOwnerHost {
   status(): Promise<string>;
   model(): Promise<string>;
   checkup?(): Promise<string>;
+  careFrequency?(command: CareFrequencyCommand, commit: CareFrequencyCommit): Promise<string>;
   deliver(input: WeChatOwnerDelivery): Promise<'sent' | 'retry' | 'uncertain'>;
   scheduledTask?: WeChatScheduledTaskHost;
   now?(): number;
@@ -37,9 +60,9 @@ type Cron =
   | { kind: 'cron-list'; scope?: 'tasks' | 'reminders' }
   | { kind: 'cron-add'; expression: string; label: string }
   | { kind: 'cron-cancel'; id: string };
-type Command = OneOff | Cron | WeChatScheduledCommand | { kind: 'help-all' | 'ping' | 'status' | 'model' | 'checkup' };
+type Command = OneOff | Cron | CareFrequencyCommand | WeChatScheduledCommand | { kind: 'help-all' | 'ping' | 'status' | 'model' | 'checkup' };
 
-const commandsHelp = '微信私聊指令：体检（/checkup）、/ping、/status、/model；/search 关键词、/read 链接、/calc 算式、/time；/queue、/pause-queue、/resume-queue、/cancel-queue；/sticker 优先用微信收藏，/sticker library 只用图库。可以说“十分钟后提醒我喝水”，或发 /reminders 查看。发 /cron 查看周期提醒和模型任务用法。';
+const commandsHelp = '微信私聊指令：体检（/checkup）、/ping、/status、/model；/search 关键词、/read 链接、/calc 算式、/time；/queue、/pause-queue、/resume-queue、/cancel-queue；/sticker 优先用微信收藏，/sticker library 只用图库。可以说“十分钟后提醒我喝水”，或发 /reminders 查看。发 /cron 查看周期提醒和模型任务用法。也可以说“以后少主动找我”或“查看陪伴频率”。';
 const remindersHelp = '可说“十分钟后提醒我喝水”或“明早八点半提醒我出门”。发 /reminders 查看，发 /cancel-reminder 编号 取消。';
 const cronHelp = '固定提醒：/cron add 分 时 日 月 周 -- 提醒内容。模型任务：/cron task 分 时 日 月 周 -- 任务内容，或 /cron once 40s -- 任务内容（确认后计时）。用 /cron list 查看，/cron cancel 编号 取消。';
 const recurringGraceMs = 5 * 60_000;
@@ -78,6 +101,8 @@ export function matchWeChatOwnerCommand(raw: string, now = new Date()): Command 
   if (/^\/ping$/iu.test(text)) return { kind: 'ping' };
   if (/^\/status$/iu.test(text)) return { kind: 'status' };
   if (/^\/model$/iu.test(text)) return { kind: 'model' };
+  const care = parseCareFrequencyCommand(text);
+  if (care) return care;
   const task = matchWeChatScheduledTask(text);
   if (task) return task;
   if (/^\/(?:cron\s+once|task\s+(?:in|after))(?:\s|$)/iu.test(text)) return { kind: 'cron-format', syntax: 'once' };
@@ -152,15 +177,35 @@ export class WeChatOwnerCommands {
   }
 
   async handle(input: WeChatOwnerInput): Promise<string | null> {
+    const command = matchWeChatOwnerCommand(input.text, new Date(this.host.now?.() ?? Date.now()));
+    return command ? this.#handle(input, command) : null;
+  }
+
+  /** The host supplies this verified owner turn. The model supplies no task text or destination. */
+  async proposeDelegation(input: WeChatOwnerInput, assertCurrent: () => void): Promise<string> {
+    const instruction = delegationInstruction(input.text, input.context);
+    if (!instruction) return '请用 145 字以内单独告诉我想交给后台的事。';
+    return this.#handle(input, { kind: 'task-propose', delegated: true, instruction, timing: { delayMs: 10_000 } }, assertCurrent);
+  }
+
+  async #handle(input: WeChatOwnerInput, command: Command, assertCurrent?: () => void): Promise<string> {
+    assertCurrent?.();
     if (!wechatOwnerDigest.safeParse(input.eventId).success || !wechatOwnerDigest.safeParse(input.binding).success) throw new Error('wechat.ownerCommandInvalid');
     const now = this.host.now?.() ?? Date.now();
-    const command = matchWeChatOwnerCommand(input.text, new Date(now));
-    if (!command) return null;
     const scheduledGeneration = this.#tasks.generation;
     if (!await this.#bound(input.binding)) throw new Error('wechat.ownerBindingChanged');
     const textDigest = digest(input.text);
     const previous = this.#prior(this.repository.read('wechatOwnerCommands'), input, textDigest);
     if (previous) return previous;
+    if (command.kind === 'care-frequency') {
+      if (!this.host.careFrequency) return '暂时无法读取或调整陪伴频率。';
+      return this.host.careFrequency(command, apply => this.repository.transaction(async profile => {
+        if (!await this.#bound(input.binding)) throw new Error('wechat.ownerBindingChanged');
+        const state = profile.wechatOwnerCommands;
+        const replay = this.#prior(state, input, textDigest);
+        return replay ?? this.#remember(state, input, textDigest, apply(profile));
+      }));
+    }
     const detail = command.kind === 'model' ? await this.host.model() : command.kind === 'status' ? await this.host.status()
       : command.kind === 'checkup' ? compactWeChatCheckup(await this.host.checkup?.() ?? '医生暂时不可用，请在桌宠医生页查看。') : null;
     const isTask = command.kind === 'task-propose' || command.kind === 'task-confirm';
@@ -168,6 +213,7 @@ export class WeChatOwnerCommands {
     const timezone = this.host.timezone?.() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
     const result = await this.repository.transaction(async profile => {
       if (!await this.#bound(input.binding)) throw new Error('wechat.ownerBindingChanged');
+      assertCurrent?.();
       const state = profile.wechatOwnerCommands;
       const replay = this.#prior(state, input, textDigest);
       if (replay) return replay;
@@ -175,10 +221,7 @@ export class WeChatOwnerCommands {
         ? this.#tasks.apply(state, input, command, now, timezone, authority, cronDue)
         : '微信模型任务授权已变化，请重新提交。'
         : this.#apply(state, input, command, now, timezone, detail);
-      const reply = [...safeLine(output)].slice(0, 500).join('');
-      state.receipts.push({ id: input.eventId, binding: input.binding, textDigest, reply });
-      if (state.receipts.length > 1_024) state.receipts.shift();
-      return reply;
+      return this.#remember(state, input, textDigest, output);
     });
     if (command.kind === 'cron-cancel') {
       const cancelled = this.repository.read('wechatOwnerCommands').tasks.find(row => row.binding === input.binding
@@ -188,6 +231,13 @@ export class WeChatOwnerCommands {
     return result;
   }
 
+  #remember(state: State, input: WeChatOwnerInput, textDigest: string, output: string): string {
+    const reply = [...safeLine(output)].slice(0, 500).join('');
+    state.receipts.push({ id: input.eventId, binding: input.binding, textDigest, reply });
+    if (state.receipts.length > 1_024) state.receipts.shift();
+    return reply;
+  }
+
   #prior(state: State, input: WeChatOwnerInput, textDigest: string): string | null {
     const prior = state.receipts.find(row => row.binding === input.binding && row.id === input.eventId);
     if (!prior) return null;
@@ -195,7 +245,7 @@ export class WeChatOwnerCommands {
     return prior.reply;
   }
 
-  #apply(state: State, input: WeChatOwnerInput, command: Exclude<Command, WeChatScheduledCommand>, now: number, timezone: string, detail: string | null): string {
+  #apply(state: State, input: WeChatOwnerInput, command: Exclude<Command, WeChatScheduledCommand | CareFrequencyCommand>, now: number, timezone: string, detail: string | null): string {
     const reminders = state.reminders.filter(row => row.binding === input.binding && row.recurrence === null);
     const recurring = state.reminders.filter(row => row.binding === input.binding && row.recurrence !== null);
     const active = (rows: Reminder[]) => rows.filter(row => row.state === 'active');

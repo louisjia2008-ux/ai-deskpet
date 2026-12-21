@@ -1,0 +1,69 @@
+.mc-house {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 9px;
+  padding: 14px 16px 12px;
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--bow) 14%, transparent) .8px, transparent 1px) center / 16px 16px,
+    radial-gradient(ellipse at 50% 36%, var(--surface-solid), transparent 70%),
+    var(--sky-100);
+  color: var(--strong);
+}
+.mc-house header, .mc-house header > div, .mc-house-phases, .mc-house-phases span, .mc-home-next > div {
+  display: flex; align-items: center; gap: 8px;
+}
+.mc-house header { justify-content: space-between; }
+.mc-house header strong { font-size: 16px; letter-spacing: .5px; }
+.mc-house header span, .mc-house small, .mc-home-next small, .mc-home-next span {
+  color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.mc-house-model {
+  display: block;
+  place-self: center;
+  width: 100%;
+  height: 100%;
+  max-height: 420px;
+  min-height: 0;
+  filter: drop-shadow(0 10px 6px rgb(43 71 102 / 16%));
+}
+.mc-house > small { text-align: center; }
+.mc-house header .mc-house-tools, .mc-house-phases {
+  gap: 2px;
+  border: 1px solid var(--rim-edge);
+  border-radius: 12px;
+  padding: 3px;
+  background: var(--float-fill);
+  box-shadow: var(--capsule-shadow);
+}
+.mc-house-tools button, .mc-house-phases button {
+  justify-content: center; gap: 5px; font-size: 12px; padding: 5px 9px; min-width: 28px; min-height: 28px;
+  border: 0; background: transparent; color: var(--strong); box-shadow: none; border-radius: 9px;
+}
+.mc-house-tools button:not(:last-child) { padding: 4px; }
+.mc-house button:hover:not(:disabled) { background: var(--tinted); color: var(--bow-deep); }
+.mc-house-phases { justify-self: center; width: min(100%, 494px); box-sizing: border-box; }
+.mc-house-phases button { flex: 1; padding: 7px 4px; white-space: nowrap; min-height: 32px; }
+.mc-house-phases span { justify-content: center; width: 17px; height: 17px; font-size: 11px; color: var(--bow-deep); background: var(--sky-100); border-radius: 50%; }
+.mc-house-phases button:disabled { opacity: .65; color: var(--muted); }
+.mc-house-phases button:disabled span { color: var(--muted); background: var(--segment-track); }
+.mc-house button[aria-pressed=true] { color: var(--bow-deep); background: var(--control-selection); font-weight: 600; }
+.mc-house-phases button[aria-pressed=true] span { background: var(--bow); color: var(--button-text); }
+.mc-home-next { display: grid; gap: 4px; }
+.mc-home-next svg { color: var(--bow); }
+.mc-home-next span { margin-left: auto; }
+.mc-home-next small { padding-left: 25px; }
+@container (max-width: 480px) {
+  .mc-house { padding: 9px; gap: 5px; }
+  .mc-house header > div:first-child { flex-wrap: wrap; gap: 2px 6px; }
+  .mc-house header strong { font-size: 14px; }
+  .mc-house-phases button { gap: 3px; padding-inline: 2px; }
+}
+@container (max-width: 420px) {
+  .mc-house-phases span { display: none; }
+  .mc-layers > div { flex-wrap: wrap; }
+}
+@container (max-width: 295px) {
+  .mc-house-phases { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+}

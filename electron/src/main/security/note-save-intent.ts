@@ -3,7 +3,8 @@ const quotedText = /“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|
 const reportingIntro = /^(?:>|fwd\b|(?:请\s*)?(?:帮我\s*)?(?:转发|引用|转述|复述|翻译|举例|示例|例句))/iu;
 const imperative = /^(?:(?:请\s*)?(?:帮我\s*)?(?:记一下|记录一下|存一下|记下来|新建(?:一篇)?笔记)|(?:请\s*)?帮我\s*记(?!得|忆|性|载))/u;
 const referentialImperative = /^(?:请\s*)?(?:帮我\s*)?(?:把\s*)?这(?:个|段|条|份)(?:内容)?\s*(?:记下来|存起来|保存下来|存下来)/u;
-const noteTarget = /笔记(?:库|里)?/gu;
+// 知识库 / Obsidian / vault are the same linked vault the owner calls their notes.
+const noteTarget = /笔记(?:库|里|本)?|(?:本地)?知识库|obsidian|vault/giu;
 const noteAction = /保存|存|记录|记(?!得|忆|性|载)|写|新建|整理/gu;
 // 不错 / 不少 are praise or quantity, not refusals.
 const conditionalOrNegative = /不(?!错|少)|别|没|如果|假如|要是|是否|怎么|如何/u;

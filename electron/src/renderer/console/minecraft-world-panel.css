@@ -1,0 +1,159 @@
+.minecraft-page, .minecraft-world { min-width: 0; container-type: inline-size; }
+.mc-header, .mc-header h1, .mc-header [role=tablist], .mc-header [role=tab], .mc-action-bar, .minecraft-world-shortcuts, .mc-history header,
+.minecraft-world-details header, .mc-pause, .mc-vitals div, .mc-presence, .mc-bed-line, .minecraft-world-map button { display: flex; align-items: center; }
+.mc-header { justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 2px 0 16px; }
+.mc-header h1 { margin: 0; color: var(--strong); font-size: 21px; gap: 9px; letter-spacing: -.5px; }
+.mc-header h1 svg, .mc-history header svg, .mc-bed-line svg { color: var(--bow); }
+.mc-header [role=tablist] { padding: 4px; gap: 2px; background: var(--segment-track); border-radius: 14px; }
+.mc-header button[role=tab] { background: none; border: 0; border-radius: 11px; padding: 7px 16px; min-height: 32px; gap: 7px; color: var(--muted); font-size: 13px; font-weight: 550; }
+.mc-header button[role=tab]:hover { background: var(--tinted); }
+.mc-header button[role=tab][aria-selected=true] { color: var(--bow-deep); background: var(--segment-thumb); box-shadow: var(--segment-shadow); }
+.minecraft-world { display: grid; gap: 16px; font-size: 13px; }
+.minecraft-world .panel { margin: 0; min-width: 0; border-radius: 20px; padding: 20px; }
+.minecraft-world h2 { margin: 0; font-size: 16px; color: var(--strong); line-height: 1.4; }
+.minecraft-world-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(254px, 29%, 310px); gap: 16px; }
+.minecraft-world .minecraft-world-map { display: flex; flex-direction: column; padding: 7px; gap: 4px; }
+.minecraft-world-map-view { position: relative; isolation: isolate; overflow: hidden; border-radius: 15px; flex: 1; min-height: clamp(340px, 45vh, 510px); background: var(--pane-fill); }
+.minecraft-world-map-view iframe, .minecraft-world-map-photo, .mc-surface, .minecraft-world-map-empty { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.minecraft-world-map-photo { object-fit: cover; }
+.mc-map-loading { position: absolute; z-index: 3; bottom: 62px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 16px; background: var(--surface-solid); color: var(--strong); box-shadow: var(--segment-shadow); white-space: nowrap; }
+.minecraft-world-map-empty { display: grid; place-content: center; text-align: center; justify-items: center; gap: 9px; padding: 20px; color: var(--muted); background: radial-gradient(ellipse at center,var(--sky-50),var(--sky-200)); }
+.minecraft-world-map-empty svg { color: var(--bow); }
+.minecraft-world-map-empty strong { font-size: 16px; }
+.mc-surface { overflow: hidden; user-select: none; }
+.mc-terrain-layer { position: absolute; inset: 0; }
+.mc-surface canvas { display: block; position: absolute; image-rendering: pixelated; touch-action: none; cursor: grab; }
+.mc-surface canvas:active { cursor: grabbing; }
+.mc-surface:focus-within { outline: 3px solid var(--bow); outline-offset: -3px; }
+.mc-pin { position: absolute; display: grid; place-items: center; border-radius: 50%; transform: translate(-50%,-50%); pointer-events: none; }
+.mc-bed, .mc-visitor { width: 26px; height: 26px; color: var(--button-text); background: var(--pink); border: 2px solid var(--surface-solid); box-shadow: var(--capsule-shadow); }
+.mc-visitor { background: var(--blue-strong); }
+.mc-her { width: 16px; height: 16px; background: var(--blue-strong); border: 3px solid var(--button-text); box-shadow: 0 0 0 6px color-mix(in srgb, var(--bow) 32%,transparent), var(--capsule-shadow); }
+.mc-her span { position: absolute; bottom: 14px; background: var(--surface-solid); border: 2px solid var(--bow-deep); border-radius: 50%; width: 42px; height: 42px; display: grid; place-content: center; box-shadow: var(--pane-shadow); }
+.mc-pixel { height: 36px; width: 36px; display: block; }
+.mc-surface .mc-map-controls, .mc-map-clock, .mc-map-location, .minecraft-world-map .mc-open-map, .mc-map-note, .mc-map-scale {
+  position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 0 12px; gap: 7px; border: 0; height: 32px; line-height: 1;
+  color: var(--strong); border-radius: 11px; box-shadow: var(--capsule-shadow); background: var(--float-fill); backdrop-filter: var(--pane-blur); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.mc-map-clock, .mc-map-location, .mc-map-note, .mc-map-scale { pointer-events: none; }
+.mc-map-clock { top: 14px; left: 14px; }
+.mc-map-clock svg { color: var(--gold); }
+.mc-map-clock span, .mc-map-location code { border-left: 1px solid var(--border); padding-left: 8px; }
+.mc-map-location { bottom: 14px; left: 14px; }
+.mc-map-location code { background: none; font-size: 11px; color: var(--text); white-space: pre; }
+.minecraft-world-map .mc-open-map { right: 14px; top: 14px; }
+.mc-surface .mc-map-controls { right: 14px; bottom: 58px; flex-direction: column; height: auto; gap: 0; padding: 2px; }
+.mc-map-controls button { padding: 0; width: 32px; height: 32px; min-height: 0; border: 0; color: var(--strong); background: none; box-shadow: none; justify-content: center; border-radius: 9px; font-size: 17px; }
+.mc-map-controls button + button { border-top: 1px solid var(--border); }
+.mc-map-controls button[aria-pressed=true] { color: var(--bow); background: var(--control-selection); }
+.mc-map-controls button:hover:not(:disabled), .minecraft-world-map button.mc-open-map:hover:not(:disabled) { color: var(--bow-deep); background: var(--surface-solid); }
+.mc-map-scale { right: 14px; bottom: 14px; font-size: 11px; }
+.mc-map-scale i { height: 6px; border: 2px solid currentColor; border-top: 0; }
+.mc-map-note { left: 14px; bottom: 54px; }
+.mc-action-bar { padding: 7px 6px 4px; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.mc-action-bar button { gap: 6px; height: 34px; min-height: 0; font-size: 13px; border-radius: 11px; padding: 0 13px; }
+.minecraft-world-shortcuts { flex-wrap: wrap; gap: 3px; }
+.minecraft-world-shortcuts button { padding: 0 10px; border: 0; background: none; color: var(--text); box-shadow: none; }
+.minecraft-world-shortcuts button:hover:not(:disabled) { background: var(--selected); color: var(--bow-deep); }
+.minecraft-world-shortcuts svg { color: var(--bow); font-size: 17px; }
+.mc-map-caption { display: flex; flex-wrap: wrap; justify-content: space-between; font-size: 12px; color: var(--muted); gap: 4px; padding: 1px 9px 8px; }
+.minecraft-world .minecraft-world-details { display: flex; flex-direction: column; gap: 15px; }
+.minecraft-world-details header { gap: 10px; }
+.mc-portrait { background: var(--sky-100); border: 1px solid var(--rim-edge); padding: 4px; border-radius: 15px; box-shadow: var(--glass-rim); }
+.mc-presence { gap: 6px; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.mc-presence::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.mc-presence[data-live=true]::before { background: var(--success); }
+.minecraft-world-details .mc-pause { margin-left: auto; gap: 4px; color: var(--bow-deep); background: var(--control-selection); border: 0; padding: 6px 9px; border-radius: 99px; font-size: 12px; min-height: 0; box-shadow: none; }
+.minecraft-world-details .mc-pause:hover:not(:disabled) { background: var(--sky-200); }
+.mc-activity { display: grid; gap: 3px; padding: 12px 14px; background: var(--soft); border-radius: 13px; color: var(--muted); line-height: 1.5; font-size: 12px; overflow-wrap: anywhere; }
+.mc-log-goal { display: flex; justify-content: space-between; align-items: center; margin-top: 5px; color: var(--bow-deep); }
+.mc-log-goal b { font-variant-numeric: tabular-nums; }
+.mc-activity strong { font-size: 14px; color: var(--strong); }
+.mc-vitals { display: grid; grid-template-columns: 1fr 1fr; }
+.mc-vitals div { display: grid; grid-template-columns: 20px auto; gap: 3px; color: var(--muted); font-size: 12px; }
+.mc-vitals div + div { border-left: 1px solid var(--hairline); padding-left: 16px; }
+.mc-vitals b { grid-column: span 2; color: var(--strong); font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mc-vitals small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.mc-vitals svg { font-size: 17px; color: var(--pink); }
+.mc-vitals div + div svg { color: var(--gold); }
+.minecraft-world-needs { display: grid; gap: 11px; border-top: 1px solid var(--hairline); padding-top: 14px; }
+.minecraft-world-need { display: grid; grid-template-columns: 2.5em minmax(20px,1fr) 4.5em; align-items: center; gap: 10px; font-size: 12px; }
+.minecraft-world-need small { font-size: 12px; text-align: right; color: var(--muted); }
+.minecraft-world-need meter { width: 100%; height: 12px; appearance: none; }
+.minecraft-world-need meter::-webkit-meter-bar { height: 6px; background: var(--segment-track); border-radius: 6px; border: none; }
+.minecraft-world-need meter::-webkit-meter-optimum-value { background: var(--bow); border-radius: 6px; }
+.minecraft-world-need meter::-webkit-meter-suboptimum-value { background: var(--fish); border-radius: 6px; }
+.minecraft-world-need meter::-webkit-meter-even-less-good-value { background: var(--pink); border-radius: 6px; }
+.mc-bed-line { margin-top: auto; gap: 7px; padding-top: 13px; border-top: 1px solid var(--hairline); }
+.mc-bed-line span { color: var(--muted); margin-left: auto; font-size: 12px; }
+.mc-watch-hint { line-height: 1.6; color: var(--muted); font-size: 12px; }
+.minecraft-world .mc-construction { padding: 14px 20px; }
+.mc-construction summary { font-size: 14px; font-weight: 600; color: var(--strong); cursor: pointer; }
+.mc-construction .dedicated-plan { margin-top: 12px; }
+.mc-history .text-button { color: var(--bow-deep); }
+.mc-history header { gap: 8px; margin-bottom: 10px; }
+.minecraft-world-timeline { list-style: none; margin: 0; padding: 0; }
+.minecraft-world-timeline li { display: grid; grid-template-columns: 128px 1fr; gap: 14px; padding: 11px 0; border-top: 1px solid var(--hairline); align-items: baseline; line-height: 1.5; }
+.minecraft-world-timeline p { margin: 0; overflow-wrap: anywhere; }
+.minecraft-world-timeline time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.minecraft-world-confirm { width: min(420px,90vw); padding: 24px; border: 1px solid var(--rim-edge); border-radius: 20px; background: var(--sheet-base); color: var(--text); box-shadow: var(--float-shadow); }
+.minecraft-world-confirm::backdrop { background: color-mix(in srgb, var(--strong) 24%, transparent); }
+.minecraft-world-confirm p { line-height: 1.7; margin: 16px 0; }
+.minecraft-world-confirm .button-row { justify-content: flex-end; }
+@container (max-width: 710px) {
+  .minecraft-world-layout { grid-template-columns: 1fr; }
+  .minecraft-world-map-view { min-height: clamp(280px, 57cqw, 370px); }
+  .minecraft-world .minecraft-world-details { gap: 12px; }
+  .mc-vitals div { grid-template-columns: 20px auto 1fr; }
+  .mc-vitals b { grid-column: 3; font-size: 16px; text-align: center; }
+}
+@container (max-width: 425px) {
+  .mc-header [role=tablist] { width: 100%; }
+  .mc-header button[role=tab] { flex: 1; justify-content: center; }
+  .mc-action-bar button { font-size: 12px; padding: 0 6px; gap: 4px; }
+  .mc-map-scale { display: none; }
+  .minecraft-world-timeline li { grid-template-columns: 1fr; gap: 4px; }
+}
+.mc-layers, .mc-layers > div, .mc-hut label { display: flex; align-items: center; }
+.mc-layers { justify-content: space-between; margin: 4px 6px 6px; gap: 6px; }
+.mc-layers > div { padding: 3px; gap: 1px; border-radius: 12px; background: var(--segment-track); }
+.mc-layers button, .minecraft-world-map .mc-atlas-dims button { padding: 6px 12px; min-height: 28px; color: var(--muted); font-size: 12px; border: none; background: none; border-radius: 9px; box-shadow: none; }
+.mc-layers button[aria-pressed=true], .minecraft-world-map .mc-atlas-dims button[aria-pressed=true] { background: var(--segment-thumb); color: var(--bow-deep); box-shadow: var(--segment-shadow); }
+.mc-layers small { margin-right: 6px; font-size: 12px; color: var(--muted); }
+.mc-atlas { background: var(--pane-fill); }
+.mc-atlas .mc-atlas-dims { pointer-events: auto; padding: 3px; gap: 0; height: auto; }
+.mc-atlas .mc-map-note { bottom: 56px; }
+.mc-hut { display: grid; gap: 7px; color: var(--muted); font-size: 12px; }
+.mc-hut strong { color: var(--strong); font-size: 13px; }
+.mc-hut label { gap: 8px; font-variant-numeric: tabular-nums; }
+.mc-hut progress { flex: 1; min-width: 0; width: 100%; height: 9px; accent-color: var(--bow); }
+@container (max-width: 460px) {
+  .mc-layers small { display: none; }
+  .mc-layers button, .minecraft-world-map .mc-atlas-dims button { padding: 5px 8px; }
+}
+
+.mc-mine { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mc-mine summary { color: var(--bow-deep); cursor: pointer; font-weight: 600; }
+.mc-mine-chart { display: grid; gap: 5px; padding-top: 9px; }
+.mc-mine-chart > div { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.mc-mine-chart svg { width: 100%; color: var(--bow); display: block; }
+.mc-mine-here { fill: var(--pink); stroke: var(--surface-solid); stroke-width: 2; }
+.mc-mine-chart button { border: 0; background: var(--soft); color: var(--bow-deep); font-size: inherit; border-radius: 10px; min-height: 28px; }
+.mc-mine-chart button:hover { background: var(--tinted); }
+.mc-supplies { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mc-supplies summary { color: var(--bow-deep); font-weight: 600; cursor: pointer; }
+.mc-supplies dl { display: grid; gap: 6px; margin: 10px 0 6px; }
+.mc-supplies dl div { display: flex; justify-content: space-between; gap: 8px; }
+.mc-supplies dd { margin: 0; color: var(--strong); }
+.mc-supplies small { font-size: 11px; line-height: 1.5; }
+
+.mc-workshops { display: grid; gap: 8px; }
+.mc-machine { display: grid; place-items: center; height: 26px; width: 26px; color: var(--button-text); border-radius: 9px; }
+.mc-pin.mc-machine { border: 2px solid var(--surface-solid); }
+.mc-smelter { background: var(--gold); }
+.mc-collector { background: var(--bow-deep); }
+.mc-device { display: flex; gap: 9px; align-items: center; font-size: 13px; }
+.mc-device > div { display: grid; gap: 2px; margin-right: auto; }
+.mc-device small { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.mc-device button { display: grid; place-items: center; height: 30px; width: 30px; border: 0; border-radius: 10px; background: var(--soft); color: var(--bow-deep); cursor: pointer; }
+.mc-device button:hover { background: var(--surface-solid); }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ import { birthdayPrompt, defaultCharacterProfile } from '../../shared/character'
 import { qqGroupSender } from '../../shared/qq-channel';
 import type { ProviderAdapter, ProviderChatRequest } from '../providers/types';
 import { EncryptedJsonStore } from '../persistence/encrypted-json-store';
-import { CompanionJournal, diaryMaterial } from './companion-journal';
+import { CompanionJournal, diaryDeadlineMs, diaryMaterial } from './companion-journal';
 import { createDefaultState } from './schemas';
 import { prepareChatContext } from './chat-context';
 import { selectAllowedHistory } from './chat-context-policy';
@@ -24,6 +24,9 @@ import { MemorySleepService } from './memory-sleep';
 import { MemoryService } from './memory-service';
 import { assertDeliverableToQq } from '../security/channel-disclosure-policy';
 import { qqChannel } from '../security/execution-context';
+import { selectMinecraftDiaryHighlights } from '../../shared/minecraft-world-events';
+import type { MinecraftWorldEvent } from '../../shared/minecraft-world-events';
+import { companionDiaryDate } from './companion-journal';
 
 const roots: string[] = [], vault = { getVaultKey: async () => Buffer.alloc(32, 8) };
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))); });
@@ -44,6 +47,116 @@ async function fixture() {
   const input = { now: Date.parse('2026-11-15T03:01:00Z'), timezone: 'UTC', available: () => true, state: () => state, suppressed: () => false, complete };
   return { journal, state, session, message, input, path, complete };
 }
+
+function minecraftHighlights() {
+  const events: MinecraftWorldEvent[] = [
+    { version: 1, id: '11111111-1111-4111-8111-111111111111', worldId: '22222222-2222-4222-8222-222222222222',
+      at: stamp, gameDay: 31, gameTime: 200, dimension: 'minecraft:overworld', position: { x: 0, y: 64, z: 0 },
+      actor: 'god', type: 'structure_generated', description: '在我家旁边放了一座村庄' },
+    { version: 1, id: '33333333-3333-4333-8333-333333333333', worldId: '22222222-2222-4222-8222-222222222222',
+      at: `${date}T23:00:00.000Z`, gameDay: 60, gameTime: 18_000, dimension: 'minecraft:overworld', position: { x: 0, y: 64, z: 0 },
+      actor: 'her', type: 'sleep', description: '回家睡觉了' },
+  ];
+  return selectMinecraftDiaryHighlights(events, date, 'UTC')!;
+}
+
+it('combines selected Minecraft facts with owner conversations in the existing single diary request', async () => {
+  const f = await fixture(), minecraft = minecraftHighlights();
+  await f.journal.tick({ ...f.input, minecraft: () => minecraft });
+  expect(f.complete).toHaveBeenCalledOnce();
+  const material = JSON.parse((f.complete.mock.calls[0] as unknown as [string])[0]) as { minecraft: { events: { fact: string }[] }; sources: unknown[] };
+  expect(material.minecraft.events[0]!.fact).toContain('主人（以上帝身份）');
+  expect(material.sources).toHaveLength(1);
+  expect(f.journal.list()[0]).toMatchObject({ text: expect.stringContaining('今天在 MC 里过了第 31 天到第 60 天。'),
+    minecraft: { worldId: minecraft.worldId, firstGameDay: 31, lastGameDay: 60, events: [{ id: minecraft.highlights[0]!.id, digest: expect.any(String) },
+      { id: minecraft.highlights[1]!.id, digest: expect.any(String) }] } });
+  expect(f.journal.list()[0]!.sources.map(source => source.id)).toEqual([f.message.id]);
+  expect(await readFile(f.path, 'utf8')).not.toContain('村庄');
+});
+
+it('can write a Minecraft-only day and keeps its lineage after reopening and owner deletion', async () => {
+  const f = await fixture(); f.state.chatMessages = [];
+  await f.journal.tick({ ...f.input, minecraft: () => minecraftHighlights() });
+  expect(f.complete).toHaveBeenCalledOnce(); expect(f.journal.list()[0]!.sources).toEqual([]);
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  expect(reopened.list()[0]!.minecraft?.events).toHaveLength(2);
+  expect(reopened.context(f.state, 'remote', () => false).summaries).toHaveLength(1);
+  await reopened.remove({ date, revision: 1 });
+  expect(reopened.context(f.state, 'remote', () => false).summaries).toEqual([]);
+});
+
+it('counts one Minecraft diary attempt across concurrent ticks, model failure, and restart', async () => {
+  const f = await fixture(); f.state.chatMessages = []; f.complete.mockRejectedValueOnce(new Error('synthetic offline'));
+  const input = { ...f.input, minecraft: () => minecraftHighlights() };
+  await Promise.all([f.journal.tick(input), f.journal.tick(input)]);
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize(); await reopened.tick(input);
+  expect(f.complete).toHaveBeenCalledOnce(); expect(reopened.list()).toEqual([]);
+});
+
+it('makes no Minecraft diary request while disabled or when the real day has no events', async () => {
+  const f = await fixture(); f.state.chatMessages = [];
+  await f.journal.configure({ ...f.journal.preferences(), diaryEnabled: false });
+  await f.journal.tick({ ...f.input, minecraft: () => minecraftHighlights() });
+  expect(f.complete).not.toHaveBeenCalled();
+  await f.journal.configure({ ...f.journal.preferences(), diaryEnabled: true });
+  await f.journal.tick({ ...f.input, minecraft: () => undefined });
+  expect(f.complete).not.toHaveBeenCalled(); expect(f.journal.list()).toEqual([]);
+});
+
+it('rechecks Minecraft material before saving and does not attach another real day', async () => {
+  const f = await fixture(), minecraft = minecraftHighlights();
+  await f.journal.tick({ ...f.input, minecraft: () => minecraft, complete: async (_material, _signal, assertCurrent) => {
+    minecraft.highlights = [];
+    expect(assertCurrent).toThrow('diary.contextChanged');
+    return { text: '必须丢弃', summary: '必须丢弃' };
+  } });
+  expect(f.journal.list()).toEqual([]);
+  const other = await fixture();
+  await other.journal.tick({ ...other.input, minecraft: () => ({ ...minecraftHighlights(), date: '2026-11-15' }) });
+  expect(other.complete).not.toHaveBeenCalled();
+});
+
+it('uses the same calendar cutoff for loading world facts and scheduling the diary', () => {
+  expect(companionDiaryDate(Date.parse('2026-12-09T03:00:00+08:00'), 'Asia/Shanghai')).toBe('2026-12-08');
+  expect(companionDiaryDate(Date.parse('2026-12-09T00:00:00+08:00'), 'Asia/Shanghai')).toBe('2026-12-08');
+  expect(companionDiaryDate(Date.parse('2026-12-08T23:59:00+08:00'), 'Asia/Shanghai')).toBe('2026-12-07');
+});
+
+it('catches up yesterday just after midnight and does not request it again after 03:00', async () => {
+  const f = await fixture(); f.state.chatMessages = [];
+  await f.journal.tick({ ...f.input, now: Date.parse('2026-11-15T00:01:00Z'), minecraft: () => minecraftHighlights() });
+  await f.journal.tick({ ...f.input, now: Date.parse('2026-11-15T03:01:00Z'), minecraft: () => minecraftHighlights() });
+  expect(f.complete).toHaveBeenCalledOnce(); expect(f.journal.list()[0]!.date).toBe(date);
+});
+
+it('does not consume an empty day before the final local event arrives, then makes only one durable attempt', async () => {
+  const f = await fixture(); f.state.chatMessages = [];
+  await f.journal.tick({ ...f.input, minecraft: () => undefined });
+  expect(f.complete).not.toHaveBeenCalled();
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  await reopened.tick({ ...f.input, minecraft: () => minecraftHighlights() });
+  await reopened.tick({ ...f.input, minecraft: () => minecraftHighlights() });
+  expect(f.complete).toHaveBeenCalledOnce(); expect(reopened.list()).toHaveLength(1);
+});
+
+it('never re-uploads raw Minecraft chat after the original chat source became private', async () => {
+  const f = await fixture(); f.session.historyPrivacy = 'local-only';
+  const chat: MinecraftWorldEvent = { ...minecraftHighlights().highlights[0]!, type: 'chat', actor: 'her', description: 'PRIVATE_SOURCE_MODEL_REPLY' };
+  const selected = selectMinecraftDiaryHighlights([chat], date, 'UTC');
+  await f.journal.tick({ ...f.input, minecraft: () => selected });
+  expect(f.complete).not.toHaveBeenCalled(); expect(f.journal.list()).toEqual([]);
+});
+
+it('withdraws a combined Minecraft diary when its owner conversation source becomes private', async () => {
+  const f = await fixture();
+  await f.journal.tick({ ...f.input, minecraft: () => minecraftHighlights() });
+  const context = f.journal.context(f.state, 'remote', () => false);
+  expect(context.references).toHaveLength(1);
+  f.session.historyPrivacy = 'local-only';
+  expect(f.journal.context(f.state, 'remote', () => false).summaries).toEqual([]);
+  expect(f.journal.referenceRetained(context.references[0]!, f.state, () => false)).toBe(false);
+  expect(f.journal.exportableCopies(f.state, () => false)).toEqual([]);
+});
 
 it('keeps startup usable and exposes an unreadable diary without overwriting encrypted data', async () => {
   const f = await fixture(), original = await readFile(f.path);
@@ -144,6 +257,126 @@ it('makes at most one catch-up attempt across concurrent ticks and restart, incl
   await reopened.tick(f.input); expect(f.complete).toHaveBeenCalledOnce();
   await reopened.tick({ ...f.input, now: Date.parse('2026-11-20T03:01:00Z') });
   expect(f.complete).toHaveBeenCalledOnce(); // missed dates are never replayed as a burst
+});
+
+it('recovers only the failed date on an explicit, current request; edits and deletions cannot be replayed', async () => {
+  const f = await fixture();
+  f.complete.mockRejectedValueOnce(new Error('provider.timeout'));
+  expect(await f.journal.tick(f.input)).toBe('failed');
+  const record = f.journal.failures('UTC')[0]!;
+  expect(record).toEqual({ date, revision: 1, code: 'diary.timeout' });
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  expect(await reopened.tick(f.input)).toBe('stale');
+  expect(await reopened.tick(f.input, { ...record, date: '2026-11-13' })).toBe('stale');
+  expect(f.complete).toHaveBeenCalledOnce();
+  f.complete.mockRejectedValueOnce(new Error('diary.noCloud'));
+  expect(await Promise.all([reopened.tick(f.input, record), reopened.tick(f.input, record)])).toEqual(['failed', 'busy']);
+  expect(await reopened.tick(f.input, record)).toBe('stale');
+  const next = reopened.failures('UTC')[0]!;
+  expect(next).toEqual({ date, revision: 2, code: 'diary.noCloud' });
+  expect(await reopened.tick(f.input, next)).toBe('written');
+  await reopened.edit({ date, revision: 1, text: 'Owner revision' });
+  expect(await reopened.tick(f.input, next)).toBe('stale');
+  expect(reopened.list()[0]?.text).toBe('Owner revision');
+  await reopened.remove({ date, revision: 2 });
+  expect(await reopened.tick(f.input, next)).toBe('stale');
+  expect(reopened.failures('UTC')).toEqual([]);
+  expect(f.complete).toHaveBeenCalledTimes(3);
+});
+
+it('keeps every existing entry when all diary slots are full and skips the model request', async () => {
+  const f = await fixture();
+  await f.journal.tick(f.input);
+  const template = f.journal.list()[0]!;
+  const raw = new EncryptedJsonStore<Record<string, unknown>>({ path: f.path, vault,
+    schema: z.record(z.string(), z.unknown()), defaultValue: () => ({}) });
+  const saved = await raw.load();
+  const entries = Array.from({ length: 366 }, (_, index) => ({ ...template, edited: true,
+    date: new Date(Date.parse(stamp) - (index + 1) * 86_400_000).toISOString().slice(0, 10) }));
+  const record = { date, revision: 1, code: 'diary.timeout' };
+  await raw.save({ ...saved, entries, failedDates: [record] });
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  expect(await reopened.tick(f.input, record)).toBe('full');
+  expect(f.complete).toHaveBeenCalledOnce();
+  expect(reopened.list()).toEqual(entries);
+});
+
+it('reads a legacy failure, keeps it through an empty night, and rechecks permission on each explicit retry', async () => {
+  const f = await fixture();
+  const raw = new EncryptedJsonStore<Record<string, unknown>>({ path: f.path, vault,
+    schema: z.record(z.string(), z.unknown()), defaultValue: () => ({}) });
+  const legacy = await raw.load();
+  delete legacy.failedDates;
+  await raw.save({ ...legacy, lastDate: date, lastFailureAt: new Date(f.input.now).toISOString(), errorCode: 'diary.failed' });
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  const record = reopened.failures('UTC')[0]!;
+  expect(record).toEqual({ date, revision: 1, code: 'diary.failed' });
+  expect(await reopened.tick({ ...f.input, now: f.input.now + 86_400_000 })).toBe('no-material');
+  expect(reopened.failures('UTC')).toEqual([record]);
+  expect(await reopened.tick({ ...f.input, available: () => false }, record)).toBe('unavailable');
+  await reopened.configure({ ...reopened.preferences(), diaryEnabled: false });
+  expect(await reopened.tick(f.input, record)).toBe('unavailable');
+  await reopened.configure({ ...reopened.preferences(), diaryEnabled: true });
+  f.session.historyPrivacy = 'local-only';
+  expect(await reopened.tick(f.input, record)).toBe('no-material');
+  expect(f.complete).not.toHaveBeenCalled();
+  delete f.session.historyPrivacy;
+  const fresh = reopened.failures('UTC')[0]!;
+  expect(fresh).toEqual({ date, revision: 2, code: 'diary.noMaterial' });
+  expect(await reopened.tick({ ...f.input, complete: async (_material, _signal, guard) => {
+    f.session.historyPrivacy = 'local-only';
+    guard();
+    return { text: 'must not persist', summary: 'unsafe' };
+  } }, fresh)).toBe('failed');
+  expect(reopened.failures('UTC')[0]?.code).toBe('diary.contextChanged');
+  expect(reopened.list()).toEqual([]);
+});
+
+it('admits a 92 second model and reports the overall deadline even if the adapter turns abort into a generic AbortError', async () => {
+  const slow = await fixture(), stalled = await fixture();
+  const signals: AbortSignal[] = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const run = (f: typeof slow) => {
+      let started!: () => void;
+      const entered = new Promise<void>(resolve => { started = resolve; });
+      const outcome = f.journal.tick({ ...f.input, complete: async (_material, signal) => {
+        signals.push(signal); started();
+        return new Promise((resolve, reject) => {
+          if (f === slow) setTimeout(() => resolve({ text: 'Synthetic slow success', summary: 'Synthetic' }), 92_000);
+          signal.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), { once: true });
+        });
+      } });
+      return { entered, outcome };
+    };
+    const first = run(slow); await first.entered; await vi.advanceTimersByTimeAsync(92_000);
+    expect(await first.outcome).toBe('written');
+    const second = run(stalled); await second.entered; await vi.advanceTimersByTimeAsync(diaryDeadlineMs);
+    expect(await second.outcome).toBe('failed');
+    expect(signals[1]?.aborted).toBe(true);
+    expect(stalled.journal.failures('UTC')[0]?.code).toBe('diary.timeout');
+  } finally { vi.useRealTimers(); }
+});
+
+it('leaves an interrupted claim recoverable after a crash without submitting a second model request at startup', async () => {
+  const f = await fixture();
+  let started!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const interrupted = f.journal.tick({ ...f.input, complete: async (_material, signal) => {
+    started();
+    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('interrupted')), { once: true }));
+  } });
+  await entered;
+  const savedAtDispatch = f.path + '.crash';
+  await copyFile(f.path, savedAtDispatch);
+  await f.journal.shutdown(); expect(await interrupted).toBe('failed');
+  const restarted = new CompanionJournal(savedAtDispatch, vault); await restarted.initialize();
+  expect(await restarted.tick(f.input)).toBe('stale');
+  expect(f.complete).not.toHaveBeenCalled();
+  const record = restarted.failures('UTC')[0]!;
+  expect(record).toEqual({ date, revision: 1, code: 'diary.interrupted' });
+  expect(await restarted.tick(f.input, record)).toBe('written');
+  expect(f.complete).toHaveBeenCalledOnce();
 });
 
 it('rechecks at the actual request boundary and discards a revoked in-flight diary', async () => {

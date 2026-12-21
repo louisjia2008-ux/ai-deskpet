@@ -91,7 +91,7 @@ final class PlanPresentation {
         lines.add(statusLabel(plan.status) + (reason.isEmpty() ? "" : " · " + reason));
         lines.add(phaseLabel(plan.phase) + " · " + count(plan) + (wait.isEmpty() ? "" : " · " + wait));
         for (var item : plan.missing.entrySet()) {
-            lines.add("缺料 " + item.getKey() + " ×" + item.getValue().getAsInt());
+            lines.add("还缺 " + PlanService.materialLabel(item.getKey()) + " ×" + item.getValue().getAsInt());
         }
         if (pos != null) lines.add((death ? "机器人死亡" : "受阻") + " · " + pos.toShortString());
         if (plan.blockage != null && plan.blockage.has("detail")) {
@@ -137,7 +137,7 @@ final class PlanPresentation {
 
     private static String contextualStatus(SurveyPlan plan) {
         return switch (plan.status) {
-            case CONFIRMED -> "等待机器人接单";
+            case CONFIRMED -> plan.waiting.isEmpty() ? "等她开始建造" : waitingLabel(plan.waiting);
             case PAUSED -> "已暂停 · " + PlanService.reasonLabel(plan.reason);
             default -> waitingLabel(plan.waiting);
         };
@@ -147,8 +147,8 @@ final class PlanPresentation {
         return switch (status) {
             case DRAFT -> "草稿";
             case PREVIEWED -> "已预览";
-            case CONFIRMED -> "已确认，等待机器人接单";
-            case RUNNING -> "运行中";
+            case CONFIRMED -> "已确认，等她继续建造";
+            case RUNNING -> "施工中";
             case PAUSED -> "已暂停";
             case COMPLETED -> "已完成";
             case FAILED -> "失败";
@@ -182,6 +182,7 @@ final class PlanPresentation {
             case "night" -> "夜里停工";
             case "materials" -> "等材料";
             case "chest_full" -> "等材料箱腾出空间";
+            case "danger" -> "先避开附近的危险";
             default -> "";
         };
     }

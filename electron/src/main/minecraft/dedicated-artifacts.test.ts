@@ -1,13 +1,39 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { ensureDownload } from './dedicated-artifacts';
+import { DEDICATED_MAP_ARTIFACT, DEDICATED_MAP_URL, ensureDownload, prepareDedicatedMapConfiguration } from './dedicated-artifacts';
 
 const URL = 'https://example.invalid/fixture.jar';
 const contents = 'verified';
 const checksum = createHash('sha256').update(contents).digest('hex');
+
+test('managed squaremap is pinned to the official Fabric 1.21.8 artifact', () => {
+  expect(DEDICATED_MAP_ARTIFACT).toEqual({
+    version: '1.3.8', file: 'squaremap-fabric-mc1.21.8-1.3.8.jar', size: 8_849_492,
+    url: 'https://github.com/jpenilla/squaremap/releases/download/v1.3.8/squaremap-fabric-mc1.21.8-1.3.8.jar',
+    sha256: '3d7c46e83f531c7fc5963839549a39b1b70d3e18150b888a6b4782231fd635cf',
+  });
+  expect(DEDICATED_MAP_URL).toBe('http://127.0.0.1:38271');
+});
+
+test('startup replaces an unsafe existing map binding and prevents remote player-head requests', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'deskpet-map-config-test-'));
+  try {
+    await mkdir(join(directory, 'squaremap'));
+    await writeFile(join(directory, 'squaremap', 'config.yml'), 'settings:\n  internal-webserver:\n    bind: 0.0.0.0\n');
+    await prepareDedicatedMapConfiguration(directory);
+    const config = await readFile(join(directory, 'squaremap', 'config.yml'), 'utf8');
+    expect(config).toContain("bind: '127.0.0.1'");
+    expect(config).toContain('port: 38271');
+    expect(config).toContain('update-checker: false');
+    expect(config).toContain('show-head: false');
+    expect(config).toContain("heads-url: ''");
+    expect(config).not.toContain('0.0.0.0');
+    expect(await readdir(join(directory, 'squaremap'))).toEqual(['config.yml']);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test('retries a transient HTTP failure and interrupted body, then publishes checked bytes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'deskpet-download-test-'));

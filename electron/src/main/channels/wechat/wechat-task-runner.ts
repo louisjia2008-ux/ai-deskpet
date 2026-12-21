@@ -107,7 +107,7 @@ async function untilAbort<T>(signal: AbortSignal, operation: () => Promise<T>): 
 /** Run one confirmed schedule with fixed tool and generation ceilings. Provider selection belongs to the host. */
 export async function runWeChatScheduledTask(input: WeChatTaskRunnerInput, dependencies: WeChatTaskRunnerDependencies): Promise<string> {
   const instruction = input.instruction.trim();
-  if (!instruction || [...instruction].length > 145 || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(instruction)) {
+  if (!instruction || [...instruction].length > 290 || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(instruction)) {
     throw new Error('wechat.taskInvalid');
   }
   const bound = (key: LimitName): number => {

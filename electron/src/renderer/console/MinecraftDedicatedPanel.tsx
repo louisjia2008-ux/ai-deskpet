@@ -12,6 +12,9 @@ const copy = {
   world: ['本地 Minecraft 世界', 'Local Minecraft world'],
   autoStart: ['开启后随 DeskPet 启动。关闭会停止服务器。', 'Starts with DeskPet when enabled. Turning this off stops the server.'],
   unpackaged: ['当前版本未打包专用服 Mod。', 'This build does not include the dedicated-server mod.'],
+  firstStart: ['第一次启动要先下载游戏文件，可能需要几分钟。', 'The first start downloads the game files first; it can take a few minutes.'],
+  downloadFailed: ['下载游戏文件没有成功，可能是网络太慢或断开了。把「本地 Minecraft 世界」关掉再打开就会重试，已经下好的文件不用重下。',
+    'Downloading the game files did not finish; the network may be slow or down. Turn the local world off and on to try again. Files already downloaded are kept.'],
   loading: ['正在读取专用服状态…', 'Reading dedicated-server status…'],
   readError: ['无法读取专用服状态。', 'Could not read dedicated-server status.'],
   commandError: ['专用服操作未完成。', 'The dedicated-server action did not complete.'],
@@ -26,6 +29,9 @@ const copy = {
   connect: ['在 Minecraft Java 版「多人游戏」中添加服务器', 'Add this server in Minecraft: Java Edition → Multiplayer'],
   localOnly: ['仅本机可连接。Mineflayer 机器人需要以离线模式连接。', 'Connections are limited to this computer. Mineflayer needs offline mode to join.'],
   memory: ['服务器内存', 'Server memory'],
+  difficulty: ['生存难度', 'Survival difficulty'],
+  easy: ['简单', 'Easy'],
+  normal: ['普通', 'Normal'],
   memoryHint: ['下次启动时生效', 'Applies on the next start'],
   backups: ['世界备份', 'World backups'],
   backupHint: ['每日及启动前备份，保留最近 3 份。', 'Backed up daily and before startup. The 3 most recent copies are kept.'],
@@ -38,6 +44,10 @@ const copy = {
   identityHint: ['填写游戏中的准确玩家名。名称区分大小写。', 'Use the exact, case-sensitive names from the game.'],
   identitySave: ['保存玩家名', 'Save player names'],
   planApproval: ['允许游戏内确认施工', 'Allow in-game construction approval'],
+  herBody: ['她的身体', 'Her body'],
+  herBodyHint: ['她住在世界里自己生活，也会建造你用法杖确认的设计', 'She lives in the world on her own and builds the designs you approve with the wand'],
+  herBodyMod: ['新身体（自己生活）', 'New body (lives on her own)'],
+  herBodyHelper: ['旧机器人', 'Older helper'],
   noOwner: ['请先填写主人玩家名', 'Set the owner player name first'],
   modelLimit: ['离线模型每日上限', 'Daily offline model limit'],
   modelLimitHint: ['主人离线时，仅在死亡复盘或任务失败时调用模型。设为 0 可关闭离线调用。', 'While the owner is offline, calls are limited to death and task-failure reviews. Set to 0 to disable them.'],
@@ -79,8 +89,12 @@ const serverStates = {
   error: ['异常', 'Error'],
 } as const satisfies Record<MinecraftDedicatedSnapshot['status'], Localized>;
 
+/** A failed download says what happened and what to do, not "Could not provision …" (her-life e2e). */
+const plainError = (raw: string | null | undefined, t: (value: Localized) => string): string =>
+  /could not provision|download (?:timed out|failed|was interrupted)|connection failed/iu.test(raw ?? '') ? t(copy.downloadFailed) : raw ?? '';
+
 const planStates: Record<string, Localized> = {
-  draft: ['草稿', 'Draft'], previewed: ['已预览', 'Previewed'], confirmed: ['已确认，等待机器人接单', 'Approved, waiting for the bot'],
+  draft: ['草稿', 'Draft'], previewed: ['已预览', 'Previewed'], confirmed: ['已确认，正在准备', 'Approved, getting ready'],
   running: ['施工中', 'Building'], paused: ['已暂停', 'Paused'], completed: ['已完成', 'Completed'],
   failed: ['施工失败', 'Failed'], cancelled: ['已取消', 'Cancelled'], expired: ['已过期', 'Expired'],
 };
@@ -119,6 +133,13 @@ const reasons: Record<string, Localized> = {
   protected_block_changed: ['受保护格发生变化', 'A protected block changed'],
   expected_block_changed: ['现场方块与预期不符', 'A block differs from the preview'],
   outside_authorized_operations: ['机器人尝试了授权清单外的操作', 'The bot attempted an operation outside the approved plan'],
+  missing_materials: ['建筑材料还不够', 'More building materials are needed'],
+  owner_block: ['你放置的方块挡住了施工，请先挪开', 'A block you placed is in the way; please move it first'],
+  station_unreachable: ['暂时找不到能站稳施工的地方', 'She cannot reach a safe place to build from'],
+  dig_refused: ['这里不能安全挖开，请先调整设计或现场', 'This block cannot be removed safely; adjust the design or site'],
+  unsupported_block: ['这个方块暂时还不会放，请帮她放好', 'She cannot place this block yet; please place it for her'],
+  missing_tool: ['还缺合适的工具，请放进她的箱子', 'A suitable tool is missing; put one in her chest'],
+  danger: ['附近有危险，等安全了再继续', 'Waiting for nearby danger to pass'],
 };
 
 type Translate = (text: Localized) => string;
@@ -247,7 +268,8 @@ export function MinecraftDedicatedSettings({ api, locale }: { api: DedicatedAPI;
     <div className="dedicated-heading"><h2 id="dedicated-settings-title">Minecraft</h2><ServerBadge status={status} t={t} /></div>
     {failed && <ReadState failed refresh={refresh} t={t} />}
     {unpackaged && <p className="notice">{t(copy.unpackaged)}</p>}
-    {(commandError || error) && <p className="error-banner" role="alert">{commandError || error}</p>}
+    {status === 'starting' && !state.startedAt && <p className="notice">{t(copy.firstStart)}</p>}
+    {(commandError || error) && <p className="error-banner" role="alert">{plainError(commandError || error, t)}</p>}
     <section className="dedicated-settings-group">
       <label className="dedicated-toggle switch-row"><span>{t(copy.world)}<small id="dedicated-world-help">{t(copy.autoStart)}</small></span>
         <input type="checkbox" role="switch" aria-label={t(copy.world)} aria-describedby="dedicated-world-help"
@@ -273,6 +295,13 @@ export function MinecraftDedicatedSettings({ api, locale }: { api: DedicatedAPI;
         <code>localhost:{state.port}</code>
         <p className="dedicated-note">{t(copy.localOnly)}</p>
       </div>
+      <label className="dedicated-memory"><span>{t(copy.difficulty)}<small>{t(copy.memoryHint)}</small></span>
+        <select value={settings.difficulty ?? 'easy'} disabled={disabled}
+          onChange={event => run(() => api.updateSettings({ difficulty: event.target.value === 'normal' ? 'normal' : 'easy' }))}>
+          <option value="easy">{t(copy.easy)}</option>
+          <option value="normal">{t(copy.normal)}</option>
+        </select>
+      </label>
       <label className="dedicated-memory"><span>{t(copy.memory)}<small>{t(copy.memoryHint)}</small></span>
         <select value={settings.memoryGb} disabled={disabled} onChange={event => run(() => api.updateSettings({ memoryGb: Number(event.target.value) }))}>
           {[2, 3, 4, 5, 6].map(gb => <option key={gb} value={gb}>{gb} GB</option>)}
@@ -286,6 +315,12 @@ export function MinecraftDedicatedSettings({ api, locale }: { api: DedicatedAPI;
         <input type="checkbox" role="switch" aria-label={t(copy.planApproval)} aria-describedby="dedicated-approval-identity"
           checked={settings.allowPlanApproval} disabled={disabled || (!settings.allowPlanApproval && !ownerName)}
           onChange={event => run(() => api.updateSettings({ allowPlanApproval: event.target.checked }))} />
+      </label>
+      <label className="dedicated-memory"><span>{t(copy.herBody)}<small>{t(copy.herBodyHint)}</small></span>
+        <select value={settings.herBody ?? 'mod'} disabled={disabled} onChange={event => run(() => api.updateSettings({ herBody: event.target.value === 'helper' ? 'helper' : 'mod' }))}>
+          <option value="mod">{t(copy.herBodyMod)}</option>
+          <option value="helper">{t(copy.herBodyHelper)}</option>
+        </select>
       </label>
       <PlayerNames key={`${ownerName}:${botName}`} api={api} ownerName={ownerName} botName={botName} disabled={disabled} run={run} t={t} />
       <ModelLimit key={settings.offlineModelDailyLimit} api={api} limit={settings.offlineModelDailyLimit} disabled={disabled} run={run} t={t} />
@@ -325,7 +360,7 @@ function Uptime({ startedAt, locale }: { startedAt: string; locale: ResolvedLoca
 function PlanProgress({ plan, t }: { plan: Plan; t: Translate }): JSX.Element {
   const status = plan.status.toLowerCase();
   const tone = status === 'completed' ? 'succeeded' : status === 'failed' ? 'failed' : status === 'paused' ? 'degraded' : '';
-  const reason = plan.blocked?.reason || plan.reason;
+  const reason = plan.blocked?.detail || plan.blocked?.reason || plan.reason;
   const position = plan.blocked?.pos;
   return <div className="dedicated-plan">
     <div className="dedicated-heading">
@@ -340,7 +375,7 @@ function PlanProgress({ plan, t }: { plan: Plan; t: Translate }): JSX.Element {
       {plan.phase && <div><dt>{t(['阶段', 'Stage'])}</dt><dd>{label(phases, plan.phase, t)}</dd></div>}
       {plan.waiting && <div><dt>{t(copy.waiting)}</dt><dd>{label(reasons, plan.waiting, t)}</dd></div>}
       {reason && <div><dt>{t(copy.reason)}</dt><dd>{label(reasons, reason, t)}</dd></div>}
-      {position && <div><dt>{t(reason === 'bot_died' ? copy.death : copy.blocked)}</dt>
+      {position && <div><dt>{t((plan.blocked?.reason || plan.reason) === 'bot_died' ? copy.death : copy.blocked)}</dt>
         <dd><code>{position.x}, {position.y}, {position.z}</code>{plan.blocked?.dimension && <> · {plan.blocked.dimension}</>}</dd></div>}
       <div><dt>{t(copy.violations)}</dt><dd>{plan.violations}</dd></div>
       <div><dt>{t(copy.misplacements)}</dt><dd>{plan.misplacements}</dd></div>
@@ -348,6 +383,11 @@ function PlanProgress({ plan, t }: { plan: Plan; t: Translate }): JSX.Element {
       <div><dt>{t(copy.lateAttempts)}</dt><dd>{plan.lateAttempts}</dd></div>
     </dl>
   </div>;
+}
+
+/** The same construction truth in settings and on her world page. */
+export function MinecraftPlanProgress({ plan, locale = 'zh-CN' }: { plan: Plan; locale?: ResolvedLocale }): JSX.Element {
+  return <PlanProgress plan={plan} t={translate(locale)} />;
 }
 
 export function MinecraftDedicatedStatus({ api, locale, onSettings }: { api: DedicatedAPI; locale: ResolvedLocale; onSettings(): void }): JSX.Element | null {

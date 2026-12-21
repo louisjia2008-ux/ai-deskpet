@@ -378,7 +378,7 @@ public final class PlanCompiler {
         }
         var existingScaffolds = new HashSet<BlockPos>();
         pendingScaffolds.forEach((pos, phase) -> {
-            if (phase.equals("remove_scaffold") && world.state(pos).isOf(Blocks.DIRT)) existingScaffolds.add(pos);
+            if (phase.equals("remove_scaffold") && scaffoldSoil(world.state(pos))) existingScaffolds.add(pos);
         });
         boolean needsScaffolds = blueprint.stream().anyMatch(op -> !op.kind().equals("scaffold")
             && op.pos().getY() >= groundY + 2 && missing.contains(op.pos()));
@@ -773,6 +773,11 @@ public final class PlanCompiler {
         return matchesExpect(kind, expected, target, current, () -> tree(view(world), pos, bounds, new HashMap<>()).natural());
     }
 
+    // Exposed temporary dirt can grow grass while the roof is being built.
+    private static boolean scaffoldSoil(BlockState current) {
+        return current.isOf(Blocks.DIRT) || current.equals(Blocks.GRASS_BLOCK.getDefaultState());
+    }
+
     static boolean matchesExpect(String kind, String expected, String target, BlockState current, BooleanSupplier naturalLog) {
         return switch (kind) {
             case "clear", "cut" -> TerrainRules.naturalToClear(current) || TerrainRules.log(current) &&
@@ -782,6 +787,8 @@ public final class PlanCompiler {
             case "fill" -> TerrainRules.replaceableForBuild(current);
             case "build", "furnish", "scaffold" -> matchesState(expected, current) ||
                 TerrainRules.replaceableForBuild(current) && defaultReplaceable(expected) ||
+                kind.equals("scaffold") && expected.equals("minecraft:dirt") &&
+                    "minecraft:air".equals(target) && scaffoldSoil(current) ||
                 // Prepared dirt can grow grass before the hoe reaches this cell.
                 kind.equals("build") && expected.equals("minecraft:dirt") &&
                     "minecraft:farmland[moisture=0]".equals(target) && current.isOf(Blocks.GRASS_BLOCK);

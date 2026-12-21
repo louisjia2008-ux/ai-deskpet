@@ -61,6 +61,7 @@ import { ChatMemoryForget } from './ChatMemoryForget';
 import { ChatMemoryEdit } from './ChatMemoryEdit';
 import { MemoryContextControls } from './MemoryContextControls';
 import { ChatWorkPanel } from './ChatWorkPanel';
+import { MethodOffer, useMethodOffers } from './MethodOffer';
 import { ArtifactsPanel, artifactContinuationPrompt } from './ArtifactsPanel';
 import type { ChatArtifactReference } from '../../shared/chat-work';
 import { PersonaSettings } from './PersonaSettings';
@@ -98,6 +99,7 @@ import type { ConsoleSnapshot as Snapshot } from './use-console-snapshot';
 import { ActivityPage } from './ActivityPage';
 import { glassStyle } from '../glass';
 import { GlassSetting } from './GlassSetting';
+import { LiquidGlassDefinitions } from './LiquidGlassDefinitions';
 import { TabStrip } from './TabStrip';
 
 type View = 'artifacts' | 'media' | 'attention' | 'health' | 'doctor' | 'usage' | 'jobs' | 'coding' | 'chat' | 'conversations' | 'companion' | 'minecraft' | 'focus' | 'memory' | 'schedules' | 'activity' | 'wechat-digests' | 'wechat-followup' | 'settings';
@@ -148,6 +150,7 @@ const MainConsoleApp = (): JSX.Element => {
     return () => scheme?.removeEventListener('change', swap);
   }, [theme]);
   const [view, setView] = useState<View>('chat');
+  const [minecraftEntry, setMinecraftEntry] = useState<'world' | 'companion'>('world');
   const pageScroll = useRef<ComponentRef<'div'>>(null);
   useLayoutEffect(() => { if (pageScroll.current) pageScroll.current.scrollTop = 0; }, [view]);
   const [channelsOpen, setChannelsOpen] = useState(false);
@@ -220,7 +223,7 @@ const MainConsoleApp = (): JSX.Element => {
     if (target.sessionId && target.sessionId !== activeSessionId && conversationBusy) { setAttentionNavigationBlocked(true); return; }
     setAttentionNavigationBlocked(false); setAttentionTarget(target); setAttentionNavigationRevision(value => value + 1);
     if (target.sessionId) setSelectedChat(target.sessionId);
-    setView(target.kind === 'background-job' ? 'jobs' : target.kind === 'delegation' ? 'chat' : 'memory');
+    setView(target.kind === 'background-job' ? 'jobs' : target.kind === 'delegation' || target.kind === 'method' ? 'chat' : 'memory');
   };
 
   if (snapshot === null && restorePending) {
@@ -265,6 +268,7 @@ const MainConsoleApp = (): JSX.Element => {
     // A shortcut into one settings or companion tab applies once; the sidebar opens the first tab.
     if (next === 'settings') setSettingsTab('general');
     if (next === 'companion') setCompanionTab('look');
+    if (next === 'minecraft') setMinecraftEntry('world');
     if (next === 'media') openMedia(); else setView(next);
   };
   const openCompanion = (tab: CompanionTab): void => { setCompanionTab(tab); setView('companion'); };
@@ -317,6 +321,7 @@ const MainConsoleApp = (): JSX.Element => {
   return (
     <CharacterPreviewProvider state={snapshot.character} enabled={(view === 'companion' && companionTab === 'look') || (view === 'chat' && companionOpen)}>
     <div className="app-shell" data-theme={snapshot.app.theme} data-macos-material={snapshot.app.platform === 'darwin'} style={glassStyle(snapshot.app.glassTransparency)} data-frameless={/Macintosh/u.test(window.navigator.userAgent)}>
+      <LiquidGlassDefinitions />
       <aside className="sidebar" aria-label="Primary navigation">
         <button type="button" className="brand" aria-label="DeskPet" onClick={() => setView('chat')}><CompanionAvatar name={name} /><strong>DeskPet</strong></button>
         <nav>
@@ -337,7 +342,7 @@ const MainConsoleApp = (): JSX.Element => {
       </aside>
       <main className="content" id="main-content">
         {(error || snapshotError) && <div className="error-banner app-error" role="alert">{t('common.error')} <button type="button" onClick={() => { setError(false); void refresh(); }}>{t('common.retry')}</button></div>}
-        <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => setView('minecraft')} /><ChatPage memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
+        <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => { setMinecraftEntry('companion'); setView('minecraft'); }} /><ChatPage memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
         {view !== 'chat' && <div ref={pageScroll} className={tabs ? 'page-scroll grouped' : 'page-scroll'}>
         {group && <header className="page-header"><h1>{[...primary, ...secondary].find(item => item.group === GROUPS[group])?.label}</h1></header>}
         {tabs && <TabStrip className="memory-tabs page-tabs" selection={tabView}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tabView === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
@@ -347,7 +352,7 @@ const MainConsoleApp = (): JSX.Element => {
           discardSession={async id => { await window.deskpet.chat.removeSession(id); setSelectedChat(''); await refresh(); }} />}
         {view === 'conversations' && <ConversationManager t={t} locale={locale} busy={conversationBusy} onSelect={selectChat} onAction={conversations.act} />}
         {view === 'companion' && <CompanionPage tab={companionTab} setTab={setCompanionTab} snapshot={snapshot} name={name} t={t} refresh={refresh} />}
-        {view === 'minecraft' && <MinecraftPage locale={locale} t={t} onDedicatedSettings={openDedicatedSettings} />}
+        {view === 'minecraft' && <MinecraftPage key={minecraftEntry} initialTab={minecraftEntry} locale={locale} t={t} onDedicatedSettings={openDedicatedSettings} />}
         {view === 'focus' && <FocusPage snapshot={snapshot} t={t} refresh={refresh} />}
         {view === 'memory' && <MemoryPage conversationBusy={conversationBusy} onUseQuery={continueMemoryQuery} currentSessionTitle={memorySession?.title ?? ''} items={snapshot.memories} t={t} refresh={refresh} providers={snapshot.providers} activeProviderId={snapshot.app.activeProviderId ?? null} openBatchId={attentionTarget?.kind === 'consolidation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} currentSessionId={memorySession?.id ?? ''} locale={snapshot.app.resolvedLocale} onStartSession={async () => { if (conversationBusy) throw new Error('chat.busy'); const session = await window.deskpet.chat.createSession({ title: snapshot.app.resolvedLocale === 'zh-CN' ? '记忆审阅' : 'Memory review', kind: 'normal' }); setSelectedChat(session.id); await refresh(); }} />}
         {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} mac={snapshot.app.platform === 'darwin'} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
@@ -497,6 +502,7 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
   const [delegationsOpen, setDelegationsOpen] = useState(false);
   useEffect(() => { if (focusDelegationId) setDelegationsOpen(true); }, [focusDelegationId, focusDelegationRevision, sessionId]);
   const [messagesState, setMessages] = useState<ChatMessage[]>([]);
+  const methodOffers = useMethodOffers(window.deskpet.chatWork, sessionId);
   // The session whose history has been read. Until then an empty list means "still loading", not "nothing here".
   const [loadedSession, setLoadedSession] = useState<string | null>(null);
   // Messages that arrived while this conversation is open come in; its history, as first read, is simply there.
@@ -931,6 +937,7 @@ const ChatPage = ({ memoryDraftRequest, artifactDraftRequest, onContinueArtifact
           <small>{t(`timer.${receipt.delivery ?? 'app'}`)}</small>
         </div>)}
         {message.memoryReceipts?.map((receipt) => <div className="memory-receipt" role="status" key={receipt.memoryId}><strong>{t(receipt.expiresAt ? 'memory.temporarySaved' : receipt.scope?.kind === 'session' ? 'memory.sessionSaved' : receipt.reused ? 'memory.alreadySaved' : 'memory.saved')}</strong><p>{receipt.text}</p><button type="button" className="secondary" onClick={manageMemory}>{t('memory.view')}</button></div>)}{message.memoryForget && <ChatMemoryForget message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => forgetMemory(message, memoryId)} view={manageMemory} />}{message.memoryEdit && <ChatMemoryEdit message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => editMemory(message, memoryId)} view={manageMemory} />}{message.role === 'assistant' && <ChatContextReceipts message={message} t={t} />}{message.status === 'failed' ? <small className="message-error" role="alert">{t(CHAT_ERROR_KEYS[message.errorCode ?? ''] ?? 'chat.runFailed')}</small> : null}{message.status === 'failed' && message.errorCode?.startsWith('tool.permission') ? <button type="button" className="secondary" onClick={managePermissions}>{t('tool.openPermissions')}</button> : null}{message.status === 'cancelled' ? <small className="message-note">{t('ui.stopped')}</small> : null}{message.role === 'assistant' && (message.status === 'failed' || message.status === 'cancelled') ? <button type="button" className="secondary" disabled={archived || conversationBusy || submitting || running !== null || modelSaving || provider === undefined} onClick={() => void retry(message.id)}>{t('chat.retry')}</button> : null}{message.role === 'assistant' && message.status === 'complete' && message.content.length > 0 ? <span className="copy-slot"><button type="button" className={copied?.id === message.id && !copied.failed ? 'copy-message is-copied' : 'copy-message'} onClick={() => void copy(message)}>{copied?.id === message.id && !copied.failed ? <Check key="done" size={12} className="copy-icon" /> : <Copy key="copy" size={12} className="copy-icon" />}{t(copied?.id === message.id && !copied.failed ? 'ui.copied' : 'ui.copy')}</button>{copied?.id === message.id && copied.failed ? <small className="copy-error" role="alert">{t('ui.copyFailed')}</small> : null}</span> : null}</div>
+        {message.role === 'assistant' && !wechatTranscript && window.deskpet.chatWork && methodOffers.filter(offer => offer.assistantMessageId === message.id).map(offer => <MethodOffer key={offer.id} offer={offer} api={window.deskpet.chatWork} extensions={window.deskpet.plugins.extensions} locale={snapshot.app.resolvedLocale} />)}
       </article>)}{sessionId && !wechatTranscript && window.deskpet.chatWork && <ChatWorkPanel sessionId={sessionId} api={window.deskpet.chatWork} locale={snapshot.app.resolvedLocale} onOpenSession={selectSession} onContinueArtifact={onContinueArtifact} continuationDisabled={conversationBusy || archived} />}</div></div>
       <div className="composer-region">
         {unfinishedTopic?.sessionId === sessionId && !archived && <div className="chat-interaction-note" role="status">

@@ -4,7 +4,7 @@ import { initialMinecraftCompanionSnapshot } from '../../shared/minecraft-compan
 import type { MinecraftCompanionConfig, MinecraftCompanionSnapshot } from '../../shared/minecraft-companion';
 import type { ToolContext } from '../runtime/tool-registry';
 import { ToolRegistry } from '../runtime/tool-registry';
-import { registerMinecraftCompanionTools } from './minecraft-companion-tools';
+import { decodeMinecraftTask, minecraftNativeTaskParameters, registerMinecraftCompanionTools } from './minecraft-companion-tools';
 import type { MinecraftCompanionToolService } from './minecraft-companion-tools';
 
 const config: MinecraftCompanionConfig = { host: '127.0.0.1', port: 25565, username: 'Companion', auth: 'offline', version: 'auto' };
@@ -172,4 +172,28 @@ it('reports a task refused for an owner out of sight as an answer, not a failed 
   // Anything else still fails the call.
   f.service.start.mockRejectedValueOnce(new Error('Companion request timed out; task outcome is unconfirmed.'));
   await expect(f.invoke('minecraft.start', input)).rejects.toBeTruthy();
+});
+
+it('describes real fields for native models and only accepts a single valid serialized task', () => {
+  const fields = minecraftNativeTaskParameters();
+  expect(fields).toMatchObject({ type: 'object', required: ['name', 'parameters'],
+    properties: { parameters: { properties: { tasks: { maxItems: 4 }, count: { maximum: 64 } } } } });
+  expect(fields).not.toHaveProperty('oneOf');
+  const give = { name: 'giveOwner', parameters: { count: 3, key: 'log' } };
+  const wire = { oneOf: JSON.stringify(give) };
+  expect(decodeMinecraftTask(wire)).toEqual(give);
+  for (const bad of [{ ...wire, other: true }, { oneOf: JSON.stringify([give]) },
+    { oneOf: JSON.stringify({ ...give, command: 'anything' }) }, { oneOf: JSON.stringify(wire) }])
+    expect(decodeMinecraftTask(bad)).toBe(bad);
+});
+
+it('decodes native parameters before approval without broadening the task schema', () => {
+  const raw = { name: 'gatherLogs', parameters: '{"count":5}' };
+  expect(decodeMinecraftTask(raw)).toEqual({ name: 'gatherLogs', parameters: { count: 5 } });
+  const store = { name: 'gatherMaterials', parameters: { chest: 'home', requirements: [{ key: 'log', count: 1 }] } };
+  const pair = { name: 'sequence', parameters: { tasks: [raw, store] } };
+  expect(decodeMinecraftTask(pair)).toEqual({ name: 'sequence', parameters: { tasks: [decodeMinecraftTask(raw), store] } });
+  for (const bad of [{ ...raw, parameters: '{"count":65}' }, { ...raw, command: 'anything' }, { ...raw, parameters: '{' },
+    { name: 'sequence', parameters: { tasks: [pair, raw] } }, { ...raw, parameters: '{"count":2,"extra":true}' }])
+    expect(decodeMinecraftTask(bad)).toBe(bad);
 });

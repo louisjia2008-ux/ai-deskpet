@@ -31,8 +31,8 @@ FRIEND_ERRORS = (ui.TestError, OSError, ValueError, KeyError, TypeError, sqlite3
 
 
 def friend_owner_command(text):
-    from wechat_replies import doctor_checkup_command
-    if doctor_checkup_command(text) or normalize('NFKC', text).strip() == '撤销':
+    from wechat_replies import care_frequency_candidate, delegation_candidate, doctor_checkup_command
+    if delegation_candidate(text) or care_frequency_candidate(text) or doctor_checkup_command(text) or normalize('NFKC', text).strip() == '撤销':
         return False  # Ordinary friend text: never dispatch the owner's command.
     text = normalize('NFKC', text).strip()
     return owner_command_candidate(text) or bool(re.fullmatch(

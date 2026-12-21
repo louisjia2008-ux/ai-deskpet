@@ -43,6 +43,17 @@ function fixture(patch: Partial<MinecraftDedicatedSnapshot> = {}) {
 afterEach(cleanup);
 
 describe('Minecraft dedicated world controls', () => {
+  it('keeps existing worlds on easy unless the owner chooses normal for the next start', async () => {
+    const { api } = fixture({ status: 'running', eulaAcceptedAt: acceptedAt });
+    render(<MinecraftDedicatedSettings api={api} locale="zh-CN" />);
+    const difficulty = await screen.findByRole('combobox', { name: /生存难度.*下次启动时生效/ });
+    expect(difficulty).toHaveValue('easy');
+    fireEvent.change(difficulty, { target: { value: 'normal' } });
+    await waitFor(() => expect(difficulty).toHaveValue('normal'));
+    expect(api.updateSettings).toHaveBeenCalledWith({ difficulty: 'normal' });
+    expect(api.restart).not.toHaveBeenCalled();
+  });
+
   it('gates startup on EULA and binds plan approval to the saved owner and bot', async () => {
     const { api } = fixture();
     render(<MinecraftDedicatedSettings api={api} locale="zh-CN" />);
@@ -81,6 +92,16 @@ describe('Minecraft dedicated world controls', () => {
     expect(screen.getByRole('button', { name: '启动' })).toBeDisabled();
   });
 
+  it('explains a failed download and a first start in plain words (her-life e2e)', async () => {
+    const { api, publish } = fixture({ status: 'starting', eulaAcceptedAt: acceptedAt, settings: { ...defaultMinecraftDedicatedSettings, enabled: true } });
+    render(<MinecraftDedicatedSettings api={api} locale="zh-CN" />);
+    expect(await screen.findByText('第一次启动要先下载游戏文件，可能需要几分钟。')).toBeVisible();
+    act(() => { publish({ status: 'error', error: 'Could not provision OpenJDK21U-jre_aarch64_mac_hotspot.tar.gz. Minecraft artifact download timed out.' }); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('下载游戏文件没有成功');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('provision');
+    expect(screen.queryByText('第一次启动要先下载游戏文件，可能需要几分钟。')).toBeNull();
+  });
+
   it('can stop during startup without exposing a stale startup error', async () => {
     const { api, publish } = fixture({ status: 'stopped', eulaAcceptedAt: acceptedAt });
     let failStartup: (error: Error) => void = () => undefined;
@@ -117,7 +138,7 @@ describe('Minecraft dedicated world status', () => {
     const plan: MinecraftSurveyPlanStatus = {
       planId: '00000000-0000-4000-8000-000000000001', revision: 2, template: 'starter_house', status: 'paused',
       completed: 42, total: 115, phase: 'walls', reason: 'site_changed',
-      waiting: 'materials', blocked: { reason: 'expected_block_changed', pos: { x: 8, y: 162, z: 8 } },
+      waiting: 'materials', blocked: { reason: 'expected_block_changed', detail: '这里多了你放的箱子，请先挪开再继续建造。', pos: { x: 8, y: 162, z: 8 } },
       violations: 0, misplacements: 1, siteChanges: 1, lateAttempts: 0, started: true,
     };
     const { api, publish } = fixture({
@@ -132,6 +153,7 @@ describe('Minecraft dedicated world status', () => {
     expect(screen.getByText('今日离线模型调用已达上限')).toBeVisible();
     expect(screen.getByText('8, 162, 8')).toBeVisible();
     expect(screen.getByText('等材料')).toBeVisible();
+    expect(screen.getByText('这里多了你放的箱子，请先挪开再继续建造。')).toBeVisible();
     expect(screen.getByRole('progressbar', { name: '施工进度' })).toHaveAttribute('value', '42');
 
     const completed: MinecraftSurveyPlanStatus = { ...plan, status: 'completed', completed: 115 };

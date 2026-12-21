@@ -17,6 +17,15 @@ abstract class DedicatedConsolePlanReload {
         String normalized = command.strip();
         if (normalized.equals("deskpet planreload") || normalized.equals("/deskpet planreload")) {
             PlanService.reloadFromConsole(source.getServer());
+            dev.deskpet.minecraft.god.GodWorldService.reload(source.getServer());
+            return;
+        }
+        if (normalized.startsWith("deskpet world ") || normalized.startsWith("/deskpet world ")) {
+            dev.deskpet.minecraft.god.GodWorldService.console(source.getServer(), normalized.substring(normalized.indexOf("world ") + 6));
+            return;
+        }
+        if (normalized.startsWith("deskpet life ") || normalized.startsWith("/deskpet life ")) {
+            dev.deskpet.minecraft.life.LifeChannel.console(source.getServer(), normalized.substring(normalized.indexOf("life ") + 5));
             return;
         }
         manager.executeWithPrefix(source, command);

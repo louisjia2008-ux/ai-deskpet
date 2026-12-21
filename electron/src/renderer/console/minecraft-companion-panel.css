@@ -17,3 +17,47 @@
 .minecraft-companion-chat-status .button-row { margin: .5rem 0; }
 .minecraft-companion-chat-status small { opacity: .8; }
 @media (max-width: 540px) { .companion-config-grid, .companion-task-fields { grid-template-columns: 1fr; } }
+
+.minecraft-page .minecraft-companion-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: 13px; gap: 16px; }
+.minecraft-companion-panel > :is(.mc-auth, .error-banner, p) { grid-column: 1 / -1; }
+.minecraft-page .minecraft-companion-panel .panel { margin: 0; padding: 20px; min-width: 0; border-radius: 20px; }
+.minecraft-companion-panel :is(header, h2, .mc-inventory, .mc-inventory li) { display: flex; align-items: center; gap: 8px; }
+.minecraft-companion-panel header { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
+.minecraft-companion-panel h2 { margin: 0 0 16px; font-size: 16px; color: var(--strong); }
+.minecraft-companion-panel header h2 { margin: 0; }
+.minecraft-companion-panel h2 svg, .mc-inventory svg { color: var(--bow); }
+.minecraft-companion-panel :is(small, dt, p, time, .companion-connection) { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.minecraft-companion-panel p { margin: 10px 0; }
+.minecraft-companion-panel p:last-child { margin-bottom: 0; }
+.minecraft-companion-panel .companion-connection { align-items: center; gap: 10px; }
+.companion-connection strong, .mc-inventory li { border-radius: 10px; padding: 4px 9px; background: var(--tinted); color: var(--bow-deep); }
+.companion-connection[data-ready=true] strong { color: var(--success); }
+.minecraft-companion-panel :is(.companion-config-grid, .companion-task-fields) { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; }
+.minecraft-companion-panel :is(.companion-coordinates, .mc-owner-tip, .companion-task-fields > button) { grid-column: 1 / -1; }
+.minecraft-companion-panel :is(input,select) { width: 100%; min-width: 0; font-size: 13px; }
+.minecraft-companion-panel .stack-form { gap: 14px; }
+.minecraft-companion-panel :is(.companion-observations, .companion-task-state dl) { gap: 12px 22px; margin: 12px 0; }
+.minecraft-companion-panel :is(.companion-observations, .companion-task-state dl) div { min-width: 0; }
+.minecraft-companion-panel dd { color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.minecraft-companion-panel .companion-task-state { margin-top: 14px; border-block: 1px solid var(--border); }
+.mc-pack h3 { font-size: 13px; padding-top: 14px; margin: 0 0 10px; border-top: 1px solid var(--border); }
+.mc-inventory, .mc-log .companion-events { margin: 0; padding: 0; list-style: none; }
+.mc-inventory { flex-wrap: wrap; }
+.mc-inventory li { max-width: 100%; overflow-wrap: anywhere; padding: 8px 10px; color: var(--strong); }
+.mc-inventory b { color: var(--bow-deep); white-space: nowrap; }
+.mc-log .companion-events li { display: flex; gap: 12px; padding: 10px 0; margin: 0; border-top: 1px solid var(--border); }
+.mc-log time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container (max-width: 710px) {
+  .minecraft-page .minecraft-companion-panel { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 380px) {
+  .minecraft-companion-panel :is(.companion-config-grid, .companion-task-fields) { grid-template-columns: 1fr; }
+}
+.mc-local > code { display: block; background: var(--soft); color: var(--bow-deep); font-size: 17px; font-weight: 600; padding: 12px 14px; border-radius: 12px; user-select: all; }
+.mc-local dl { display: grid; gap: 10px; margin: 16px 0; }
+.mc-local dl div, .mc-task-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mc-local dd { margin: 0; overflow-wrap: anywhere; }
+.mc-task-label { margin: 12px 0 6px; }
+.mc-task-label span, .companion-task-state summary { color: var(--bow-deep); font-size: 12px; }
+.companion-task-state details { margin-bottom: 12px; }
+.companion-task-state summary { cursor: pointer; }

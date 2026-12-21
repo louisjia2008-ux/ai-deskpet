@@ -6,8 +6,7 @@ import { providerIsLocal } from './provider-locality';
 import type { ProviderConfig } from '../../shared';
 import './persona-settings.css';
 
-const FREQUENCIES = { rare: { cooldownMinutes: 240, dailyLimit: 1 }, normal: { cooldownMinutes: 120, dailyLimit: 2 }, often: { cooldownMinutes: 120, dailyLimit: 3 } } as const;
-type Frequency = keyof typeof FREQUENCIES;
+import { careFrequencies as FREQUENCIES, type CareFrequency as Frequency } from '../../shared/care-frequency';
 const copy = {
   en: {
     title: 'Check-ins', intro: 'Lets your companion come to you: in the morning, when you return, after a long stretch at the computer, and late at night.',

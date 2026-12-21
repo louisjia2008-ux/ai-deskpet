@@ -145,7 +145,18 @@ def _deliver_text(settings, runtime, state_path, request, *, allow_send=None, de
                 return "binding_invalid"
             path = Path(tmp) / "screen.png"
             try:
-                ui.open_target(settings, path, "private")
+                try:
+                    ui.open_target(settings, path, "private")
+                except ui.WindowCaptureError as error:
+                    # The desktop can move the chat window after a service restart. Only the
+                    # existing, uniquely identified window of the original size may be moved.
+                    if error.returncode != 44 or is_paused(runtime) or not binding_matches():
+                        raise
+                    if allow_send is not None and not allow_send():
+                        raise
+                    if ui.realign_wechat(settings) is None:
+                        raise
+                    ui.open_target(settings, path, "private")
             except (ui.TestError, OSError, ValueError, subprocess.SubprocessError) as error:
                 report(ui.send_reason(error))
                 return window_failure

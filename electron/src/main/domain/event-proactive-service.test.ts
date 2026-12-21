@@ -297,3 +297,22 @@ describe('proactive defaults on first switch-on', () => {
     expect(cleared.getPolicy().eventKinds).toEqual([]);
   });
 });
+
+it('uses the live check-in limits, preserves the owner’s other choices, and reads exact custom values', async () => {
+  const s = setup(), service = s.create();
+  const policy = await service.configure({ ...enabled(), quietStart: '20:20', dailyLimit: 6, cooldownMinutes: 75 });
+  const read = { kind: 'care-frequency', frequency: null } as const;
+  expect(await service.applyCareFrequency(read, 'zh-CN')).toMatch(/6 次.*75 分钟/u);
+  expect(service.getPolicy()).toEqual(policy);
+  const quiet = service.patch({ quietEnd: '09:00' });
+  const fewer = service.applyCareFrequency({ ...read, frequency: 'rare' }, 'zh-CN');
+  await quiet;
+  expect(await fewer).toMatch(/1 次.*240 分钟/u);
+  expect(service.getPolicy()).toEqual({ ...policy, revision: policy.revision + 2, quietEnd: '09:00', dailyLimit: 1, cooldownMinutes: 240 });
+  const corrected = await service.applyCareFrequency({ ...read, frequency: 'normal' }, 'zh-CN');
+  expect(corrected).toMatch(/2 次.*120 分钟/u);
+  const neverEnabled = setup().create();
+  expect(await neverEnabled.applyCareFrequency({ ...read, frequency: 'often' }, 'zh-CN')).toContain('目前已关闭');
+  expect(neverEnabled.getPolicy()).toMatchObject({ enabled: false, providerId: null, dailyLimit: 3 });
+  expect(s.submit).not.toHaveBeenCalled();
+});

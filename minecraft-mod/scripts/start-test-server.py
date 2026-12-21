@@ -104,11 +104,27 @@ def start(args):
             list(pool.map(lambda item: install_artifact(workdir, item), artifacts))
         allowed_mods = {Path(item["path"]).name for item in artifacts if item["path"].startswith("mods/")}
         allowed_mods.add(MOD_JAR)
+        if args.squaremap:
+            if checksum(args.squaremap) != "3d7c46e83f531c7fc5963839549a39b1b70d3e18150b888a6b4782231fd635cf":
+                raise RuntimeError("The squaremap acceptance attachment must be the pinned Fabric 1.21.8 build")
+            allowed_mods.add("squaremap-fabric-mc1.21.8-1.3.8.jar")
+            shutil.copyfile(args.squaremap, workdir / "mods" / "squaremap-fabric-mc1.21.8-1.3.8.jar")
+            map_config = workdir / "squaremap" / "config.yml"
+            map_config.parent.mkdir(parents=True, exist_ok=True)
+            map_config.write_text("config-version: 2\nsettings:\n  update-checker: false\n  web-address: 'http://127.0.0.1:38271'\n  internal-webserver:\n    enabled: true\n    bind: '127.0.0.1'\n    port: 38271\n    flush-json-immediately: true\nworld-settings:\n  default:\n    map:\n      max-render-threads: 1\n      background-render:\n        max-render-threads: 1\n    player-tracker:\n      nameplate:\n        show-head: false\n        heads-url: ''\n")
         unexpected = [path.name for path in (workdir / "mods").iterdir() if path.name not in allowed_mods]
         if unexpected:
             raise RuntimeError("Unexpected files in the test mods directory: " + ", ".join(sorted(unexpected)))
-        shutil.copyfile(source, workdir / "mods" / MOD_JAR)
-        print(f"DeskPet mod SHA-256 {checksum(workdir / 'mods' / MOD_JAR)}", flush=True)
+        mod_args = []
+        test_mod = workdir / "mods" / MOD_JAR
+        if os.environ.get("DESKPET_TEST_USE_BUILD_JAR") == "1":
+            if test_mod.exists():
+                raise RuntimeError("Loading the worktree JAR requires a test world without a DeskPet JAR")
+            mod_args = [f"-Dfabric.addMods={source}"]
+            test_mod = source
+        else:
+            shutil.copyfile(source, test_mod)
+        print(f"DeskPet mod SHA-256 {checksum(test_mod)}", flush=True)
 
         port = int(os.environ.get("DESKPET_TEST_SERVER_PORT", "25583" if args.control else "25581"))
         rcon_port = int(os.environ.get("DESKPET_TEST_RCON_PORT", "25584" if args.control else "25582"))
@@ -116,7 +132,7 @@ def start(args):
             raise RuntimeError("Use two distinct non-privileged test ports")
         properties(workdir, port, rcon_port)
         env = dict(os.environ, JAVA_HOME=str(JAVA_HOME))
-        command = [str(JAVA_HOME / "bin/java"), "-Xmx3G", "-Dfabric.gameJarPath=server.jar",
+        command = [str(JAVA_HOME / "bin/java"), "-Xmx3G", "-Dfabric.gameJarPath=server.jar", *mod_args,
                    "-cp", "fabric-libraries/*", "net.fabricmc.loader.impl.launch.knot.KnotServer", "nogui"]
         return subprocess.call(command, cwd=workdir, env=env)
 
@@ -126,6 +142,7 @@ if __name__ == "__main__":
     parser.add_argument("--accept-eula", action="store_true", help="record explicit Minecraft EULA acceptance")
     parser.add_argument("--control", action="store_true", help="use the isolated non-Polymer test control")
     parser.add_argument("--jar", type=Path, default=MOD / "build/libs" / MOD_JAR)
+    parser.add_argument("--squaremap", type=Path, help="include the pinned loopback-only map in this isolated server")
     arguments = parser.parse_args()
     try:
         raise SystemExit(start(arguments))

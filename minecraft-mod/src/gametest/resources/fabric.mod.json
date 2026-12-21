@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "deskpet-gametest",
+  "version": "1.0.0",
+  "name": "DeskPet body tests",
+  "license": "AGPL-3.0-only",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.deskpet.minecraft.gametest.TestWorld"],
+    "fabric-gametest": [
+      "dev.deskpet.minecraft.gametest.MechanicsTests",
+      "dev.deskpet.minecraft.gametest.MovementTests",
+      "dev.deskpet.minecraft.gametest.WorkTests",
+      "dev.deskpet.minecraft.gametest.HomeTests",
+      "dev.deskpet.minecraft.gametest.HeatTests",
+      "dev.deskpet.minecraft.gametest.EscapeTests",
+      "dev.deskpet.minecraft.gametest.DefenceTests",
+      "dev.deskpet.minecraft.gametest.CliffTests",
+      "dev.deskpet.minecraft.gametest.GearTests",
+      "dev.deskpet.minecraft.gametest.PenTests",
+      "dev.deskpet.minecraft.gametest.LureTests",
+      "dev.deskpet.minecraft.gametest.BreedTests",
+      "dev.deskpet.minecraft.gametest.FlockTests",
+      "dev.deskpet.minecraft.gametest.MineTests",
+      "dev.deskpet.minecraft.gametest.MineJourneyTests",
+      "dev.deskpet.minecraft.gametest.SurvivalTests",
+      "dev.deskpet.minecraft.gametest.PlanBuildTests"
+    ]
+  },
+  "depends": {
+    "deskpet": "*"
+  }
+}

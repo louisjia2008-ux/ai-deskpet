@@ -12,7 +12,9 @@ export class MinecraftDedicatedCompanion {
   #disposed = false;
   #error: string | null = null;
 
-  constructor(private readonly companion: MinecraftCompanionService, private readonly dataDirectory: string, private readonly changed: () => void) {}
+  /** {@code standDown}: her body lives in the mod, so the old network helper must not take her name. */
+  constructor(private readonly companion: MinecraftCompanionService, private readonly dataDirectory: string, private readonly changed: () => void,
+    private readonly standDown: () => boolean = () => false) {}
 
   ownsHelper(): boolean { return this.#attached !== null; }
   reserved(): boolean { return this.ownsHelper() || holdsWorld.has(this.#world?.status ?? ''); }
@@ -31,7 +33,7 @@ export class MinecraftDedicatedCompanion {
 
   #target(): string | null {
     const world = this.#world;
-    if (this.#disposed || world?.status !== 'running') return null;
+    if (this.#disposed || world?.status !== 'running' || this.standDown()) return null;
     return JSON.stringify([world.port, world.startedAt, world.ownerName, world.botName, world.settings.allowPlanApproval]);
   }
 

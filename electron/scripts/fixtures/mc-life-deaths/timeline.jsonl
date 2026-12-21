@@ -1,0 +1,11 @@
+{"wall":"2026-12-10T23:58:29.999Z","say":"窗外的旧记录"}
+{"wall":"2026-12-10T23:58:30.000Z","do":"mine","args":{"count":3}}
+{"wall":"2026-12-10T23:58:50.000Z","event":{"type":"done","skill":"mine","outcome":{"ok":true,"facts":{"gained":3}}}}
+{"wall":"2026-12-10T23:59:05.000Z","state":{"day":2,"health":8,"food":16,"doing":"砍树","at":[10,64,-4]}}
+{"wall":"2026-12-10T23:59:40.012Z","event":{"type":"world","event":{"type":"weather","description":"下雨了"}}}
+{"wall":"2026-12-10T23:59:53.021Z","event":{"type":"danger","health":4,"hurt":true,"cause":"arrow","during":"eat","threats":[{"type":"minecraft:skeleton","distance":4.5}]}}
+{"wall":"2026-12-10T23:59:55.550Z","say":"先吃点东西\n再回家"}
+{"wall":"2026-12-11T00:00:00.000Z","event":{"type":"done","skill":"eat","outcome":{"ok":false,"kind":"interrupted","reason":"died"}}}
+{"wall":"2026-12-11T00:00:00.000Z","event":{"type":"died","cause":"arrow","attacker":"minecraft:skeleton","at":[11,64,-2]}}
+{"wall":"2026-12-11T00:00:00.000Z","event":{"type":"respawned","at":[0,64,0]}}
+{"wall":"2026-12-11T00:04:00.000Z","event":{"type":"died","cause":"fall","at":[3,20,0]}}

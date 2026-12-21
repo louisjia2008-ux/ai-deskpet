@@ -3,8 +3,10 @@ import { mediaAssetIdSchema, mediaGenerateSchema, mediaSettingsSchema, mediaUpda
 import { memoryRecallInputs } from './memory-recall';
 import { researchTaskSubmitSchema, researchTaskResumeSchema } from './research-tasks';
 import { extensionInputs } from './desktop-extensions';
+import { methodProposalInputs } from './method-proposals';
 import { minecraftCompanionConfigSchema, minecraftCompanionTaskSchema } from './minecraft-companion';
 import { minecraftDedicatedIdentitySchema, minecraftDedicatedSettingsSchema } from './minecraft-dedicated';
+import { minecraftWorldRequestSchema } from './minecraft-world';
 import { CHAT_CRON_CAPABILITIES } from './chat-cron';
 import { calendarRuleSchema, persistentScheduleInputSchema, proactivePolicyInputSchema, proactivePolicyPatchSchema, timezoneSchema, usageRateInputSchema, usageRateTargetSchema } from './automation-schemas';
 import { consolidationCandidateSchema } from './consolidation';
@@ -18,7 +20,7 @@ import { backgroundModelIdSchema } from './auto-memory';
 import { modelBindingIdSchema, modelChangeConsentSchema } from './model-bindings';
 import { z } from 'zod';
 import { speechInputSettingsSchema, speechPcmSchema } from './speech-input';
-import { companionPreferencesSchema } from './companion-journal';
+import { companionPreferencesSchema, diaryRetrySchema } from './companion-journal';
 import { MAX_OUTPUT_TOKENS } from './output-limits';
 import { pluginConfigurationSchema } from './plugins';
 import { KNOWLEDGE_EMBEDDING_MODELS } from './knowledge-embedding';
@@ -118,6 +120,7 @@ export const invokePayloadSchemas = {
   'media:generate': mediaGenerateSchema,
   'media:attach': z.object({ sessionId: idSchema, assetId: mediaAssetIdSchema }).strict(),
   ...extensionInputs,
+  ...methodProposalInputs,
   ...memoryRecallInputs,
   'research:list': emptySchema,
   'research:get': z.object({id:idSchema}).strict(),
@@ -134,6 +137,8 @@ export const invokePayloadSchemas = {
   'journal:preferences': emptySchema,
   'journal:configure': companionPreferencesSchema,
   'journal:list': emptySchema,
+  'journal:failures': emptySchema,
+  'journal:retry': diaryRetrySchema,
   'journal:edit': z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u), revision: z.number().int().positive(), text: z.string().trim().min(1).max(6000) }).strict(),
   'journal:remove': z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u), revision: z.number().int().positive() }).strict(),
   'persona:update': personaSchema,
@@ -250,7 +255,7 @@ export const invokePayloadSchemas = {
   'doctor:check': emptySchema,
   'doctor:wechat-self-test': emptySchema,
   'doctor:follow-default-model': z.object({ id: modelBindingIdSchema, providerId: idSchema, model: chatModelSchema }).strict(),
-  'attention:acknowledge': z.object({ id: z.string().regex(/^(background-job|delegation|consolidation|proactive):[a-f0-9-]{36}$/u), fingerprint: z.string().regex(/^[a-f0-9]{64}$/u) }).strict(),
+  'attention:acknowledge': z.object({ id: z.string().regex(/^(background-job|delegation|consolidation|proactive|method):[a-f0-9-]{36}$/u), fingerprint: z.string().regex(/^[a-f0-9]{64}$/u) }).strict(),
   'automation:snapshot': emptySchema,
   'automation:trigger-result': z.object({id:idSchema}).strict(),
   'automation:schedule-upsert': persistentScheduleInputSchema,
@@ -272,6 +277,10 @@ export const invokePayloadSchemas = {
   'minecraft-companion:cancel': emptySchema,
   'minecraft-companion:disconnect': emptySchema,
   'minecraft-dedicated:get-state': emptySchema,
+  'minecraft-world:get-state': emptySchema,
+  'minecraft-world:map-ready': emptySchema,
+  'minecraft-world:request': minecraftWorldRequestSchema,
+  'minecraft-world:set-paused': z.object({ paused: z.boolean() }).strict(),
   'minecraft-dedicated:update-settings': minecraftDedicatedSettingsSchema.partial(),
   'minecraft-dedicated:update-identity': minecraftDedicatedIdentitySchema,
   'minecraft-dedicated:accept-eula': emptySchema,
@@ -372,6 +381,7 @@ export const invokePayloadSchemas = {
   'companion-recent:status': emptySchema,
   'companion-recent:clear': emptySchema,
   'companion-recent:local-only': z.strictObject({ localOnly: z.boolean() }),
+  'companion-recent:model-summary': z.strictObject({ enabled: z.boolean() }),
   'auto-memory:status': z.object({}).strict(),
   'auto-memory:configure': z.object({ enabled: z.boolean() }).strict(),
   'auto-memory:set-model': z.object({ model: z.object({ providerId: idSchema, model: backgroundModelIdSchema }).strict().nullable() }).strict(),

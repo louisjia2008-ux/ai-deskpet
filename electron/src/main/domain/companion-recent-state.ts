@@ -140,11 +140,13 @@ export const companionRecentSchema = z.strictObject({
   clearedAt: date.nullable(),
   summary: summarySchema.nullable(),
   sharedSummary: summarySchema.nullable().default(null),
+  /** Off unless the owner turns it on: writing the summary with their model is a background model call. */
+  modelSummary: z.boolean().default(false),
 });
 export type CompanionRecentState = z.infer<typeof companionRecentSchema>;
 
 export const defaultCompanionRecent = (): CompanionRecentState => ({
-  entries: [], localOnly: false, clearedAt: null, summary: null, sharedSummary: null,
+  entries: [], localOnly: false, clearedAt: null, summary: null, sharedSummary: null, modelSummary: false,
 });
 
 export const recentDigest = (value: string): string => createHash('sha256').update(value).digest('hex');

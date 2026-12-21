@@ -60,9 +60,13 @@ final class SurveyPlan {
     int completedBefore;
     int appliedCount;
     boolean execute;
+    boolean localBodyGrant;
     String phase = "";
     String waiting = "";
     JsonObject missing = new JsonObject();
+    // In-process material waits remember totals, so observations reflect newly gathered stock.
+    JsonObject bodyRequired = new JsonObject();
+    BlockPos bodyChest;
     JsonObject blockage;
     long finishOrder;
     long finishedAt;
@@ -97,6 +101,12 @@ final class SurveyPlan {
 
     static BlockPos readPosition(JsonObject pos) {
         return new BlockPos(pos.get("x").getAsInt(), pos.get("y").getAsInt(), pos.get("z").getAsInt());
+    }
+
+    boolean nearSite(BlockPos pos) {
+        // Keep foraging out of the foundation, roof and the edge supporting them.
+        return pos.getX() >= min.getX() - 1 && pos.getX() <= max.getX() + 1
+            && pos.getZ() >= min.getZ() - 1 && pos.getZ() <= max.getZ() + 1;
     }
 
     boolean contains(BlockPos pos) {

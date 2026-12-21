@@ -132,6 +132,35 @@ describe('doctor service', () => {
     expect(doctor.status().alertsToday).toBe(0);
   });
 
+  it('reports a shared WeChat intake outage once, suggests checking the login screen, and rearms after recovery', async () => {
+    const intake = item('wechat', 'failing', 'wechat.database_unavailable');
+    const friend = { ...item('wechat-friend-reply', 'failing', 'wechat.friend_database_unavailable'), ordinal: 1 };
+    let snapshot = health(intake, friend);
+    let now = at('12:00');
+    const { doctor, shown } = await service({ qq: false, health: () => snapshot, now: () => now });
+    const check = async () => { now = new Date(now.getTime() + 60_000); await doctor.check(); };
+    await check();
+    expect(shown).toEqual([]);
+    await check(); await check();
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toContain('发现 1 个问题');
+    expect(shown[0]).toContain('如果出现登录页，请登录原账号');
+    expect(doctor.status().cases.map(entry => entry.code).sort()).toEqual(['wechat.database_unavailable', 'wechat.friend_database_unavailable']);
+    snapshot = health();
+    await check(); await check();
+    expect(shown).toHaveLength(2);
+    expect(doctor.status().open).toBe(0);
+    snapshot = health(friend);
+    await check(); await check();
+    expect(shown).toHaveLength(3);
+    expect(shown[2]).toContain('无法读取好友的已绑定会话');
+    expect(shown[2]).not.toContain('如果出现登录页，请登录原账号');
+    snapshot = health(intake, friend);
+    await check(); await check();
+    expect(shown).toHaveLength(4);
+    expect(shown[3]).toContain('如果出现登录页，请登录原账号');
+  });
+
   it('stops using QQ after the daily allowance and stays silent while switched off', async () => {
     let minute = 0, failing = true;
     const { doctor, sent, shown } = await service({ now: () => new Date(at('12:00').getTime() + minute * 60_000),

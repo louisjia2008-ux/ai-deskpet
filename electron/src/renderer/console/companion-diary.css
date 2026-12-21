@@ -1,0 +1,51 @@
+.app-shell .diary-page { display: grid; gap: 12px; min-width: 0; max-width: 1080px; margin-inline: auto; }
+.app-shell .diary-almanac, .app-shell .diary-reader {
+  min-width: 0; overflow: hidden; border: 1px solid var(--hairline); border-radius: 18px;
+  background: var(--glass-glint), var(--pane-fill); box-shadow: var(--pane-shadow);
+}
+.app-shell .diary-almanac { padding: 14px 18px 12px; backdrop-filter: var(--pane-blur); }
+.app-shell .diary-bar, .app-shell .diary-reader-heading, .app-shell .diary-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.app-shell .diary-bar { margin-bottom: 8px; }
+.app-shell .diary-bar > button { margin-inline-start: auto; }
+.app-shell .diary-reader-heading > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; }
+.app-shell .diary-weekday-name { color: var(--muted); font-size: 13px; }
+.app-shell .diary-year { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.app-shell .diary-year select { width: auto; min-height: 28px; color: var(--strong); background: var(--capsule-fill); }
+.app-shell .diary-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.app-shell .diary-legend::before { content: ''; inline-size: 9px; block-size: 9px; background: var(--success); border-radius: 2px; }
+.app-shell .diary-calendar-viewport { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; }
+.app-shell .diary-calendar { min-width: 595px; width: 100%; padding: 3px; box-sizing: border-box; }
+.app-shell .diary-calendar-line { display: grid; grid-template-columns: 24px repeat(var(--diary-weeks), minmax(0, 16px)); gap: 3px; align-items: center; }
+.app-shell .diary-calendar-line + .diary-calendar-line { margin-top: 3px; }
+.app-shell .diary-months { height: 19px; align-items: start; }
+.app-shell .diary-months span, .app-shell .diary-weekday { color: var(--muted); font-size: 10px; line-height: 12px; white-space: nowrap; text-align: left; }
+.app-shell .diary-weekday { position: sticky; left: 0; z-index: 1; background: var(--sheet-fill); }
+.app-shell button.diary-day {
+  display: block; box-sizing: border-box; width: 100%; max-width: 16px; height: auto; aspect-ratio: 1; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; border: 1px solid var(--hairline); border-radius: 3px;
+  background: var(--capsule-fill); box-shadow: none; transform: none;
+}
+.app-shell button.diary-day[data-written=true] { background: var(--success); border-color: var(--success); }
+.app-shell button.diary-day[data-failed=true] { border: 1px dashed var(--subtle); }
+.app-shell button.diary-day[aria-selected=true], .app-shell button.diary-day:focus-visible { outline: 2px solid var(--bow); outline-offset: 1px; }
+.app-shell button.diary-day:hover:not(:disabled) { outline: 1px solid var(--strong); outline-offset: 1px; }
+.app-shell .diary-reader { padding: 16px 22px 18px; background: var(--reading-fill); }
+.app-shell .diary-reader-heading { justify-content: space-between; }
+.app-shell .diary-reader-heading h2 { margin: 0; font-size: 20px; color: var(--strong); font-variant-numeric: tabular-nums; }
+.app-shell .diary-prose { max-width: 72ch; margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; color: var(--strong); user-select: text; }
+.app-shell .diary-editor { width: 100%; min-height: 9rem; resize: vertical; margin-block: 8px; }
+.app-shell .diary-empty { color: var(--muted); margin: 10px 0 0; }
+.app-shell .diary-options { min-width: 0; padding: 8px 12px; }
+.app-shell .diary-options-body { display: grid; gap: 8px; margin-top: 12px; }
+.app-shell .diary-options-body p, .app-shell .diary-recovery p { margin: 0; }
+.app-shell .diary-recovery { display: grid; gap: 8px; }
+.app-shell .diary-failures { list-style: none; padding: 0; margin: 0; max-height: 11rem; overflow-y: auto; display: grid; gap: 5px; }
+.app-shell .diary-failures li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 750px) {
+  .app-shell .diary-almanac { padding: 10px 12px; }
+  .app-shell .diary-reader { padding: 12px 15px; }
+}
+@media (forced-colors: active) {
+  .app-shell .diary-day[data-written=true] { border: 3px double ButtonText; }
+  .app-shell .diary-day[aria-selected=true] { outline-color: Highlight; }
+}

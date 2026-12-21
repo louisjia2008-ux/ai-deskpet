@@ -12,6 +12,11 @@ import json
 
 
 class DoctorCommandsTest(unittest.TestCase):
+    def test_explicit_once_only_delegation_uses_owner_command_route(self):
+        self.assertTrue(replies.owner_command_candidate('交给后台：对比这两个方案'))
+        self.assertFalse(friend_owner_command('交给后台：对比这两个方案'))
+        self.assertFalse(replies.owner_command_candidate('有没有后台任务这个功能'))
+
     def test_width_whitespace_normalization_and_ephemeral_reports(self):
         for text in ('体检', '  /checkup  ', '　／ＣＨＥＣＫＵＰ　'):
             self.assertTrue(replies.doctor_checkup_command(text))
@@ -23,6 +28,13 @@ class DoctorCommandsTest(unittest.TestCase):
                 self.assertEqual(bridge.call_args.kwargs['timeout'], 180)
         self.assertFalse(replies.doctor_checkup_command('帮我体检一下'))
         self.assertFalse(replies.owner_command_candidate('帮我体检一下'))
+
+    def test_care_frequency_utterances_reach_only_the_owner_command_lane(self):
+        for text in ('以后少主动找我', '请把陪伴频率调回正常', '查看陪伴频率', 'Please check in less often', '／care-frequency normal'):
+            self.assertTrue(replies.owner_command_candidate(text), text)
+            self.assertFalse(friend_owner_command(text), text)
+        for text in ('她说以后少主动找我', '我想知道该怎么查看陪伴频率', 'We should check in at the hotel', '以后少主动找我？'):
+            self.assertFalse(replies.care_frequency_candidate(text), text)
 
     def test_friend_cannot_inject_an_owner_command_flag(self):
         request = {'target': 'friend', 'groupId': None, 'friendId': 'e' * 32, 'binding': 'a' * 64,

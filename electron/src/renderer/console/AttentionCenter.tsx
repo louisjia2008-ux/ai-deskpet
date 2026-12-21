@@ -16,7 +16,8 @@ const copy = {
     ackFailed: 'This change was not confirmed. Refresh to check the saved state.', stale: 'This item has changed. Refresh before marking it again.',
     ackNote: 'Marked items leave this list. New progress brings them back when needed.',
     older: 'Earlier completed results remain available on their original pages.', more: 'Show more',
-    'background-job': 'Background text task', delegation: 'Text delegation', consolidation: 'Memory consolidation',
+    'background-job': 'Background text task', delegation: 'Text delegation', consolidation: 'Memory consolidation', method: 'Keep as a method',
+    methodStatus: 'She asked whether to keep how she did this, so she can do it the same way next time.', openMethod: 'Open the conversation',
     completed: 'A result is ready', failed: 'Execution failed', interrupted: 'Interrupted · result unknown', blocked: 'Needs attention before continuing',
     mixed: 'Some children need attention', expired: 'Deadline reached', invalid: 'Sources changed · review needed', reviewStatus: 'Candidates await your review',
     childProgress: 'Child results ready', sourceRecords: 'Saved sources',
@@ -33,7 +34,8 @@ const copy = {
     ackFailed: '此操作尚未确认，请刷新核对已保存状态。', stale: '这项内容已有更新，请刷新后再标记。',
     ackNote: '标记后从此页收起；有新进展时会重新显示。',
     older: '更早完成的结果仍可在原页面查看。', more: '显示更多',
-    'background-job': '后台文本任务', delegation: '文本委派', consolidation: '记忆整理',
+    'background-job': '后台文本任务', delegation: '文本委派', consolidation: '记忆整理', method: '记成方法',
+    methodStatus: '她问过要不要把这次的做法记下来，下次照着做。', openMethod: '回到那段对话',
     completed: '有结果可查看', failed: '执行失败', interrupted: '已中断 · 结果未知', blocked: '需要先核对后续处理',
     mixed: '部分子任务需要处理', expired: '已到截止时间', invalid: '来源已变更 · 需要审阅', reviewStatus: '候选内容等待你审核',
     childProgress: '已就绪的子任务结果', sourceRecords: '来源记录',
@@ -81,10 +83,10 @@ export const AttentionCenter = ({ api, locale, onOpen }: { api: AttentionAPI; lo
       {visible.length === 0 ? <div className="attention-empty">{filter === 'all' ? text.empty : text.filteredEmpty}</div> : <div className="attention-list">
         {visible.slice(0, shownCount).map(item => <article className={`attention-card attention-${item.kind}`} key={item.id} data-attention-id={item.id} aria-label={item.title || text[item.source]}>
           <div className="attention-card-heading"><span className="attention-kind">{text[item.kind]}</span><span>{text[item.source]}</span><time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(locale)}</time></div>
-          <h2>{item.title || text[item.source]}</h2><p>{status(item)}</p>
+          <h2>{item.title || text[item.source]}</h2><p>{item.source === 'method' ? text.methodStatus : status(item)}</p>
           {item.automaticIssue && <><p>{text.optional}</p><p>{text.failures}: {item.automaticIssue.occurrences}</p></>}
           {item.source === 'delegation' && <p className="attention-note">{text.childProgress}: {item.completedChildren} / {item.totalChildren}</p>}
-          <div className="attention-actions"><button type="button" aria-expanded={item.automaticIssue ? expanded === item.id : undefined} onClick={() => item.automaticIssue ? setExpanded(value => value === item.id ? null : item.id) : onOpen(item.target)}>{item.automaticIssue ? expanded === item.id ? text.hide : text.details : item.kind === 'review' ? text.openReview : item.kind === 'result' ? text.openResult : text.openAction}</button>
+          <div className="attention-actions"><button type="button" aria-expanded={item.automaticIssue ? expanded === item.id : undefined} onClick={() => item.automaticIssue ? setExpanded(value => value === item.id ? null : item.id) : onOpen(item.target)}>{item.automaticIssue ? expanded === item.id ? text.hide : text.details : item.source === 'method' ? text.openMethod : item.kind === 'review' ? text.openReview : item.kind === 'result' ? text.openResult : text.openAction}</button>
             <button type="button" className="secondary" disabled={pending !== null} onClick={() => void acknowledge(item)}>{item.kind === 'result' ? text.acknowledged : text.dismiss}</button></div>
           {item.automaticIssue && expanded === item.id && <section className="attention-diagnostics" aria-label={text.details}>
             <p>{text.provider}: {item.automaticIssue.providerName} · {item.automaticIssue.model}</p>

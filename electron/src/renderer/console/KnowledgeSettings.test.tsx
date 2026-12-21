@@ -176,3 +176,18 @@ it('validates the top-level folder draft and gives a specific remedy for a share
   expect(sync).not.toBeChecked();
   expect(api.setDiarySync).toHaveBeenCalledExactlyOnceWith({ enabled: true, folder: 'Project' });
 });
+
+it('keeps a blocked vault intact while the owner verifies the original folder', async () => {
+  const api = fixture({ getState: async () => ({ ...selected, lastError: 'knowledge.rootChanged' }),
+    chooseVault: vi.fn().mockRejectedValue(new Error('knowledge.originalUnverified')) });
+  const verify = await screen.findByRole('button', { name: 'Select and verify original vault' });
+  expect(api.listFolders).not.toHaveBeenCalled();
+  fireEvent.click(verify);
+  expect(await screen.findByText(/could not be verified as the original vault/u)).toBeVisible();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect and remove index' }));
+    expect(confirm).toHaveBeenCalled();
+    expect(api.detach).not.toHaveBeenCalled();
+  } finally { confirm.mockRestore(); }
+});

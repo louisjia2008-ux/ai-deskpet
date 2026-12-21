@@ -29,6 +29,7 @@ import type { BackgroundJob, BackgroundJobSubmit } from './background-jobs';
 import type { ProactiveConfig, ProactiveState } from './proactive';
 import type { MinecraftCompanionConfig, MinecraftCompanionSnapshot, MinecraftCompanionTaskInput } from './minecraft-companion';
 import type { MinecraftDedicatedIdentity, MinecraftDedicatedSettings, MinecraftDedicatedSnapshot } from './minecraft-dedicated';
+import type { MinecraftWorldAPI } from './minecraft-world';
 import type { CompanionRecentAPI } from './companion-recent';
 import type { CharacterReaction, CompanionPointer } from './character-reactions';
 import type { VoiceChunk, VoiceStatus } from './voice';
@@ -657,6 +658,7 @@ export interface DeskPetApi {
     disconnect(): Promise<MinecraftCompanionSnapshot>;
     onChanged(listener: (state: MinecraftCompanionSnapshot) => void): Unsubscribe;
   };
+  minecraftWorld?: MinecraftWorldAPI;
   minecraftDedicated?: {
     getState(): Promise<MinecraftDedicatedSnapshot>;
     updateSettings(patch: Partial<MinecraftDedicatedSettings>): Promise<MinecraftDedicatedSnapshot>;

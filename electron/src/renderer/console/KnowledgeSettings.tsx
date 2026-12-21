@@ -56,7 +56,7 @@ export function KnowledgeSettings({ locale }: { locale: string }): JSX.Element {
       if (!isCurrent()) return;
       setState(status);
       if (!withFolders) return;
-      if (!status.vaultName) {
+      if (!status.vaultName || status.lastError === 'knowledge.rootChanged') {
         setFolders(null);
         return;
       }
@@ -132,6 +132,9 @@ export function KnowledgeSettings({ locale }: { locale: string }): JSX.Element {
     });
   };
   const disconnect = async (): Promise<void> => {
+    if (state?.lastError === 'knowledge.rootChanged' && !window.confirm(zh
+      ? '断开后会移除本地索引、文件夹授权和日记副本记录。笔记文件会保留。确定断开吗？'
+      : 'Disconnecting removes the local index, folder permissions and diary export records. Your note files stay in place. Disconnect?')) return;
     await run(() => api.detach(), (status) => {
       setState(status);
       setFolders(null);
@@ -163,7 +166,12 @@ export function KnowledgeSettings({ locale }: { locale: string }): JSX.Element {
     'knowledge.localProviderRequired': zh ? '需要已确认在本机运行并通过 GGUF 检查的 Ollama 模型。' : 'Select an Ollama model confirmed to run locally with verified GGUF metadata.',
     'knowledge.noLocalModel': zh ? '请选择已确认在本机运行的聊天模型。' : 'Select a chat model confirmed to run locally.',
     'knowledge.embeddingNotLocal': zh ? '未能确认选用的模型是本机 GGUF 嵌入模型。' : 'Could not verify the selected model as a local GGUF embedding model.',
-    'knowledge.rootChanged': zh ? '笔记库目录已改变。请重新选择。' : 'The vault directory changed. Select it again.',
+    'knowledge.rootChanged': zh ? '暂时不能确认原笔记库。请连接原磁盘，再选择原目录核对。原授权和日记同步设置已保留。'
+      : 'DeskPet could not verify the original vault. Connect its disk and select the original folder to verify it. Your permissions and diary settings are saved.',
+    'knowledge.originalUnverified': zh ? '所选目录未通过原库核对。请检查原磁盘和目录。要改用另一套笔记，请先断开原库。'
+      : 'The selected folder could not be verified as the original vault. Check its disk and folder. To use another vault, disconnect the original first.',
+    'knowledge.originalFoldersChanged': zh ? '原库中获准共享、写入或存放日记的目录发生了变化。请恢复原目录后再核对。'
+      : 'A previously authorized folder for sharing, writing or diary export has changed. Restore its original directory and verify again.',
     'knowledge.storageUnavailable': zh ? '本机加密索引暂不可用。' : 'The encrypted local index is unavailable.',
     'knowledge.diaryFolderShareable': zh ? '这个文件夹已允许离开这台电脑。请先关闭它的共享开关，或选择另一个顶层文件夹。'
       : 'This folder is shared. Turn off sharing for it or choose another top-level folder.',
@@ -197,7 +205,7 @@ export function KnowledgeSettings({ locale }: { locale: string }): JSX.Element {
           </div>
           <div className="setting-control knowledge-controls">
             <button type="button" disabled={busy || state?.indexing} onClick={() => void chooseVault()}>
-              {zh ? '选择笔记库' : 'Choose vault'}
+              {state?.lastError === 'knowledge.rootChanged' ? (zh ? '选择并核对原笔记库' : 'Select and verify original vault') : (zh ? '选择笔记库' : 'Choose vault')}
             </button>
             {state?.vaultName && <button type="button" className="secondary" onClick={() => void disconnect()}>
               {zh ? '断开并移除本地索引' : 'Disconnect and remove index'}

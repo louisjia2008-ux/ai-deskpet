@@ -28,10 +28,21 @@ dependencies {
     modImplementation "eu.pb4:polymer-core:${polymer_version}"
     modImplementation "eu.pb4:polymer-virtual-entity:${polymer_version}"
     modImplementation "eu.pb4:sgui:${sgui_version}"
+    compileOnly 'xyz.jpenilla:squaremap-api:1.3.8'
 
     testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'deskpet-gametest'
+        enableGameTests = true
+        enableClientGameTests = false
+        eula = true
+    }
 }
 
 java {

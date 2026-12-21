@@ -228,6 +228,12 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialA
     return z.strictObject({ outage: appOutageSchema.nullable() }).parse(await this.run(['app-outage-status'], undefined, 1024, 5_000)).outage;
   }
 
+  async momentPostReceipt(id: string): Promise<'absent' | 'posted' | 'uncertain' | 'unavailable'> {
+    await this.requireConfigured();
+    const receipt = z.strictObject({ status: z.enum(['absent', 'posted', 'uncertain', 'unavailable']) });
+    return receipt.parse(await this.run(['moments-post-receipt'], { id }, 4096, 5_000)).status;
+  }
+
   async postMoment(input: { id: string; text: string; visibility: 'all' | 'private'; images: Buffer[] }): Promise<MomentPostOutcome> {
     const text = cleanReplyText(input.text);
     if (!text) return { status: 'invalid_payload' };

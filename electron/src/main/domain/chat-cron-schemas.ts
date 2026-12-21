@@ -16,12 +16,23 @@ export const chatCronUpdateSchema = chatCronInputSchema.partial().extend({ allow
 export const chatCronScheduleSchema = chatCronInputSchema.extend({
   id, sessionId: id, providerId: id, model: z.string().min(1).max(240).nullable(), enabled: z.boolean(), revision: z.number().int().positive(),
   nextRunAt: timestamp.nullable(), createdAt: timestamp, updatedAt: timestamp, cancelledAt: timestamp.nullable(),
+  wechatOwnerBinding: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   telegramDelivery: z.object({ bindingId: id, revision: z.number().int().positive(), grantedAt: timestamp }).strict().optional(),
   qqDelivery: z.object({ bindingId: id, revision: z.number().int().positive(), grantedAt: timestamp }).strict().optional(),
   channel: z.object({ kind: z.literal('qq'), bindingId: z.string().min(1).max(128), senderId: z.string().min(1), policyVersion: z.literal([1, QQ_CHANNEL_POLICY_VERSION]), approval: qqCronApprovalSchema.optional() }).strict().optional(),
 }).strict();
+const digest = z.string().regex(/^[a-f0-9]{64}$/u);
+const wechatDeliverySchema = z.strictObject({
+  binding: digest, sourceId: id, contentSHA256: digest, locale: z.enum(['en', 'zh-CN']), stickerAsset: digest.optional(),
+  status: z.enum(['queued', 'sending', 'retry', 'sent', 'failed', 'uncertain']), attempts: z.number().int().nonnegative(),
+  expiresAt: timestamp, nextAttemptAt: timestamp, updatedAt: timestamp,
+  firstFailureAt: timestamp.nullable(), firstErrorCode: z.string().max(120).nullable(),
+  lastFailureAt: timestamp.nullable(), lastErrorCode: z.string().max(120).nullable(),
+});
 export const chatCronRunSchema = z.object({
   id, key: z.string().min(1).max(256), scheduleId: id, sessionId: id, scheduleRevision: z.number().int().positive(), dueAt: timestamp,
+  wechatBindingWait: z.strictObject({ firstAt: timestamp, nextCheckAt: timestamp, expiresAt: timestamp }).optional(),
+  wechatDelivery: wechatDeliverySchema.optional(),
   status: z.enum(['reserved', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted', 'missed']),
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(), errorCode: z.string().max(240).nullable(),
 }).strict();

@@ -23,6 +23,7 @@ function fixture(options: { enabled?: boolean; post?: WeChatMomentsHost['post'];
     draw: vi.fn(async () => ({ assetId: asset })),
     image: vi.fn(async () => ({ full: Buffer.from('full'), preview: Buffer.from('preview') })),
     preview: vi.fn<WeChatMomentsHost['preview']>(async () => 'sent'),
+    postReceipt: vi.fn<WeChatMomentsHost['postReceipt']>(async () => 'absent'),
     post: vi.fn<WeChatMomentsHost['post']>(options.post ?? (async () => ({ status: 'posted' }))),
     notify: vi.fn<WeChatMomentsHost['notify']>(async () => undefined),
     record: vi.fn(async () => undefined),
@@ -82,7 +83,7 @@ describe('WeChat Moments', () => {
     await f.moments.propose({ text: '合成草稿', imageIdea: 'synthetic idea' });
     await f.moments.answer('发', adjacent);
     await vi.waitFor(() => expect(f.host.notify).toHaveBeenCalledWith(expect.stringContaining(reason)));
-    expect(f.host.notify).toHaveBeenCalledWith(expect.stringContaining('草稿已经作废'));
+    expect(f.host.notify).toHaveBeenCalledWith(expect.stringContaining('重试这条朋友圈'));
     expect(f.host.post).toHaveBeenCalledTimes(attempts);
     expect(f.stored()!.draft!.status).toBe('failed');
     expect(f.moments.lastError).toBe(code);
@@ -95,6 +96,82 @@ describe('WeChat Moments', () => {
     expect(f.stored()!.draft!.previewedAt).toBeUndefined();
     expect(f.host.post).toHaveBeenCalledTimes(attempts);
     expect(f.moments.lastError).toBe(code);
+  });
+
+  it('retains the exact reviewed draft and private visibility for an explicit retry after restart', async () => {
+    const f = fixture({ now: Date.parse('2026-12-11T15:30:00Z') });
+    f.host.post.mockResolvedValue({ status: 'retry', stage: 'visibility' });
+    const first = await f.moments.propose({ text: '保留的草稿', imageIdea: 'same picture' });
+    await f.moments.answer('发，仅自己可见', later);
+    await vi.waitFor(() => expect(f.stored()!.draft!.status).toBe('failed'));
+    const restarted = new WeChatMoments(f.host);
+    f.setNow(f.host.now() + 3_600_000);
+    await restarted.tick();
+    expect(f.host.compose).not.toHaveBeenCalled();
+    expect(await restarted.answer('好', adjacent)).toBeNull();
+    expect(await restarted.answer('重试这条朋友圈', async () => 'before-preview')).toBeNull();
+    expect(await restarted.answer('发吧', later)).toContain('原来的可见范围');
+    expect(f.host.post).toHaveBeenCalledTimes(2);
+    f.host.post.mockResolvedValue({ status: 'posted' });
+    expect(await restarted.answer('重试这条朋友圈', later)).toContain('仅自己可见');
+    await vi.waitFor(() => expect(f.stored()!.draft!.status).toBe('posted'));
+    expect(f.host.post).toHaveBeenCalledTimes(3);
+    expect(f.host.post.mock.calls[2]).toEqual(f.host.post.mock.calls[0]);
+    expect(f.stored()!.posted).toEqual([expect.objectContaining({ id: first.id })]);
+    expect(f.host.draw).toHaveBeenCalledOnce();
+  });
+
+  it.each(['absent', 'posted', 'uncertain', 'unavailable'] as const)('checks an old failed draft receipt (%s) before a retry', async receipt => {
+    const f = fixture({ post: async () => ({ status: 'posted' }) });
+    await f.moments.propose({ text: '以前的草稿', imageIdea: 'original' });
+    const state = structuredClone(f.stored()!);
+    state.draft = { ...state.draft!, status: 'failed', visibility: 'private' };
+    await f.host.write(state);
+    f.host.postReceipt.mockResolvedValue(receipt);
+    const restarted = new WeChatMoments(f.host);
+    expect(await restarted.answer('重试这条朋友圈', async () => 'before-preview')).toBeNull();
+    expect(f.host.postReceipt).not.toHaveBeenCalled();
+    await restarted.answer('重试这条朋友圈', later);
+    expect(f.host.postReceipt).toHaveBeenCalledWith(state.draft.id);
+    if (receipt === 'absent') {
+      await vi.waitFor(() => expect(f.stored()!.draft!.status).toBe('posted'));
+      expect(f.host.post).toHaveBeenCalledWith(expect.objectContaining({ id: state.draft.id, visibility: 'private' }));
+    } else {
+      expect(f.host.post).not.toHaveBeenCalled();
+      expect(f.stored()!.draft!.status).toBe(receipt === 'unavailable' ? 'failed' : receipt);
+    }
+  });
+
+  it('keeps an interrupted publication uncertain even if the receipt is still absent', async () => {
+    const f = fixture();
+    await f.moments.propose({ text: '上次发表意外中断', imageIdea: 'original' });
+    const state = structuredClone(f.stored()!);
+    state.draft = { ...state.draft!, status: 'posting', visibility: 'private' };
+    await f.host.write(state);
+    const restarted = new WeChatMoments(f.host);
+    expect(await restarted.answer('重试这条朋友圈', later)).toContain('手机朋友圈核对');
+    expect(f.stored()!.draft!.status).toBe('uncertain');
+    expect(f.host.post).not.toHaveBeenCalled();
+  });
+
+  it('expires a failed draft before an explicit retry', async () => {
+    const f = fixture({ post: async () => ({ status: 'busy' }) });
+    await f.moments.propose({ text: '旧草稿', imageIdea: 'idea' });
+    await f.moments.answer('发', later);
+    await vi.waitFor(() => expect(f.stored()!.draft!.status).toBe('failed'));
+    f.setNow(f.host.now() + WECHAT_MOMENT_TTL_MS + 1);
+    expect(await f.moments.answer('再发一次', later)).toContain('超过一天');
+    expect(f.host.post).toHaveBeenCalledOnce();
+  });
+
+  it('does not call the worker again when its publish response was lost', async () => {
+    const f = fixture();
+    f.host.post.mockRejectedValue(new Error('transport lost'));
+    await f.moments.propose({ text: '结果不明', imageIdea: 'idea' });
+    await f.moments.answer('发', later);
+    await vi.waitFor(() => expect(f.stored()!.draft!.status).toBe('uncertain'));
+    expect(await new WeChatMoments(f.host).answer('重试这条朋友圈', later)).toContain('手机朋友圈核对');
+    expect(f.host.post).toHaveBeenCalledOnce();
   });
 
   it('never retries an unconfirmed post', async () => {

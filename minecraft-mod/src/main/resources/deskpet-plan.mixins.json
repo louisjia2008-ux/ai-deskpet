@@ -8,7 +8,11 @@
     "DedicatedConsolePlanReload",
     "ServerInteractionPlanGuard",
     "ServerWorldPlanGuard",
-    "WorldPlanGuard"
+    "WorldPlanGuard",
+    "FoodWorldEvent",
+    "PlayerWorldEvents",
+    "FurnaceWorldEvent",
+    "ImportantPickupWorldEvent"
   ],
   "injectors": {
     "defaultRequire": 1

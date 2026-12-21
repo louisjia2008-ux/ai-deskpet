@@ -1,5 +1,6 @@
 import { defaultNightlyStore, nightlyStoreSchema } from '../../shared/nightly-memory';
 import { desktopExtensionsSchema } from '../../shared/desktop-extensions';
+import { methodProposalSchema } from '../../shared/method-proposals';
 import { archivedChatWorkSchema, chatWorkTasksSchema } from './chat-work-schemas';
 import { researchTaskSchema } from '../../shared/research-tasks';
 import { chatCronScheduleSchema, chatCronRunSchema } from './chat-cron-schemas';
@@ -361,6 +362,8 @@ export const persistentStateSchema = z
     proactiveObservations: z.array(proactiveObservationSchema).max(200).default([]),
     profileId: id.default(randomUUID),
     desktopExtensions: desktopExtensionsSchema.default({ skills: [], servers: [] }),
+    /** Offers to keep a way of working as one of the owner's methods; see method-proposals.ts. */
+    methodProposals: z.array(methodProposalSchema).max(200).default([]),
     nightlyMemory: nightlyStoreSchema.default(defaultNightlyStore),
     /** `cursors` holds, per conversation, the last message already read for the owner's profile. */
     memorySleep: z.object({
@@ -447,6 +450,7 @@ export const createDefaultState = (): PersistentState => ({
   automationSchedules: [], automationTriggers: [], proactivePolicy: defaultAutomationProactive(), proactiveEvents: [], proactiveObservations: [],
   profileId: randomUUID(),
   desktopExtensions: { skills: [], servers: [] },
+  methodProposals: [],
   backgroundJobs: [],
   nightlyMemory: defaultNightlyStore(),
   autoMemory: { enabled: true, cursors: {} },

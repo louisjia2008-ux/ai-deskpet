@@ -1,0 +1,11 @@
+{
+  "seed": "33", "days": 3, "ticks": 72011, "finishedDay": 4,
+  "deaths": [{"cause":"arrow","attacker":"minecraft:skeleton","day":1}],
+  "skills": {
+    "hunt": {"ok": 1, "failed": 5, "reasons": {"target:no_animals_nearby":3, "interrupted:cancelled":2}},
+    "explore": {"ok": 1, "failed": 2, "reasons": {"interrupted:cancelled":2}}
+  },
+  "home": {"bed":[1,64,1],"furnace":[2,64,1],"chest":[3,64,1],"builtAt":"2026-12-09T00:00:00Z"},
+  "stats": {"nights":2,"built":1,"meals":4,"trees":5},
+  "modelCalls": 0, "idleShare": 0.25
+}

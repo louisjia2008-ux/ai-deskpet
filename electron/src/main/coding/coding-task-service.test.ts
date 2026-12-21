@@ -88,7 +88,8 @@ describe('isolated Codex tasks', () => {
   it('clones Git objects without source configuration or ignored files, then collects real test exit and new-file diff', async () => {
     const task = await service.start({ repository: source, instruction: 'Update the fixture', verificationCommand: 'node pass.cjs' });
     const completed = await waitFor(task.id, terminal);
-    expect(completed).toMatchObject({ status: 'completed', sessionId: SESSION, verification: { exitCode: 0 } });
+    expect(completed, JSON.stringify({ status: completed.status, error: completed.error, output: completed.output,
+      summary: completed.summary, verification: completed.verification })).toMatchObject({ status: 'completed', sessionId: SESSION, verification: { exitCode: 0 } });
     expect(completed.diff).toContain('answer.txt');
     expect(completed.diff).toContain('addition.txt');
     expect(await readFile(path.join(source, 'answer.txt'), 'utf8')).toBe('original');

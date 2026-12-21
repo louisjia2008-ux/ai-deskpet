@@ -68,19 +68,19 @@ const TELEGRAM_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** The owner's bound WeChat private chat: public research, the conversation's
- * own task records and recurring tasks. Files, shell, settings and credentials
+ * own task records, recurring tasks and check-in preferences. Other settings, files, shell and credentials
  * stay on the desktop. */
 export const WECHAT_TOOLS: ReadonlySet<string> = new Set([
   'time.current', 'math.calculate', 'web.search', 'web.read', 'task.update', 'task.list', 'task.get',
   'cron.create', 'cron.update', 'cron.resume', 'cron.pause', 'cron.cancel', 'cron.list', 'cron.history',
-  'moments.propose',
+  'moments.propose', 'task.delegate', 'care.getFrequency', 'care.setFrequency',
   ...NOTES_TOOLS,
 ]);
 
 /** Capabilities the host grants a WeChat run one operation at a time, without a
  * console card. Recurring tasks created here may keep only WECHAT_CRON_CAPABILITIES. */
 // A Moments draft only reaches the owner's preview; posting needs their WeChat reply.
-export const WECHAT_AUTO_APPROVE_CAPABILITIES: ReadonlySet<string> = new Set(['web.search', 'web.read', 'math.calculate', 'time.read', 'task.records', 'chat.cron', 'wechat.moments', 'notes.read', 'notes.write']);
+export const WECHAT_AUTO_APPROVE_CAPABILITIES: ReadonlySet<string> = new Set(['web.search', 'web.read', 'math.calculate', 'time.read', 'task.records', 'chat.cron', 'wechat.moments', 'care.read', 'care.configure', 'notes.read', 'notes.write']);
 export const WECHAT_CRON_CAPABILITIES: readonly string[] = QQ_CRON_CAPABILITIES;
 
 /** A WeChat group: anyone there can write, so time and arithmetic, and public research only where the owner allowed it. */
@@ -89,7 +89,7 @@ export const WECHAT_GROUP_WEB_TOOLS: ReadonlySet<string> = new Set(['web.search'
 export const WECHAT_GROUP_WEB_CALL_LIMIT = 3;
 
 export const channelPermitsTool = (context: ChannelContext, toolId: string): boolean =>
-  context.origin === 'desktop' ? true : context.origin === 'telegram' ? TELEGRAM_TOOLS.has(toolId)
+  context.origin === 'desktop' ? toolId !== 'task.delegate' : context.origin === 'telegram' ? TELEGRAM_TOOLS.has(toolId)
     : context.origin === 'wechat' ? (context.group ? WECHAT_GROUP_TOOLS.has(toolId) || (context.group.web && WECHAT_GROUP_WEB_TOOLS.has(toolId)) : WECHAT_TOOLS.has(toolId))
       : isQqChannel(context) && (isQqGroupChannel(context) ? QQ_GROUP_ALLOWED_TOOLS.has(toolId) : QQ_ALLOWED_TOOLS.has(toolId)
         && (context.scheduleId === undefined || ['time.current', 'math.calculate', 'web.search', 'web.read', 'task.update'].includes(toolId)));

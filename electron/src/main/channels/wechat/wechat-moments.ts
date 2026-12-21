@@ -15,6 +15,7 @@ const draftSchema = z.strictObject({
   status: z.enum(['awaiting', 'posting', 'posted', 'uncertain', 'discarded', 'expired', 'failed']),
   visibility: z.enum(['all', 'private']).optional(),
   restricted: z.literal(true).optional(),
+  failedBeforePublish: z.literal(true).optional(),
 });
 const stateSchema = z.strictObject({
   version: z.literal(1),
@@ -55,6 +56,7 @@ export interface WeChatMomentsHost {
   draw(imageIdea: string): Promise<{ assetId: string }>;
   image(assetId: string): Promise<{ full: Buffer; preview: Buffer }>;
   preview(input: { id: string; text: string; image: Buffer }): Promise<MomentPreviewOutcome>;
+  postReceipt(id: string): Promise<'absent' | 'posted' | 'uncertain' | 'unavailable'>;
   post(input: { id: string; text: string; visibility: 'all' | 'private'; images: Buffer[] }): Promise<MomentPostOutcome>;
   notify(text: string): Promise<void>;
   record(text: string): Promise<void>;
@@ -70,7 +72,7 @@ export type MomentAnswerContext = 'before-preview' | 'later' | 'next';
 export const classifyMomentAnswer = (raw: string, next = false): MomentAnswer => {
   const text = raw.normalize('NFKC').trim().replace(/[!。.！]+$/u, '').trim();
   const draftTopic = /朋友圈|草稿/u.test(text);
-  if (/^(?:再发一次|重新发一次|重发一次)$/u.test(text)) return 'retry';
+  if (/^(?:再发一次|重新发一次|重发一次|重试这条朋友圈)$/u.test(text)) return 'retry';
   if (/^(?:(?:发|朋友圈)[,\s]*)?(?:只给我看|仅自己可见|别让别人看到|只给自己看|自己可见|私密)$/u.test(text)
     && (next || /发|朋友圈|可见/u.test(text))) return 'private';
   if (/^(?:发|发吧|发布|发出去|可以发|就这样发|嗯,?发|好,?发吧|发朋友圈吧?|发这条吧?|(?:这条)?朋友圈发吧?|post)$/iu.test(text)
@@ -85,7 +87,7 @@ const phrases = {
   preview: ['我想发这条朋友圈，配图也挑好了，帮我看看好不好？', '刚想了条朋友圈，想先给你看看呀。', '这条朋友圈我挺喜欢的，你看这样行不行？'],
   posting: ['好呀，我去发，发好了回来告诉你。', '嗯，这就去发，等我一下呀。', '那我去发啦，发完跟你说。'],
   posted: ['发好啦，朋友圈里能看到了。', '朋友圈发出去啦，来跟你报个信。', '好啦，已经发到朋友圈了。'],
-  failed: ['这次没发出去，草稿已经作废。想发的话我们重新来。', '没能发成呀，草稿已经作废了。'],
+  failed: ['这次没发出去，草稿和原来的可见范围都留着。要再试，请回「重试这条朋友圈」。'],
   uncertain: ['我没能确认，可能已经发了。请在手机上看一眼，别重复发呀。', '这次可能已经发出去了，但我没能确认。请在手机上看一眼，先别重复发。'],
   discard: ['好呀，那这条就不发了。', '嗯，听你的，这条不发啦。'],
 } as const;
@@ -114,6 +116,7 @@ export function momentText(value: string): string {
 /** Plans, previews and (after the owner's reply) posts at most one Moment a day. */
 export class WeChatMoments {
   #busy: Promise<unknown> | null = null;
+  #publishing: string | null = null;
   #lastError: string | null = null;
   #lastSuccessAt: string | null = null;
   #lastFailureAt: string | null = null;
@@ -201,17 +204,30 @@ export class WeChatMoments {
     const trimmed = text.trim();
     const state = await this.state();
     const draft = state.draft;
-    if (!draft || draft.status !== 'awaiting') return null;
+    if (!draft) return null;
+    const explicit = classifyMomentAnswer(trimmed);
+    if (draft.status === 'uncertain' && explicit === 'retry') return '上次可能已经发出，请先在手机朋友圈核对。';
+    if (draft.status === 'posting' && explicit === 'retry') {
+      if (this.#publishing === draft.id) return '我还在处理刚才那次发表，请稍等。';
+      if (await context(draft.id) === 'before-preview') return null;
+      return this.#checkPreviousPost(state, draft, true);
+    }
+    const retryingFailed = draft.status === 'failed';
+    if (draft.status !== 'awaiting' && !retryingFailed) return null;
+    if (retryingFailed && (draft.previewedAt === undefined || !draft.visibility)) return null;
     if (draft.previewedAt === undefined) return this.#unconfirmedPreview(state, draft, trimmed);
     const adjacency = await context(draft.id);
     if (adjacency === 'before-preview') return null;
     const elapsed = this.host.now() - draft.previewedAt;
-    const answer = classifyMomentAnswer(trimmed, !draft.restricted && adjacency === 'next' && elapsed >= 0 && elapsed <= MOMENT_REPLY_WINDOW_MS);
-    if (answer === 'unrelated' || (answer === 'retry' && !draft.restricted)) return null;
+    const answer = classifyMomentAnswer(trimmed, !retryingFailed && !draft.restricted && adjacency === 'next' && elapsed >= 0 && elapsed <= MOMENT_REPLY_WINDOW_MS);
+    if (answer === 'unrelated' || (answer === 'retry' && !draft.restricted && !retryingFailed)) return null;
     if (!draft.restricted && elapsed > WECHAT_MOMENT_TTL_MS) {
       draft.status = 'expired';
       await this.host.write(state);
       return '这条朋友圈草稿已经超过一天，作废了。想发的话再跟我说一次。';
+    }
+    if (retryingFailed && answer !== 'retry' && answer !== 'discard') {
+      return '原草稿还在。要用同一张图和原来的可见范围重试，请回「重试这条朋友圈」。';
     }
     if (answer === 'clarify') return draft.restricted ? restrictionNotice : `我还没发呢，你是想发这条，还是再改改呀？${hint}`;
     if (answer === 'rewrite') {
@@ -241,13 +257,44 @@ export class WeChatMoments {
       await this.host.write(state);
       return notice;
     }
+    if (retryingFailed && !draft.failedBeforePublish) {
+      // Legacy versions could store a lost worker response as failed.
+      const notice = await this.#checkPreviousPost(state, draft, false);
+      if (notice !== null) return notice;
+    }
     if (!momentText(draft.text)) throw new Error('wechat.momentInvalid');
+    delete draft.failedBeforePublish;
     draft.status = 'posting';
-    draft.visibility = answer === 'private' || (draft.restricted && draft.visibility === 'private') ? 'private' : 'all';
+    if (!retryingFailed) {
+      draft.visibility = answer === 'private' || (draft.restricted && draft.visibility === 'private') ? 'private' : 'all';
+    }
     const notice = this.#phrase(state, 'posting') + (draft.visibility === 'private' ? ' 这次仅自己可见，只给你看。' : '');
     await this.host.write(state);
-    void this.#publish(draft.id).catch(() => { this.failed('wechat.momentPublishUnconfirmed'); });
+    this.#publishing = draft.id;
+    void this.#publish(draft.id).catch(() => { this.failed('wechat.momentPublishUnconfirmed'); })
+      .finally(() => { if (this.#publishing === draft.id) this.#publishing = null; });
     return notice;
+  }
+
+  async #checkPreviousPost(state: WeChatMomentsState, draft: WeChatMomentDraft, interrupted: boolean): Promise<string | null> {
+    const receipt = await this.host.postReceipt(draft.id).catch(() => 'unavailable' as const);
+    if (receipt === 'unavailable') return '暂时查不到这条朋友圈的发表记录。请先在手机上核对。';
+    if (receipt === 'absent' && !interrupted) return null;
+    if (receipt === 'posted') {
+      draft.status = 'posted';
+      this.#lastError = null;
+      this.#lastFailureStage = undefined;
+      this.#lastSuccessAt = new Date(this.host.now()).toISOString();
+      if (!state.posted.some(item => item.id === draft.id)) {
+        state.posted = [...state.posted, { id: draft.id, text: draft.text, at: this.host.now() }].slice(-30);
+      }
+      await this.host.write(state);
+      return '查到这条朋友圈已经发过了。';
+    }
+    draft.status = 'uncertain';
+    this.failed('wechat.momentUncertain');
+    await this.host.write(state);
+    return '上一次发表的结果还不确定，请先在手机朋友圈核对。';
   }
 
   /** The owner answered a preview whose delivery was never confirmed: they may not have seen the picture,
@@ -295,7 +342,8 @@ export class WeChatMoments {
         outcome = { status: 'retry', stage: 'attach_images' };
       } else {
         outcome = await this.host.post({ id, text: momentText(draft.text), visibility: draft.visibility ?? 'all', images: [image.full] })
-          .catch((): MomentPostOutcome => ({ status: 'retry' }));
+          // If the worker stopped replying, the publish click may already have happened.
+          .catch((): MomentPostOutcome => ({ status: 'uncertain' }));
       }
       // The worker already waited for the window. Repeating a lock timeout
       // here would make the owner wait one full lock budget for each retry.
@@ -320,6 +368,7 @@ export class WeChatMoments {
     delete draft.restricted;
     const reason = windowFailure(status);
     draft.status = status === 'posted' ? 'posted' : reason || status === 'retry' ? 'failed' : 'uncertain';
+    if (draft.status === 'failed') draft.failedBeforePublish = true;
     if (draft.status === 'posted') {
       state.posted = [...state.posted, { id, text: draft.text, at: this.host.now() }].slice(-30);
       this.#lastError = null;
@@ -329,7 +378,8 @@ export class WeChatMoments {
       this.failed(draft.status === 'uncertain' ? 'wechat.momentUncertain'
         : stage ? 'wechat.momentWindowError' : reason ? windowFailures[reason].code : 'wechat.momentFailed', stage);
     }
-    const notice = stageMessage + (reason && !stage ? `${windowFailures[reason].text}这次没发出去，草稿已经作废了。` : this.#phrase(state, draft.status));
+    const reasonText = reason && !stage ? windowFailures[reason].text : '';
+    const notice = stageMessage + reasonText + this.#phrase(state, draft.status);
     await this.host.write(state);
     await this.host.notify(notice).catch(() => undefined);
   }
@@ -340,6 +390,9 @@ export class WeChatMoments {
     const now = this.host.now(), timezone = this.host.timezone();
     const state = await this.state();
     if (this.#busy || state.draft?.status === 'posting' || (state.draft?.status === 'awaiting' && state.draft.restricted)) return;
+    // Keep the exact reviewed draft across midnight for the rest of its consent window.
+    if (state.draft?.status === 'failed' && state.draft.previewedAt !== undefined
+      && now - state.draft.previewedAt <= WECHAT_MOMENT_TTL_MS) return;
     const today = localDate(now, timezone);
     if (state.plan?.date !== today) {
       state.plan = planFor(now, timezone);

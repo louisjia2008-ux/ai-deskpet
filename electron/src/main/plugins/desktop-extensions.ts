@@ -15,6 +15,8 @@ import type { LocalToolModel } from './mcp-local-turn';
 import { McpHttpClient } from './mcp-client';
 import { ToolFailure } from '../runtime/tool-failure';
 import { chatWorkRecords } from '../domain/chat-work-schemas';
+import { settleMethodProposal } from '../domain/method-proposals';
+import type { MethodProposal } from '../../shared/method-proposals';
 
 interface Host {
   bridgeVault: { getSecret(id:string):Promise<string|null>; setSecret(id:string,value:string):Promise<void>; deleteSecret(id:string):Promise<void> };
@@ -59,6 +61,10 @@ const skillEntry = (skill: InstalledSkill): SkillCatalogEntry => ({
   revision: skill.revision ?? 1, digest: skill.digest ?? skillDigest(skill.text),
   ...(skill.exposure === undefined ? {} : { exposure: skill.exposure }),
 });
+/** A method drafted from a private conversation stays with local models. */
+export const methodSourcePrivate = (state: PersistentState, proposal: MethodProposal): boolean =>
+  state.chatSessions.find(item => item.id === proposal.sessionId)?.historyPrivacy === 'local-only'
+  || chatWorkRecords(state).some(item => item.id === proposal.taskId && item.privacy === 'local-only');
 export async function importSkill(directory: string): Promise<InstalledSkill> {
   const root = await realpath(directory), directoryStat = await lstat(root);
   if (!directoryStat.isDirectory()) throw new Error('extensions.invalidSkill');
@@ -306,14 +312,19 @@ export class DesktopExtensions implements DesktopExtensionsAPI {
       if (!current && state.desktopExtensions.skills.length >= 80) throw new Error('extensions.skillCapacity');
       const digest = skillDigest(input.text);
       if (state.desktopExtensions.skills.some(item => item.id !== current?.id && skillEntry(item).digest === digest)) throw new Error('extensions.duplicateSkill');
-      const date = new Date().toISOString();
+      const now = new Date(), date = now.toISOString();
+      const proposal = input.proposalId ? state.methodProposals?.find(item => item.id === input.proposalId) : undefined;
+      if (input.proposalId && (!proposal || proposal.status !== 'pending' || (proposal.skillId ?? undefined) !== input.id)) throw new Error('extensions.changed');
+      if (!proposal && (input.enable || input.cloud)) throw new Error('extensions.changed');
+      if (input.cloud && proposal && methodSourcePrivate(state, proposal)) throw new Error('extensions.privateMethod');
       const saved = skillSchema.parse({ id: current?.id ?? randomUUID(), name: input.name, text: input.text, description: skillSummary(input.text),
-        digest, revision: (current?.revision ?? 0) + 1, enabled: false, exposure: 'local-only', userMethod: true,
+        digest, revision: (current?.revision ?? 0) + 1, enabled: input.enable === true, exposure: input.cloud ? 'public' : 'local-only', userMethod: true,
         installedAt: current?.installedAt ?? date, updatedAt: date,
         ...(input.sourceTaskId || current?.sourceTaskId ? { sourceTaskId: input.sourceTaskId ?? current?.sourceTaskId } : {}),
       });
       if (current) { restrictPriorSkillUse(state, current.id); state.desktopExtensions.skills[state.desktopExtensions.skills.indexOf(current)] = saved; }
       else state.desktopExtensions.skills.push(saved);
+      if (proposal) settleMethodProposal(state, proposal.id, saved.id, now);
     });
     return this.state();
   }

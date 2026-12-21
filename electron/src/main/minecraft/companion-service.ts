@@ -139,6 +139,11 @@ export class MinecraftCompanionService {
   async start(input: MinecraftCompanionTaskInput, guard?: () => void): Promise<MinecraftCompanionSnapshot> {
     guard?.();
     const task = minecraftCompanionTaskSchema.parse(input);
+    // Handing things over is her mod body's skill; the old network helper has no such task.
+    if (task.name === 'sequence' || (task.name === 'gatherMaterials' && task.parameters.chest === 'home'))
+      throw new Error('连续任务和家里的箱子只适用于她的世界。');
+    if (task.name === 'scoutDimension' || task.name === 'collectionStation' || task.name === 'autoSmelter') throw new Error('请在她的本地模组世界里使用这个任务。');
+    if (task.name === 'giveOwner') throw new Error('旧的陪玩身体还不会把东西交给你。');
     if (this.#disposed || this.#state.connectionState !== 'ready' || this.#closing) throw new Error('Minecraft Companion 尚未进入世界。');
     if (['confirmed', 'running', 'paused'].some(status => this.#state.plan?.status === status)) {
       throw new SurveyOwnsBody('The Minecraft owner controls the active survey from the wand menu.');
@@ -430,7 +435,7 @@ export class MinecraftCompanionService {
     const current = this.#state.task;
     if (current?.taskId === raw.taskId && TERMINAL.has(current.status)) return;
     if (current && current.taskId !== raw.taskId && (!TERMINAL.has(current.status) || raw.requestId !== this.#dispatchRequestId)) return;
-    if (!['gatherLogs', 'gatherMaterials', 'homestead', 'farm', 'followOwner'].includes(String(raw.name)) || !['accepted', 'running', 'completed', 'failed', 'cancelled'].includes(String(raw.status))) return;
+    if (!['gatherLogs', 'gatherMaterials', 'homestead', 'farm', 'followOwner', 'giveOwner'].includes(String(raw.name)) || !['accepted', 'running', 'completed', 'failed', 'cancelled'].includes(String(raw.status))) return;
     if (current?.taskId !== raw.taskId && raw.connectionGeneration !== this.#state.connectionGeneration) return;
     const task: MinecraftCompanionTask = {
       taskId: raw.taskId, requestId: raw.requestId, name: raw.name as MinecraftCompanionTask['name'], status: raw.status as MinecraftCompanionTask['status'],

@@ -23,6 +23,14 @@ test('a generated encrypted diary is editable, survives restart, and can be dele
   await mkdir(join(profile, 'qq-channel-vault'), { recursive: true, mode: 0o700 });
   await writeFile(join(profile, 'qq-channel-vault/vault-key.safe'), 'SYNTHETIC_JOURNAL_WRAP:' + key.toString('base64'), { mode: 0o600 });
   await diary.initialize(); await diary.configure({ ...diary.preferences(), diaryEnabled: true });
+  // Long history across years must not push the reader below the dates.
+  for (const day of ['2024-02-29', ...Array.from({ length: 40 }, (_, i) =>
+    new Date(Date.parse('2026-11-14T12:00:00Z') - (40 - i) * 86_400_000).toISOString().slice(0, 10))]) {
+    state.chatMessages[0]!.createdAt = day + 'T12:00:00.000Z';
+    await diary.tick({ now: Date.parse(day + 'T03:01:00Z') + 86_400_000, timezone: 'UTC', available: () => true, state: () => state, suppressed: () => false,
+      complete: async () => ({ text: '合成日记 ' + day, summary: '合成摘要' }) });
+  }
+  state.chatMessages[0]!.createdAt = stamp;
   await diary.tick({ now: Date.parse('2026-11-15T03:01:00Z'), timezone: 'UTC', available: () => true, state: () => state, suppressed: () => false,
     complete: async () => ({ text: '今天听到主人完成了测试，我也很开心。', summary: '主人完成了测试。' }) });
   await diary.configure({ ...diary.preferences(), diaryEnabled: false }); await diary.shutdown();
@@ -41,18 +49,32 @@ require(${JSON.stringify(join(process.cwd(), '.webpack', process.arch, 'main/ind
   };
   try {
     await launch();
+    const grid = page!.getByRole('grid');
+    await expect(grid.getByRole('row')).toHaveCount(7);
+    await expect(page!.getByText('今天听到主人完成了测试，我也很开心。')).toBeInViewport({ ratio: 1 });
+    await page!.setViewportSize({ width: 760, height: 575 });
+    await grid.getByRole('gridcell', { name: /2026-10-15/u }).click();
+    await expect(page!.getByText('合成日记 2026-10-15')).toBeInViewport({ ratio: 1 });
+    await page!.getByRole('combobox', { name: '年份' }).selectOption('2024');
+    await expect(page!.getByText('合成日记 2024-02-29')).toBeInViewport({ ratio: 1 });
+    await page!.getByRole('combobox', { name: '年份' }).selectOption('2026');
+    await page!.setViewportSize({ width: 1180, height: 780 });
+    await page!.getByRole('button', { name: '日记设置' }).click();
     await expect(page!.getByRole('checkbox', { name: '每晚写日记', exact: true })).not.toBeChecked();
-    await page!.getByRole('button', { name: '2026-11-14', exact: true }).click();
+    await page!.getByRole('button', { name: '日记设置' }).click();
+    await page!.getByRole('button', { name: '编辑日记' }).click();
     await expect(page!.getByRole('textbox', { name: '日记正文' })).toHaveValue('今天听到主人完成了测试，我也很开心。');
     await page!.getByRole('textbox', { name: '日记正文' }).fill('合成编辑：明天也慢慢来。'); await page!.getByRole('button', { name: '保存日记' }).click();
-    await expect(page!.getByRole('article', { name: '编辑日记' })).toHaveCount(0);
+    await expect(page!.getByText('合成编辑：明天也慢慢来。', { exact: true }).and(page!.locator('.diary-prose'))).toBeInViewport({ ratio: 1 });
     expect(await readFile(path, 'utf8')).not.toContain('合成编辑');
     await application!.close(); application = undefined; await launch();
-    await page!.getByRole('button', { name: '2026-11-14', exact: true }).click(); await expect(page!.getByRole('textbox', { name: '日记正文' })).toHaveValue('合成编辑：明天也慢慢来。');
-    await page!.getByRole('button', { name: '删除日记' }).click(); await page!.getByRole('button', { name: '确认删除 2026-11-14 的日记' }).click(); await expect(page!.getByRole('button', { name: '2026-11-14', exact: true })).toHaveCount(0);
-    expect(await page!.evaluate(() => window.deskpet.journal!.list())).toEqual([]);
+    await expect(page!.getByText('合成编辑：明天也慢慢来。', { exact: true }).and(page!.locator('.diary-prose'))).toBeInViewport({ ratio: 1 });
+    await page!.getByRole('button', { name: '删除日记' }).click(); await page!.getByRole('button', { name: '确认删除 2026-11-14 的日记' }).click();
+    await expect(page!.getByRole('gridcell', { name: '2026-11-14 · 没有日记' })).toHaveAttribute('aria-selected', 'true');
+    expect(await page!.evaluate(async () => (await window.deskpet.journal!.list()).some(item => item.date === '2026-11-14'))).toBe(false);
     await page!.evaluate(() => window.deskpet.app.setLocale('en')); await page!.reload(); await expect(page!.locator('.app-shell')).toBeVisible();
     await page!.locator('nav').getByRole('button', { name: 'Companion', exact: true }).click(); await page!.getByRole('tab', { name: 'Diary', exact: true }).click();
+    await page!.getByRole('button', { name: 'Diary settings' }).click();
     await expect(page!.getByRole('checkbox', { name: 'Write a nightly diary' })).not.toBeChecked();
   } finally { await application?.close(); await rm(root, { recursive: true, force: true }); }
 });
@@ -64,6 +86,7 @@ for (const failure of ['diary.noCloud', 'provider.modelUnavailable'] as const) {
     const profile = join(root, 'profile'), key = Buffer.alloc(32, 21), prefix = 'SYNTHETIC_JOURNAL_WRAP:';
     const vault = { getVaultKey: async () => key };
     const requests: string[] = [];
+    let allowSyntheticDiary = false;
     const server = createServer((request, response) => {
       if (request.method !== 'POST') {
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -77,6 +100,12 @@ for (const failure of ['diary.noCloud', 'provider.modelUnavailable'] as const) {
         const payload = JSON.parse(body) as { model?: string; messages?: { role: string; content?: string }[] };
         if (payload.messages?.some(message => message.role === 'system' && message.content?.includes('Write a short private diary'))) {
           requests.push(String(payload.model));
+          if (allowSyntheticDiary) {
+            response.writeHead(200, { 'content-type': 'text/event-stream' });
+            const content = JSON.stringify({ text: '合成补写日记。', summary: '合成摘要。' });
+            response.end('data: ' + JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n');
+            return;
+          }
         }
         response.writeHead(404, { 'content-type': 'application/json' });
         response.end('{"error":{"code":"model_not_found","message":"Synthetic fixture model unavailable"}}');
@@ -141,6 +170,20 @@ for (const failure of ['diary.noCloud', 'provider.modelUnavailable'] as const) {
       await expect(doctor.getByText(new RegExp(`日记.*${explanation}`, 'u'))).toBeVisible();
       await doctor.screenshot({ path: testInfo.outputPath(`${failure}.png`) });
       await writeFile(testInfo.outputPath(`${failure}.json`), JSON.stringify({ failure, diaryRequests }, null, 2));
+      if (failure === 'provider.modelUnavailable') {
+        allowSyntheticDiary = true;
+        await page.locator('nav').getByRole('button', { name: '陪伴', exact: true }).click();
+        await page.getByRole('tab', { name: '日记', exact: true }).click();
+        const retry = page.getByRole('button', { name: '补写 2026-11-14' });
+        await expect(retry).toBeVisible();
+        expect(requests).toHaveLength(1);
+        await retry.click();
+        await expect(page.getByText('日记已补写。')).toBeVisible();
+        await expect(retry).toHaveCount(0);
+        await expect(page.getByRole('gridcell', { name: '2026-11-14 · 有日记' })).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByText('合成补写日记。')).toBeInViewport();
+        expect(requests).toHaveLength(2);
+      }
     } finally {
       await application?.close();
       server.closeAllConnections();

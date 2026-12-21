@@ -6,10 +6,13 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { defaultMinecraftDedicatedSettings, minecraftDedicatedIdentitySchema, minecraftDedicatedSettingsSchema } from '../../shared/minecraft-dedicated';
 import type { MinecraftDedicatedIdentity, MinecraftDedicatedServerSnapshot, MinecraftDedicatedSettings } from '../../shared/minecraft-dedicated';
+import { atlasDimensions, minecraftWorldRequestSchema } from '../../shared/minecraft-world';
+import type { MinecraftWorldReply, MinecraftWorldRequest, MinecraftWorldState } from '../../shared/minecraft-world';
 import { atomicWriteFile, removeAbandonedTemporaryFiles } from '../persistence/atomic-file';
 import { assertChecksum, dedicatedEnvironment, dedicatedJavaVersion, DEDICATED_DATA_DIRECTORY, DEDICATED_HOST, DEDICATED_MINECRAFT_VERSION,
-  inspectPackagedMod, prepareDedicatedRuntime } from './dedicated-artifacts';
+  inspectPackagedMod, prepareDedicatedMapConfiguration, prepareDedicatedRuntime } from './dedicated-artifacts';
 import type { ArtifactFetch, DedicatedPackagedMod } from './dedicated-artifacts';
+import type { LifeEvent, LifeRequest, LifeResponse } from './life/protocol';
 import { DEDICATED_READY, MinecraftDedicatedConsole } from './dedicated-console';
 import { DEDICATED_LOG_CONFIG, maintainBackups, snapshotWorld, trimServerLogs } from './dedicated-world-storage';
 
@@ -36,6 +39,8 @@ export interface MinecraftDedicatedServerOptions {
   /** Downloads the pinned runtime files; defaults to Node's fetch. */
   fetch?: ArtifactFetch;
   onChanged(snapshot: MinecraftDedicatedServerSnapshot): void;
+  /** Finish saving her last live frame before shutting down the console. */
+  beforeStop?(): Promise<void>;
 }
 
 const message = (error: unknown): string => error instanceof Error ? error.message.slice(0, 500) : 'Local Minecraft operation failed.';
@@ -67,8 +72,9 @@ async function selectPort(preferred: number, signal: AbortSignal): Promise<numbe
 }
 
 /** Intentionally use an allowlisted, fixed server configuration. The world lives under level-name. */
-function dedicatedProperties(port: number): string {
+function dedicatedProperties(port: number, difficulty: MinecraftDedicatedSettings['difficulty']): string {
   return [
+    difficulty === 'normal' ? 'difficulty=normal' : 'difficulty=easy',
     `server-ip=${DEDICATED_HOST}`, `server-port=${port}`, 'level-name=world', 'online-mode=false', 'enforce-secure-profile=false',
     'pause-when-empty-seconds=0', 'max-players=5', 'enable-rcon=false', 'enable-query=false', 'enable-jmx-monitoring=false',
     'enable-command-block=false', 'broadcast-rcon-to-ops=false', 'motd=DeskPet Local World', '',
@@ -88,6 +94,7 @@ export class MinecraftDedicatedServer {
   #queue: Promise<unknown> = Promise.resolve();
   #operation: AbortController | null = null;
   #server: MinecraftDedicatedConsole | null = null;
+  #lastMapRender = 0;
   #crashes: number[] = [];
   #retry: ReturnType<typeof setTimeout> | null = null;
   #daily: ReturnType<typeof setInterval> | null = null;
@@ -111,6 +118,41 @@ export class MinecraftDedicatedServer {
   }
 
   getState(): MinecraftDedicatedServerSnapshot { return structuredClone(this.#snapshot); }
+
+  readonly #lifeListeners = new Set<(event: LifeEvent) => void>();
+
+  /** Talk to her body. Not queued behind start or stop: it is only possible while the world runs. */
+  lifeRequest(input: LifeRequest, timeoutMs?: number): Promise<LifeResponse> {
+    const departing = input.op === 'remove' && (this.#snapshot.status === 'running' || this.#snapshot.status === 'stopping');
+    if (!this.#server || (!departing && (this.#snapshot.status !== 'running' || this.#stopping)))
+      return Promise.reject(new Error('minecraft.worldPaused'));
+    return this.#server.lifeRequest(input, timeoutMs);
+  }
+
+  /** Her body's events from whichever server process is running now and later. */
+  onLifeEvent(listener: (event: LifeEvent) => void): () => void {
+    this.#lifeListeners.add(listener);
+    return () => { this.#lifeListeners.delete(listener); };
+  }
+
+  /** Background rendering only sees changed chunks. Seed a small view of an existing world on demand. */
+  renderNearbyMap(state: MinecraftWorldState): void {
+    if (!this.#server || this.#snapshot.status !== 'running' || this.#stopping || !state.herOnline
+      || Date.now() - this.#lastMapRender < 60_000) return;
+    const world = atlasDimensions.find(dim => dim === state.dimension);
+    const x = Math.floor(state.position.x), z = Math.floor(state.position.z);
+    if (!world || ![x, z].every(n => Number.isSafeInteger(n) && Math.abs(n) <= 30_000_000)) return;
+    this.#lastMapRender = Date.now();
+    this.#server.send(`squaremap radiusrender ${world} 160 ${x} ${z}`);
+  }
+
+  worldRequest(input: MinecraftWorldRequest): Promise<MinecraftWorldReply> {
+    const request = minecraftWorldRequestSchema.parse(input);
+    return this.#serialize(async () => {
+      if (this.#snapshot.status !== 'running' || !this.#server || this.#stopping) throw new Error('世界已暂停，打开后才能继续。');
+      return this.#server.worldRequest(request);
+    });
+  }
 
   initialize(): Promise<void> {
     this.#initialization ??= this.#load().catch(error => {
@@ -190,11 +232,14 @@ export class MinecraftDedicatedServer {
       try {
         await this.initialize();
         const previous = this.#stored.settings;
+        const difficulty = patch.difficulty ?? previous.difficulty;
         const settings = minecraftDedicatedSettingsSchema.parse({
           enabled: patch.enabled ?? previous.enabled,
           memoryGb: patch.memoryGb ?? previous.memoryGb,
+          ...(difficulty ? { difficulty } : {}),
           allowPlanApproval: patch.allowPlanApproval ?? previous.allowPlanApproval,
           offlineModelDailyLimit: patch.offlineModelDailyLimit ?? previous.offlineModelDailyLimit,
+          ...((patch.herBody ?? previous.herBody) ? { herBody: patch.herBody ?? previous.herBody } : {}),
         });
         await this.#save({ ...this.#stored, settings }, false);
         try {
@@ -370,7 +415,8 @@ export class MinecraftDedicatedServer {
       if (port !== this.#stored.port) await this.#save({ ...this.#stored, port });
       await this.#writeEula();
       await this.#writePlanConfiguration(this.#snapshot, this.#stored.settings);
-      await atomicWriteFile(join(this.#directory, 'server.properties'), dedicatedProperties(port));
+      await prepareDedicatedMapConfiguration(this.#directory);
+      await atomicWriteFile(join(this.#directory, 'server.properties'), dedicatedProperties(port, this.#stored.settings.difficulty));
       const logConfig = join(this.#directory, 'deskpet-log4j.xml');
       await atomicWriteFile(logConfig, DEDICATED_LOG_CONFIG);
       const javaHome = join(this.#root, 'java-home');
@@ -388,7 +434,9 @@ export class MinecraftDedicatedServer {
       ], { cwd: this.#directory, env: { ...dedicatedEnvironment(), HOME: javaHome, USERPROFILE: javaHome, TMPDIR: javaTemp, TEMP: javaTemp, TMP: javaTemp },
         stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       session = new MinecraftDedicatedConsole(child, event => this.#setPlayers(event));
+      session.onLifeEvent(event => { for (const listener of this.#lifeListeners) { try { listener(event); } catch { /* One listener cannot stop the others. */ } } });
       this.#server = session;
+      this.#lastMapRender = 0;
       const ready = session.waitFor(DEDICATED_READY, STARTUP_TIMEOUT_MS, 'readiness', signal);
       // Observe a fast launch failure immediately, even while committing the PID record.
       void ready.catch(() => undefined);
@@ -426,6 +474,8 @@ export class MinecraftDedicatedServer {
     if (server && !server.closed) {
       server.stopping = true;
       this.#update({ status: 'stopping', players: [] });
+      // A failed final observation must not strand a JVM at shutdown.
+      await this.#options.beforeStop?.().catch(() => undefined);
       try { server.send('stop'); } catch { /* A process exiting concurrently can close stdin first. */ }
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {

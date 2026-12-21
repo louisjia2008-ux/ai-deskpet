@@ -202,10 +202,15 @@ it('saves one group strictness and own lines without touching its reply source',
     settings: { private: null, groups: { [groupId]: cloudRoute } } });
   const rules = within(await screen.findByRole('group', { name: '合成测试群的回复规则' }));
   const save = rules.getByRole('button', { name: '保存规则' });
-  expect(rules.getByRole('combobox', { name: '严格程度' })).toHaveValue('standard');
+  const level = rules.getByRole('combobox', { name: '严格程度' });
+  // The group appears when getCloud resolves, before its finally handler unlocks the controls.
+  await waitFor(() => expect(level).toBeEnabled());
+  expect(level).toHaveValue('standard');
   expect(save).toBeDisabled();
-  fireEvent.change(rules.getByRole('combobox', { name: '严格程度' }), { target: { value: 'strict' } });
+  fireEvent.change(level, { target: { value: 'strict' } });
   fireEvent.change(rules.getByRole('textbox', { name: /补充的规则/u }), { target: { value: ' 不聊考试 ' } });
+  expect(level).toHaveValue('strict');
+  expect(save).toBeEnabled();
   fireEvent.click(save);
   await waitFor(() => expect(api.configureGroupRule).toHaveBeenCalledExactlyOnceWith({ groupId, rule: { level: 'strict', extra: '不聊考试', web: false } }));
   expect(await rules.findByText('群聊规则已保存。')).toBeVisible();

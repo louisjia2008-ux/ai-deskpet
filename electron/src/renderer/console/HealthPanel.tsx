@@ -56,6 +56,7 @@ const copy = {
       'asr.runtime': 'The offline speech folder is missing or incomplete.', 'asr.worker': 'The local speech worker stopped.',
       'asr.protocol': 'The speech worker returned invalid output.', 'asr.timeout': 'Local transcription timed out.',
       'diary.failed': 'The diary could not be written. Check the selected cloud model and privacy settings.', 'diary.schedulerFailed': 'The diary scheduler could not save its state.',
+      'diary.timeout': 'Diary writing timed out. You can retry that date on the Diary tab.',
       'diary.noCloud': 'The diary needs an active cloud model service.',
       'diary.contextChanged': 'The conversation or character settings changed while the diary was being written.',
       'diary.interrupted': 'Diary writing was interrupted.', 'diary.disabled': 'The diary was turned off during writing.',
@@ -75,6 +76,7 @@ const copy = {
       'automation.permissionRequired': 'Automatic execution permission is missing.', 'automation.unavailable': 'Automatic execution is temporarily unavailable.',
       'automation.cancelled': 'Automatic execution was cancelled.', 'job.privacyBlocked': 'Privacy settings prevent sending this material to the selected service.',
       'automation.publicationBlocked': 'The context or delivery permission changed before publication.', 'proactive.submitUnconfirmed': 'The model request outcome is unknown; it will not be retried.',
+      'wechat.cronExpired': 'This scheduled reply expired.', 'wechat.cronRevoked': 'The original chat, binding or schedule changed. Sending stopped.',
       'wechat.cronDeliveryFailed': 'The scheduled reply could not be delivered.', 'wechat.cronDeliveryUncertain': 'The scheduled reply may have been sent; check WeChat before retrying.',
       'wechat.momentFailed': 'The Moments request failed.',
       'wechat.momentWindowBusy': 'Another operation held the WeChat window, so the Moments operation could not finish.',
@@ -106,6 +108,7 @@ const copy = {
       'wechat.friend_rate_limited': 'The friend reply limit was reached and excess messages were skipped.',
       'wechat.friend_send_uncertain': 'Delivery of the friend reply is unconfirmed. It will not be sent again.',
       'wechat.friend_binding_invalid': 'Could not verify the bound friend chat.',
+      'wechat.database_unavailable': 'DeskPet cannot read new messages from a linked WeChat chat.',
       'wechat.friend_database_unavailable': 'Could not read the bound friend chat.',
       'wechat.friend_reply_unavailable': 'Could not prepare or deliver the friend reply.',
       'wechat.rich_reply_unavailable': 'WeChat could not process the rich message.',
@@ -161,6 +164,7 @@ const copy = {
       'asr.runtime': '离线语音文件夹缺失或不完整。', 'asr.worker': '本机语音识别停了。',
       'asr.protocol': '语音识别出错了，没有得到结果。', 'asr.timeout': '本地识别超时。',
       'diary.failed': '日记写入失败，请检查当前云端模型和隐私设置。', 'diary.schedulerFailed': '日记调度状态保存失败。',
+      'diary.timeout': '等待模型写日记超时，可以在日记页手动补写。',
       'diary.noCloud': '日记需要当前选中的云端模型服务。',
       'diary.contextChanged': '对话或角色设置已变更，日记停止写入。',
       'diary.interrupted': '日记写入中断。', 'diary.disabled': '生成期间关闭了日记。',
@@ -180,6 +184,7 @@ const copy = {
       'automation.permissionRequired': '自动执行权限未授予。', 'automation.unavailable': '自动执行暂不可用。',
       'automation.cancelled': '自动执行已取消。', 'job.privacyBlocked': '当前隐私设置禁止把资料发给所选模型服务。',
       'automation.publicationBlocked': '发送前情况变了（对话或权限有改动），这次没有发。', 'proactive.submitUnconfirmed': '模型请求结果不确定，不会自动重试。',
+      'wechat.cronExpired': '这条定时消息已经过时，已停止重试。', 'wechat.cronRevoked': '原对话、绑定或任务设置有变，这条消息已停止发送。',
       'wechat.cronDeliveryFailed': '定时回复没发出去。', 'wechat.cronDeliveryUncertain': '定时回复可能已发送，请在微信确认后再考虑重试。',
       'wechat.momentWindowBusy': '微信窗口被其他操作占用，朋友圈操作未完成。',
       'wechat.momentListenerPaused': '微信监听已暂停，朋友圈操作未完成。',
@@ -210,6 +215,7 @@ const copy = {
       'wechat.friend_rate_limited': '已到好友回复频率上限，超出的消息已跳过。',
       'wechat.friend_send_uncertain': '好友回复目前未确认送达。不会重复发送。',
       'wechat.friend_binding_invalid': '无法确认好友会话绑定。',
+      'wechat.database_unavailable': '桌宠暂时读不到已绑定微信会话的新消息。',
       'wechat.friend_database_unavailable': '无法读取好友的已绑定会话。',
       'wechat.friend_reply_unavailable': '暂时没法写好或发出好友回复。',
       'wechat.rich_reply_unavailable': '微信暂时无法处理富消息。',
@@ -252,6 +258,7 @@ const fixes: Record<Locale, { code: Record<string, string>; feature: Partial<Rec
       'wechat.degraded': wechatWindow.en, 'wechat.unreadable': wechatWindow.en,
       'wechat.friend_rate_limited': 'Nothing to fix. This friend sent more than the limit, so the extra messages got no reply. It recovers on its own.',
       'wechat.friend_binding_invalid': 'Open settings → WeChat → Reply, remove this friend and add them again.',
+      'wechat.database_unavailable': 'In WeChat settings, select “Open WeChat virtual machine”. If WeChat shows a sign-in screen, sign in to the linked account.',
       'wechat.friend_database_unavailable': wechatWindow.en,
       'provider.authentication': 'Open the model settings and enter a valid API key.',
       'provider.quota': 'Top up the model service, or choose another model in settings.',
@@ -285,6 +292,7 @@ const fixes: Record<Locale, { code: Record<string, string>; feature: Partial<Rec
       'wechat.degraded': wechatWindow['zh-CN'], 'wechat.unreadable': wechatWindow['zh-CN'],
       'wechat.friend_rate_limited': '不用处理。这位好友发得太多，超出上限的消息没有回，过一会儿会自己恢复。',
       'wechat.friend_binding_invalid': '去「设置 → 微信通道 → 回复」，把这位好友移除后重新添加。',
+      'wechat.database_unavailable': '在「设置 → 微信通道」点「打开微信虚拟机」。如果出现登录页，请登录原账号。',
       'wechat.friend_database_unavailable': wechatWindow['zh-CN'],
       'provider.authentication': '去模型设置里填一个有效的 API key。',
       'provider.quota': '去模型服务商那里充值，或在设置里换一个模型。',
@@ -304,6 +312,11 @@ const fixes: Record<Locale, { code: Record<string, string>; feature: Partial<Rec
   },
 };
 const fixFor = (lang: Locale, item: HealthItem): string => {
+  if (item.feature === 'wechat-moments' && item.errorCode === 'wechat.momentWindowError' && item.momentStage === 'visibility') {
+    return lang === 'zh-CN'
+      ? '上次停在「谁可以看」，还没点「发表」。如果这条草稿还在，而且你仍想按原范围发表，请在与桌宠绑定的微信私聊里回复「重试这条朋友圈」。'
+      : 'WeChat stopped at “Visible To” before pressing Post. If the draft is still available and you want to keep its audience, reply 「重试这条朋友圈」 in your linked private WeChat chat.';
+  }
   const table = fixes[lang];
   return (item.errorCode && table.code[item.errorCode]) || table.feature[item.feature] || table.other;
 };

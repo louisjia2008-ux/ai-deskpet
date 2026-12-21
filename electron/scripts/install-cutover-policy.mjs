@@ -485,6 +485,52 @@ const momentsCleanupRuntime = {
   mainSHA256: 'ff5d658092c2ccbad429be3bb30ad7803c6d99e28695d04429e145747faa2927',
   asarSHA256: '79b322dee843d2bdbc8fab01a76bd4188a20c0e61c33faa0840ec7f7436e439b',
 };
+// Daily WeChat drawer verification and login recovery guidance.
+const wechatStabilityRuntime = {
+  sourceSHA256: '53a0ea3f85a1cd6ebe1d62b3d2f3a5353c5191e648d9ba9e4f4cf987f104f289',
+  mainSHA256: '25aeb86d32d638d16f2df664ffda5af90d8bea2657ffd99dd744bd9b0333dd69',
+  asarSHA256: '77a495988627bf78806685c4e9677c9c92d08531bad8342e48b5c61d4c8e54e6',
+};
+// Owner WeChat cron delivery recovery, delegated tasks and companion preferences.
+const companionCronRecoveryRuntime = {
+  sourceSHA256: '343710b6e68d4e6a25bd6a3f0535826395fbfb317180d41a1f2f9984711351db',
+  mainSHA256: 'a086c4b5700f5f580745bc50ca015dc4947d036e37ff4033e487f9749f3ac9cb',
+  asarSHA256: '9432a9f2941ac9a49dc50dbcac8e32cac03e79844c60f7f50e9bc774218049b1',
+};
+// Verified vault reconnect, explicit diary retry and Moments audience recovery.
+const vaultDiaryMomentsRuntime = {
+  sourceSHA256: '54a378bf82db98e3d491b210348b021265cb3a7719307b1565c1bb4c0be9b652',
+  mainSHA256: 'f883474ec1d0b66b8a66140f57a8fdd2e0cbbe820a3acc0d310bf194c0d4eafa',
+  asarSHA256: '5dac0b10a9c526d1769fe82e02e2008d89539e766d6c7d288aa09b9db3869f83',
+};
+// Annual diary reader and clear glass with local edge refraction. Renderer only.
+const diaryGlassRuntime = {
+  sourceSHA256: '7909112760f827d21f80a5e907e3367a952e2db270db0f343c17af274547e41a',
+  mainSHA256: '9f0d9e025530acc35ff5c348a1835d8ad96b1d5846004a8edf1340fac6be618a',
+  asarSHA256: '52fd06e8ff277e42143be7a594ff87f1e5c7f9bee58f0652061547c39afc79ac',
+};
+// Owner-requested 2026-12-14 WeChat fixes: a background task keeps the link sent just
+// before it, vault saves stay in the chat, X links ask for pasted text, and the listener
+// re-enters the remembered WeChat account after a restart (never a QR code).
+const wechatDelegationLoginRuntime = {
+  sourceSHA256: 'dff8df7ab66b5031c043d249a3ff0f0a5e8878da56b1c0a48c224475930997e7',
+  mainSHA256: 'cfc7ef3367c947e180ffcf69f03c0d6b3f7b950fe0ca4fb0d6258ed0e3eee130',
+  asarSHA256: '6cc9854a5098d0c7160eae80b42de1d597d6650a0ecbf0351d286388c63d8b18',
+};
+// Owner-requested 2026-12-14 follow-up: after WeChat re-enters an account, its main window can
+// reopen a few pixels off the calibrated size; the listener now puts the size back too.
+const wechatWindowSizeRuntime = {
+  sourceSHA256: 'dff8df7ab66b5031c043d249a3ff0f0a5e8878da56b1c0a48c224475930997e7',
+  mainSHA256: '3e224d24e0112e7fdaca3508240004a5a7c628f50e9b8fe52711ebccc0647a3d',
+  asarSHA256: '320da44c3e4ec548ce3912a20b29699acffe27af8833fb9ea7a3545b81338125',
+};
+// Owner-requested 2026-12-20 MC life build (claude/mc-install-20261220): her mod body and brain with the black box,
+// the fence/canopy/sortie fixes and the dedicated server Mod (22621f7f), merged over the installed WeChat window-size build.
+const mcLifeRuntime = {
+  sourceSHA256: 'db93eb5f6f477085cd439ae039c59128fb4e210a46a7e3e3895d86dc8060e36d',
+  mainSHA256: 'cc92e2af727185b7ff5cffcdaf8415eba60c2a81d0eccf23aa721fe83405a10b',
+  asarSHA256: '39d4bd2a24018cdf901d8ef1d2e837daf5c8685f5c22d034f96d33ef49e3571b',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -684,6 +730,13 @@ const reviewedRuntimeManifest = [
   { runtime: skyCopyPassRuntime, previous: skyReviewRoundRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: skyDragBarRuntime, previous: skyCopyPassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: momentsCleanupRuntime, previous: skyDragBarRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: wechatStabilityRuntime, previous: momentsCleanupRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: companionCronRecoveryRuntime, previous: wechatStabilityRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: vaultDiaryMomentsRuntime, previous: companionCronRecoveryRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: diaryGlassRuntime, previous: vaultDiaryMomentsRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: wechatDelegationLoginRuntime, previous: diaryGlassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: wechatWindowSizeRuntime, previous: wechatDelegationLoginRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: mcLifeRuntime, previous: wechatWindowSizeRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));

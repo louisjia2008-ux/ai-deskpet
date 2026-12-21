@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { backgroundFailureCode } from './background-failure';
 import { isOwnerDiaryChannel, type ChannelContext } from '../security/execution-context';
-import { companionPreferencesSchema, defaultCompanionPreferences, diaryEntrySchema } from '../../shared/companion-journal';
+import { companionPreferencesSchema, defaultCompanionPreferences, diaryEntrySchema, diaryFailureSchema } from '../../shared/companion-journal';
 import type { KnowledgeDiaryCopy } from '../../shared/knowledge';
-import type { CompanionPreferences, DiaryEntry } from '../../shared/companion-journal';
+import type { CompanionPreferences, DiaryEntry, DiaryFailure, DiaryRetry, DiaryWriteOutcome } from '../../shared/companion-journal';
 import { EncryptedJsonStore } from '../persistence/encrypted-json-store';
 import type { VaultKeyProvider } from '../persistence/encrypted-json-store';
 import type { PersistentState } from './schemas';
@@ -13,11 +13,14 @@ import { projectContextMemories, selectAllowedHistory } from './chat-context-pol
 import { isExcludedFromMemory } from './context-provenance';
 import { recentTraceAllowed, supersededChat } from './companion-recent-state';
 import { proactiveDayKey, proactiveMinuteOfDay } from './proactive-policy';
+import { minecraftDiaryFact } from '../../shared/minecraft-world-events';
+import type { MinecraftDiaryHighlights } from '../../shared/minecraft-world-events';
 
-const provenanceSchema = diaryEntrySchema.pick({ sources: true, memories: true, revision: true });
+const provenanceSchema = diaryEntrySchema.pick({ sources: true, memories: true, revision: true, minecraft: true });
 // `removedByOwner` tells an owner deletion apart from the oldest entries rolling off the 366-day cap.
 const retiredSchema = provenanceSchema.extend({ removedByOwner: z.literal(true).optional() });
 const schema = z.object({ preferences: companionPreferencesSchema, entries: z.array(diaryEntrySchema).max(366), lastDate: z.string().nullable(),
+  failedDates: z.array(diaryFailureSchema).max(366).optional(),
   retiredProvenance: z.record(z.string(), retiredSchema).default({}),
   lastSuccessAt: z.string().nullable(), lastFailureAt: z.string().nullable(), errorCode: z.string().nullable() }).strict();
 type State = z.infer<typeof schema>;
@@ -26,6 +29,50 @@ type DiaryReference = NonNullable<ContextTrace['diaryReferences']>[number];
 const initial = (): State => ({ preferences: defaultCompanionPreferences(), entries: [], retiredProvenance: {}, lastDate: null, lastSuccessAt: null, lastFailureAt: null, errorCode: null });
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 const previousDate = (date: string): string => new Date(Date.parse(date + 'T12:00:00Z') - 86_400_000).toISOString().slice(0, 10);
+
+/** A world day is available after local midnight. Other profiles retain the nightly schedule. */
+export function companionDiaryDate(now: number, timezone: string): string {
+  return previousDate(proactiveDayKey(now, timezone));
+}
+
+const dueDate = (now: number, timezone: string): string => {
+  const today = proactiveDayKey(now, timezone);
+  return previousDate(proactiveMinuteOfDay(now, timezone) >= 180 ? today : previousDate(today));
+};
+const unavailableDate = (state: State, date: string): boolean =>
+  Object.hasOwn(state.retiredProvenance, date) || state.entries.some(entry => entry.date === date);
+
+function failedDates(state: State, timezone: string): DiaryFailure[] {
+  if (state.failedDates) return state.failedDates;
+  // Older stores recorded just the last scheduled date and the time the failure occurred.
+  // An empty night or a timezone change can make that attribution ambiguous.
+  if (!state.lastFailureAt || !state.errorCode || !state.lastDate) return [];
+  const time = Date.parse(state.lastFailureAt);
+  if (!Number.isFinite(time)) return [];
+  const date = dueDate(time, timezone);
+  if (date !== state.lastDate || unavailableDate(state, date)) return [];
+  return [{ date, revision: 1, code: state.errorCode }];
+}
+
+export const diaryDeadlineMs = 4 * 60_000;
+async function withinDeadline<T>(signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new Error('diary.timeout')), diaryDeadlineMs);
+  const combined = AbortSignal.any([signal, deadline.signal]);
+  const stopped = (): Error => new Error(deadline.signal.aborted ? 'diary.timeout' : 'diary.interrupted');
+  let onAbort: () => void = () => {};
+  try {
+    if (combined.aborted) throw stopped();
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(stopped());
+      combined.addEventListener('abort', onAbort, { once: true });
+    });
+    return await Promise.race([aborted, operation(combined)]);
+  } finally {
+    clearTimeout(timer);
+    combined.removeEventListener('abort', onAbort);
+  }
+}
 
 /** A cloud diary only ever sees proven owner sessions with complete, currently allowed lineage. */
 export function diaryMaterial(state: PersistentState, date: string, timezone: string, suppressed: (id: string) => boolean,
@@ -152,7 +199,7 @@ function sourceStatus(entry: Provenance, state: PersistentState, suppressed: (id
 
 export class CompanionJournal {
   readonly #store: EncryptedJsonStore<State>;
-  #state = initial(); #writes: Promise<unknown> = Promise.resolve(); #running: Promise<void> | null = null;
+  #state = initial(); #writes: Promise<unknown> = Promise.resolve(); #running: Promise<DiaryWriteOutcome> | null = null;
   #closed = false; #controller: AbortController | null = null;
   #loadFailed = false;
   constructor(path: string, vault: VaultKeyProvider) { this.#store = new EncryptedJsonStore({ path, vault, schema, defaultValue: initial }); }
@@ -175,6 +222,9 @@ export class CompanionJournal {
   status() { return { enabled: this.#loadFailed || this.#state.preferences.diaryEnabled, running: this.#running !== null, lastSuccessAt: this.#state.lastSuccessAt, lastFailureAt: this.#state.lastFailureAt, errorCode: this.#state.errorCode }; }
   preferences(): CompanionPreferences { return structuredClone(this.#state.preferences); }
   list(): DiaryEntry[] { return structuredClone(this.#state.entries).sort((a, b) => b.date.localeCompare(a.date)); }
+  failures(timezone: string): DiaryFailure[] {
+    return structuredClone(failedDates(this.#state, timezone)).filter(item => !unavailableDate(this.#state, item.date)).sort((a, b) => b.date.localeCompare(a.date));
+  }
   #update<T>(change: (draft: State) => T): Promise<T> {
     if (this.#loadFailed) return Promise.reject(new Error('diary.storage')); // Never overwrite an unreadable encrypted diary.
     const work = this.#writes.then(async () => { const next = structuredClone(this.#state); const result = change(next); await this.#store.save(next); this.#state = next; return result; });
@@ -189,7 +239,8 @@ export class CompanionJournal {
     await this.#update(state => {
       const entry = state.entries.find(item => item.date === input.date);
       if (!entry || entry.revision !== input.revision) throw new Error('diary.stale');
-      state.retiredProvenance[entry.date] = retiredSchema.parse({ sources: entry.sources, memories: entry.memories, revision: entry.revision, removedByOwner: true });
+      state.retiredProvenance[entry.date] = retiredSchema.parse({ sources: entry.sources, memories: entry.memories, revision: entry.revision,
+        ...(entry.minecraft ? { minecraft: entry.minecraft } : {}), removedByOwner: true });
       state.entries = state.entries.filter(item => item !== entry);
     });
   }
@@ -247,51 +298,109 @@ export class CompanionJournal {
   }
 
   async tick(input: { now: number; timezone: string; available(): boolean; state(): PersistentState; suppressed(id: string): boolean;
-    complete(material: string, signal: AbortSignal, assertCurrent: () => void, date: string): Promise<{ text: string; summary: string }> }): Promise<void> {
-    if (this.#closed || this.#loadFailed || this.#running || !this.#state.preferences.diaryEnabled || !input.available()) return;
-    const today = proactiveDayKey(input.now, input.timezone);
-    // Before 03:00 only catch up the last missed night, not yesterday's unfinished day.
-    const date = previousDate(proactiveMinuteOfDay(input.now, input.timezone) >= 180 ? today : previousDate(today));
-    if (this.#state.lastDate !== null && this.#state.lastDate >= date) return;
+    minecraft?(date: string): MinecraftDiaryHighlights | undefined;
+    complete(material: string, signal: AbortSignal, assertCurrent: () => void, date: string): Promise<{ text: string; summary: string }> },
+    retry?: DiaryRetry): Promise<DiaryWriteOutcome> {
+    if (this.#running) return 'busy';
+    if (this.#closed || this.#loadFailed || !this.#state.preferences.diaryEnabled || !input.available()) return 'unavailable';
+    const due = (input.minecraft ? companionDiaryDate : dueDate)(input.now, input.timezone);
+    const date = retry?.date ?? due;
+    const canStart = (state: State): boolean => date <= due && !unavailableDate(state, date) && (retry
+      ? failedDates(state, input.timezone).some(item => item.date === date && item.revision === retry.revision)
+      : !state.lastDate || state.lastDate < date);
+    if (!canStart(this.#state)) return 'stale';
+    // Backfilling must never evict another diary or immediately retire the paid-for result.
+    if (retry && this.#state.entries.length >= 366) return 'full';
     const controller = new AbortController(); this.#controller = controller;
-    this.#running = (async () => {
-      await this.#update(state => { state.lastDate = date; }); // one bounded attempt, including after restart
+    this.#running = (async (): Promise<DiaryWriteOutcome> => {
+      const collect = () => {
+        const state = input.state();
+        const chat = diaryMaterial(state, date, input.timezone, input.suppressed, reference => this.referenceRetained(reference, state, input.suppressed),
+          reference => this.referenceCurrent(reference, state, 'remote', input.suppressed));
+        const minecraft = input.minecraft?.(date);
+        // A caller cannot accidentally attach another real day's events to this diary.
+        if (minecraft && minecraft.date !== date) throw new Error('diary.contextChanged');
+        return { ...chat, ...(minecraft?.highlights.length ? { minecraft: {
+          worldId: minecraft.worldId, firstGameDay: minecraft.firstGameDay, lastGameDay: minecraft.lastGameDay,
+          events: minecraft.highlights.map(event => ({ id: event.id, digest: digest(JSON.stringify(event)),
+            at: event.at, gameDay: event.gameDay, fact: minecraftDiaryFact(event) })),
+        } } : {}) };
+      };
+      // A late world event may still arrive. Never reserve an empty day or consume a retry.
+      if (input.minecraft && !retry) {
+        try {
+          const preview = collect();
+          if (!preview.sources.length && !preview.minecraft) return 'no-material';
+        } catch { return 'failed'; }
+      }
+      const claimed = await this.#update(state => {
+        if (!state.preferences.diaryEnabled || !canStart(state)) return false;
+        const records = failedDates(state, input.timezone).filter(item => item.date !== date);
+        // Claim durably before dispatch. A crash leaves one explicit recovery action.
+        records.push({ date, revision: (retry?.revision ?? 0) + 1, code: 'diary.interrupted' });
+        state.failedDates = records.slice(-366);
+        if (!retry) state.lastDate = date;
+        return true;
+      });
+      if (!claimed) return 'stale';
       try {
-        const collect = () => {
-          const state = input.state();
-          return diaryMaterial(state, date, input.timezone, input.suppressed, reference => this.referenceRetained(reference, state, input.suppressed),
-            reference => this.referenceCurrent(reference, state, 'remote', input.suppressed));
-        };
         const material = collect();
-        if (!material.sources.length) return;
+        if (!material.sources.length && !material.minecraft) {
+          await this.#update(state => {
+            if (retry) state.failedDates!.find(item => item.date === date)!.code = 'diary.noMaterial';
+            else state.failedDates = state.failedDates!.filter(item => item.date !== date);
+          });
+          return 'no-material';
+        }
         const assertCurrent = (): void => {
           if (this.#closed || controller.signal.aborted || !this.#state.preferences.diaryEnabled || !input.available()
             || JSON.stringify(material) !== JSON.stringify(collect())) throw new Error('diary.contextChanged');
         };
         assertCurrent();
-        const result = await input.complete(JSON.stringify({ date, ...material }), controller.signal, assertCurrent, date);
+        const result = await withinDeadline(controller.signal, signal => input.complete(JSON.stringify({ date, ...material }), signal, () => {
+          signal.throwIfAborted();
+          assertCurrent();
+        }, date));
         if (controller.signal.aborted || !input.available()) throw new Error('diary.interrupted');
         const fresh = collect();
         if (JSON.stringify(material) !== JSON.stringify(fresh)) throw new Error('diary.contextChanged');
-        const entry = diaryEntrySchema.parse({ date, ...result, revision: 1, edited: false, createdAt: new Date(input.now).toISOString(),
+        const minecraft = material.minecraft;
+        // This factual heading is fixed by local events; a model cannot omit or invent the day span.
+        const heading = minecraft ? `今天在 MC 里过了第 ${minecraft.firstGameDay} 天到第 ${minecraft.lastGameDay} 天。\n\n` : '';
+        const entry = diaryEntrySchema.parse({ date, ...result, ...(minecraft ? { text: heading + result.text.slice(0, 6000 - heading.length),
+          minecraft: { worldId: minecraft.worldId, firstGameDay: minecraft.firstGameDay, lastGameDay: minecraft.lastGameDay,
+            events: minecraft.events.map(({ id, digest }) => ({ id, digest })) } } : {}),
+          revision: 1, edited: false, createdAt: new Date(input.now).toISOString(),
           sources: material.sources.map(({ id, digest }) => ({ id, digest })), memories: material.memories.map(({ id, revision }) => ({ id, revision })) });
         await this.#update(state => {
           if (!state.preferences.diaryEnabled) throw new Error('diary.disabled');
+          assertCurrent();
+          if (unavailableDate(state, date)) throw new Error('diary.stale');
+          state.failedDates = state.failedDates!.filter(item => item.date !== date);
           state.entries.push(entry);
+          state.entries.sort((a, b) => a.date.localeCompare(b.date));
           for (const old of state.entries.splice(0, Math.max(0, state.entries.length - 366))) {
-            state.retiredProvenance[old.date] = { sources: old.sources, memories: old.memories, revision: old.revision };
+            state.retiredProvenance[old.date] = { sources: old.sources, memories: old.memories, revision: old.revision,
+              ...(old.minecraft ? { minecraft: old.minecraft } : {}) };
           }
           state.lastSuccessAt = entry.createdAt; state.errorCode = null;
         });
+        return 'written';
       } catch (error) {
         const code = backgroundFailureCode(error, 'diary.failed', [
           'diary.noCloud', 'diary.contextChanged', 'diary.interrupted', 'diary.disabled',
-          'diary.invalid', 'diary.tooLarge', 'diary.incomplete',
+          'diary.invalid', 'diary.tooLarge', 'diary.incomplete', 'diary.timeout',
         ]);
-        await this.#update(state => { state.lastFailureAt = new Date(input.now).toISOString(); state.errorCode = code; });
+        const reason = code === 'provider.timeout' || (error instanceof Error && error.name === 'TimeoutError') ? 'diary.timeout' : code;
+        await this.#update(state => {
+          const failure = state.failedDates!.find(item => item.date === date);
+          if (failure) failure.code = reason;
+          state.lastFailureAt = new Date(input.now).toISOString(); state.errorCode = reason;
+        });
+        return 'failed';
       }
     })().finally(() => { this.#running = null; this.#controller = null; });
-    await this.#running;
+    return this.#running;
   }
   async shutdown(): Promise<void> { this.#closed = true; this.#controller?.abort(); await this.#running; await this.#writes; }
 }

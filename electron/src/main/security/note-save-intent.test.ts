@@ -24,3 +24,12 @@ it('does not take quoted, negated, hypothetical or similarly worded text as save
     expect(explicitNoteSaveRequest(text), text).toBe(false);
   }
 });
+
+it('treats the linked vault as notes whatever the owner calls it', () => {
+  for (const text of ['把这篇文章整理到我的本地知识库', '存到知识库', '帮我整理到知识库里', '把这个存到 Obsidian', 'save this to my vault']) {
+    expect(explicitNoteSaveRequest(text), text).toBe(true);
+  }
+  for (const text of ['知识库里有什么吗', '不要存到知识库', '如果存到知识库会怎样', '帮我看看知识库']) {
+    expect(explicitNoteSaveRequest(text), text).toBe(false);
+  }
+});

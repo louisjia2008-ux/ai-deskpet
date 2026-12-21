@@ -297,6 +297,27 @@ def ephemeral_owner_reply(text):
     return forward_owner_command(stripped) or any(pattern.fullmatch(stripped) for pattern in (DIGEST_GROUP_COMMAND, OFFICIAL_BRIEF_COMMAND, OFFICIAL_BRIEF_QUESTION))
 
 
+def care_frequency_candidate(text):
+    """Only complete preference requests get the host-command path, including on a local model."""
+    text = normalize('NFKC', text).strip()
+    if len(text) > 80 or '\n' in text or '\r' in text:
+        return False
+    return any(re.fullmatch(pattern, text, re.IGNORECASE) for pattern in (
+        r'/care-frequency(?: +(rare|normal|often))?',
+        r'(?:(?:查看|查询)(?:当前|现在的)?|(?:当前|现在的)?)(?:陪伴|主动关心|主动问候)频率(?:是多少|是什么|怎么样)?[?。]?',
+        r'(?:请)?(?:把|将)?(?:陪伴|主动关心|主动问候)频率(?:调回|调成|改回|改成|设置为|设为|恢复到|恢复为)(?:少|较少|正常|多|较多)(?:一点)?[。!]?',
+        r'(?:请)?(?:恢复|调回)正常的?(?:陪伴|主动关心|主动问候)频率[。!]?',
+        r'(?:请)?(?:以后)?你?(?:少|多)(?:一点|一些|点)?主动来?(?:找我|关心我|问候我|联系我)(?:一点|一些|点)?(?:吧|呀)?[。!]?',
+        r'(?:请)?(?:以后)?你?主动来?(?:找我|关心我|问候我|联系我)(?:少|多)(?:一点|一些|点)(?:吧|呀)?[。!]?',
+        r'(?:what (?:is|are) my check-in (?:frequency|settings)|how often (?:do|will) you check in(?: on me)?)\??',
+        r'(?:please )?(?:check in(?: on me)? (?:less|more) often|(?:set|restore) (?:my )?check-in frequency to normal)[.!]?',
+    ))
+
+
+def delegation_candidate(text):
+    return re.fullmatch(r"(?:后台任务|交给后台)[：:]\s*[^\r\n]{1,145}", text.strip()) is not None
+
+
 def owner_command_candidate(text):
     if len(text) > STANDARD_INPUT_LIMIT:
         return False
@@ -305,8 +326,12 @@ def owner_command_candidate(text):
         return True
     if stripped in ARTICLE_ACTIONS or ARTICLE_COLLECTION_COMMAND.fullmatch(stripped) or article_question(stripped):
         return True
+    if care_frequency_candidate(stripped):
+        return True
     if stripped.startswith("／"):
         return bool(re.match(r"^/(?:cron|task|confirm)(?:\s|$)", normalize("NFKC", stripped), re.IGNORECASE))
+    if delegation_candidate(stripped):
+        return True
     return stripped.startswith("/") or any(word in text.lower() for word in (
         "提醒", "计时器", "倒计时", "周期任务", "周期性任务", "定时任务", "循环任务", "recurring tasks",
     ))

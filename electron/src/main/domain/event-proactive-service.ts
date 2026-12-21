@@ -1,3 +1,4 @@
+import { careFrequencies, describeCareFrequency, type CareFrequencyCommand } from '../../shared/care-frequency';
 import { randomUUID } from 'node:crypto';
 import { proactiveMode } from '../../shared/automation';
 import type {
@@ -18,6 +19,9 @@ interface Options {
 type OfferedEvent = Pick<ProactiveEvent, 'id' | 'kind' | 'occurredAt' | 'summary'>;
 const triggerKey = (eventId: string): string => `proactive:${eventId}`;
 const pending = (trigger: AutomaticTrigger): boolean => trigger.kind === 'proactive' && ['reserved', 'submitted'].includes(trigger.status);
+
+/** The owner-command transport can store its reply in the same transaction as the setting. */
+export type CareFrequencyCommit = (apply: (state: AutomationState) => string) => Promise<string>;
 
 /** A bounded consumer of explicit app events, never a model polling loop. */
 export class EventProactiveService {
@@ -122,6 +126,42 @@ export class EventProactiveService {
     return run;
   }
 
+  applyCareFrequency(command: CareFrequencyCommand, locale: 'zh-CN' | 'en', commit?: CareFrequencyCommit): Promise<string> {
+    const describe = (state: AutomationState) => describeCareFrequency(state.proactivePolicy, locale);
+    if (command.frequency === null) return commit ? commit(describe) : Promise.resolve(describe(this.store.snapshot()));
+    const fields = careFrequencies[command.frequency];
+    const persist: CareFrequencyCommit = commit ?? (apply => this.store.transaction(apply));
+    const run = this.#patches.then(async () => {
+      let reply = '', changed = false;
+      let entered = false;
+      await this.#revoke('proactive.policyChanged', state => {
+        const current = state.proactivePolicy;
+        if (current.cooldownMinutes === fields.cooldownMinutes && current.dailyLimit === fields.dailyLimit) return false;
+        this.#savePolicy(state, { ...current, ...fields });
+        changed = true;
+        return true;
+      }, async cancelAffected => {
+        let ids: string[] = [];
+        reply = await persist(state => {
+          entered = true;
+          ids = cancelAffected(state);
+          return describe(state);
+        });
+        return ids;
+      }, () => entered);
+      if (changed) this.#faulted = false;
+      return reply;
+    });
+    this.#patches = run.catch(() => undefined);
+    return run;
+  }
+
+  #savePolicy(state: AutomationState, input: ProactivePolicyInput): void {
+    if (state.proactivePolicy.revision >= Number.MAX_SAFE_INTEGER) throw new Error('proactive.revisionExhausted');
+    state.proactivePolicy = { ...input, revision: state.proactivePolicy.revision + 1 };
+    for (const event of state.proactiveEvents) if (event.status === 'pending') { event.status = 'dismissed'; event.reason = 'policy-changed'; }
+  }
+
   async configure(raw: ProactivePolicyInput): Promise<ProactivePolicy> {
     const input = validateProactivePolicyInput(raw);
     const previous = this.getPolicy();
@@ -130,10 +170,8 @@ export class EventProactiveService {
     if (JSON.stringify(previousInput) === JSON.stringify(input)) return previous;
     let saved: ProactivePolicy | undefined;
     await this.#revoke('proactive.policyChanged', (state) => {
-      if (state.proactivePolicy.revision >= Number.MAX_SAFE_INTEGER) throw new Error('proactive.revisionExhausted');
-      state.proactivePolicy = { ...input, revision: state.proactivePolicy.revision + 1 };
+      this.#savePolicy(state, input);
       saved = structuredClone(state.proactivePolicy);
-      for (const event of state.proactiveEvents) if (event.status === 'pending') { event.status = 'dismissed'; event.reason = 'policy-changed'; }
     });
     this.#faulted = false;
     this.#changed();
@@ -159,10 +197,12 @@ export class EventProactiveService {
   }
 
   /** Persists intent first, then targets only proactive jobs. Never cancels another origin. */
-  #revoke(reason: string, change?: (state: AutomationState) => boolean | void): Promise<void> {
+  #revoke(reason: string, change?: (state: AutomationState) => boolean | void,
+    commit: (apply: (state: AutomationState) => string[]) => Promise<string[]> = apply => this.store.transaction(apply),
+    writeStarted: () => boolean = () => true): Promise<void> {
     this.#epoch++; this.#revoking++;
     const revoke = async (): Promise<void> => {
-      const operations = await this.store.transaction((state) => {
+      const operations = await commit((state) => {
         if (change?.(state) === false) return [];
         const now = new Date(this.#now()).toISOString(), ids: string[] = [];
         for (const trigger of state.automationTriggers.filter(pending)) {
@@ -177,7 +217,8 @@ export class EventProactiveService {
       }
       this.#changed();
     };
-    const operation = this.#revocation.then(revoke, revoke).catch((error: unknown) => { this.#faulted = true; throw error; })
+    // A rejected owner binding or an expired chat approval can fail before any policy write.
+    const operation = this.#revocation.then(revoke, revoke).catch((error: unknown) => { if (writeStarted()) this.#faulted = true; throw error; })
       .finally(() => { this.#revoking--; });
     this.#revocation = operation.catch(() => undefined);
     return operation;

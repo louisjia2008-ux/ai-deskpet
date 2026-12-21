@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, JSX } from 'react';
+import { glassRefractionFilter } from '../glass';
 
 export const GlassSetting = ({ percent, t }: { percent: number; t(key: string): string }): JSX.Element => {
   const range = useRef<HTMLInputElement>(null);
@@ -18,6 +19,7 @@ export const GlassSetting = ({ percent, t }: { percent: number; t(key: string): 
     const clearPreview = (): void => {
       shell.style.removeProperty('--preview-transmission');
       shell.style.removeProperty('--preview-filter');
+      shell.style.removeProperty('--preview-refraction');
     };
     // Native input follows the thumb; native change commits a gesture (including
     // keyboard and assistive input). Dragging never reloads the chat or writes per pixel.
@@ -27,6 +29,7 @@ export const GlassSetting = ({ percent, t }: { percent: number; t(key: string): 
       setDraft(pending); setFailed(false);
       shell.style.setProperty('--preview-transmission', `${pending}%`);
       shell.style.setProperty('--preview-filter', pending === 0 ? 'none' : 'var(--glass-frost)');
+      shell.style.setProperty('--preview-refraction', glassRefractionFilter(pending));
     };
     const commit = (): void => {
       const value = pending ?? input.valueAsNumber;

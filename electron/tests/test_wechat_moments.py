@@ -3,10 +3,11 @@ import json
 import multiprocessing
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,6 +79,71 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(moments.label_matches("Say something..", moments.LABELS["placeholder"], prefix=True))
         self.assertFalse(moments.label_matches("Posted", moments.LABELS["post"]))
         self.assertFalse(moments.label_matches("Visible To All", moments.LABELS["visible"]))
+
+
+class PostReceiptTest(unittest.TestCase):
+    def test_existing_exact_draft_read_only_and_incomplete_ledger_is_never_absent(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_path = root / "listener.db"
+            draft, digest = "a" * 64, "b" * 64
+            raw = json.dumps({"id": draft}).encode()
+
+            def read():
+                return moments.moment_post_receipt(state_path, raw)
+
+            self.assertEqual(read(), "unavailable")
+            self.assertFalse(state_path.exists())
+            with closing(sqlite3.connect(state_path)) as db:
+                db.execute("CREATE TABLE unrelated(value TEXT)")
+                self.assertEqual(read(), "unavailable")
+                self.assertEqual(db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall(), [("unrelated",)])
+                ledger = moments.MomentLedger(db)
+                self.assertTrue(ledger.begin("c" * 64, digest))
+                unchanged = state_path.read_bytes()
+                self.assertEqual(read(), "absent")
+                self.assertEqual(state_path.read_bytes(), unchanged)
+                self.assertTrue(ledger.begin(draft, digest))
+                self.assertEqual(read(), "uncertain")
+                ledger.finish(draft, "posted")
+                self.assertEqual(read(), "posted")
+                db.execute("UPDATE wechat_moment_posts SET status = 'uncertain' WHERE id = ?", (draft,))
+                db.commit()
+                self.assertEqual(read(), "uncertain")
+                db.execute("UPDATE wechat_moment_posts SET digest = 'damaged' WHERE id = ?", (draft,))
+                db.commit()
+                self.assertEqual(read(), "unavailable")
+                db.execute("DROP TABLE wechat_moment_posts")
+                db.execute("CREATE TABLE wechat_moment_posts(id TEXT, status TEXT)")
+                db.commit()
+                self.assertEqual(read(), "unavailable")
+
+    def test_command_does_not_initialize_runtime_or_accept_ambiguous_ids(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path, runtime = root / "listener.db", root / "missing-runtime"
+            script = Path(moments.__file__).with_name("wechat_listener.py")
+            draft = "d" * 64
+            raw = json.dumps({"id": draft}).encode()
+            cmd = [sys.executable, str(script), "--config", str(root / "missing-config"),
+                   "--state", str(db_path), "--runtime", str(runtime), "moments-post-receipt"]
+            def run():
+                reply = subprocess.run(cmd, input=raw, capture_output=True, check=True, timeout=8)
+                return json.loads(reply.stdout)
+
+            self.assertEqual(run(), {"status": "unavailable"})
+            self.assertEqual(list(root.iterdir()), [])
+            with closing(sqlite3.connect(db_path)) as db:
+                moments.MomentLedger(db)
+            self.assertEqual(run(), {"status": "absent"})
+            self.assertEqual(list(root.iterdir()), [db_path])
+            for invalid in (b"{}", b'[]', b"x" * 257, json.dumps({"id": draft, "extra": True}).encode(),
+                            json.dumps({"id": draft.upper()}).encode(), json.dumps({"id": "d" * 63}).encode(),
+                            ('{"id":"' + draft + '","id":"' + draft + '"}').encode()):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(moments.moment_post_receipt(db_path, invalid), "unavailable")
+            db_path.write_bytes(b"damaged")
+            self.assertEqual(run(), {"status": "unavailable"})
 
 
 class PostTest(unittest.TestCase):
@@ -224,6 +290,40 @@ def line(text, x=30, y=30):
 
 
 class VisibilityTest(unittest.TestCase):
+    def test_english_scope_dialog_requires_the_official_row_and_its_description(self):
+        # Coordinates and official labels only. Two OCR readings of the same dialog were captured on Dec 8 and 11.
+        header = {**line("Visible To", 569, 313), "height": 16}
+        subtitle = {**line("All contacts", 596, 382), "height": 14}
+        private = line("Private", 593, 418)
+        lower_option = line("Visible To", 596, 474)
+        ok = {**line("OK", 646, 660), "width": 26}
+        cancel = line("Cancel", 755, 662)
+        footer = [private, lower_option, ok, cancel]
+        titles = [
+            {**line("AII", 588, 366), "width": 32, "height": 16},
+            {**line("• AlI", 563, 362), "height": 32},
+        ]
+
+        def locate(lines, choice="all"):
+            with patch.object(moments, "lines_in", return_value=lines):
+                return moments.find_label({}, Path("unused"), (0, 0, 1440, 1000), moments.LABELS[choice])
+
+        for title in titles:
+            controls = [header, title, subtitle, *footer]
+            with self.subTest(title=title["text"]):
+                self.assertEqual(locate(controls), title)
+                self.assertEqual(locate(controls, "private"), private)
+                self.assertEqual(locate([*controls, line("All", 10, 10)]), title)
+                for missing in (header, subtitle, private, ok, cancel):
+                    self.assertIsNone(locate([item for item in controls if item is not missing]))
+                for duplicate in (subtitle, title, header, cancel):
+                    self.assertIsNone(locate([*controls, duplicate]))
+                self.assertIsNone(locate([header, {**title, "text": "Private"}, subtitle, *footer]))
+                self.assertIsNone(locate([header, {**title, "x": 350}, subtitle, *footer]))
+                self.assertIsNone(locate([header, title, {**subtitle, "text": "Some contacts"}, *footer]))
+                self.assertIsNone(locate([header, title, {**subtitle, "y": 431}, *footer]))
+        self.assertFalse(moments.label_matches("AII", moments.LABELS["all"]))
+
     def test_only_the_composer_can_confirm_the_approved_scope(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "composer.png"

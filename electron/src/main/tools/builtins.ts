@@ -12,6 +12,16 @@ import { textPage, textPageShape } from './text-page';
 import type { TextPageOptions } from './text-page';
 import type { LocalWebPlugins } from '../plugins/local-web-plugins';
 
+
+/** X (Twitter) posts and articles need a signed-in browser. Say so instead of guessing from search snippets. */
+export function isLoginWalledPost(value: string): boolean {
+  try { return /(?:^|\.)(?:x|twitter)\.com$/iu.test(new URL(value).hostname); } catch { return false; }
+}
+export const LOGIN_WALLED_POST = Object.freeze({
+  status: 'unavailable', reason: 'login_required',
+  hint: 'This is an X (Twitter) post or article; it cannot be read without signing in. Do not guess its content from titles or search snippets. Tell the owner briefly and ask them to paste the text (screenshots cannot always be read); continue the original request, for example saving it as a note, once they do.',
+});
+
 export interface BuiltinToolDependencies {
   workspace: WorkspaceAccess;
   workspaceForRun?(runId: string): WorkspaceAccess;
@@ -118,7 +128,14 @@ export const registerBuiltinTools = (registry: ToolRegistry, dependencies: Built
     inputSchema: z.object({ url: z.url().max(2_048), format: z.enum(['text', 'html']).optional().describe('Defaults to readable text with headings and links. Use html when inspecting source, scripts, styles, attributes or exact markup.'), ...textPageShape }).strict(),
     execute: async (input, context) => {
       const parsed = input as { url: string; format?: 'text' | 'html' } & TextPageOptions;
-      if (dependencies.webPlugins?.enabled && !dependencies.secureWebOnly?.(context.runId)) return dependencies.webPlugins.read(parsed.url, parsed.format ?? 'text', parsed, context.signal, context.assertAuthorized);
+      const loginWalled = isLoginWalledPost(parsed.url);
+      if (dependencies.webPlugins?.enabled && !dependencies.secureWebOnly?.(context.runId)) {
+        if (!loginWalled) return dependencies.webPlugins.read(parsed.url, parsed.format ?? 'text', parsed, context.signal, context.assertAuthorized);
+        try { return await dependencies.webPlugins.read(parsed.url, parsed.format ?? 'text', parsed, context.signal, context.assertAuthorized); }
+        catch { context.signal.throwIfAborted(); return LOGIN_WALLED_POST; }
+      }
+      // A plain HTTPS fetch of X only ever returns its "JavaScript is not available" shell.
+      if (loginWalled) return LOGIN_WALLED_POST;
       return webToolContent(await dependencies.web.read(parsed.url, context.signal, context.assertAuthorized), parsed.format, parsed);
     },
   });

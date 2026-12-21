@@ -8,6 +8,7 @@ const disk: DoctorRunbookEntry = { causes: ['磁盘空间不足', '日志持续�
 const vmDisk: DoctorRunbookEntry = { causes: ['虚拟机磁盘空间不足', '系统日志持续增长'], actions: ['打开微信虚拟机窗口查看存储状态。', '请维护人员核对虚拟机日志增长原因，先不要自行处理文件。'] };
 
 const fixed: Record<string, DoctorRunbookEntry> = {
+  'wechat.database_unavailable': { causes: ['微信可能需要重新登录', '虚拟机或微信会话数据暂时不可用'], actions: ['如果微信已登录，请回到「设置 → 微信通道」查看收发状态。'] },
   'wechat.selfTestFailed': { causes: ['发送界面或目标核验失败', '数据库发送基线不可读'], actions: ['打开微信虚拟机窗口确认微信已登录。', '查看医生页失败阶段，确认后可手动再测一次。'] },
   'wechat.selfTestUncertain': receipt,
   'wechat.momentWindowBusy': { causes: ['其他微信操作在等待期内占着窗口'], actions: ['等其他微信操作结束，再重新准备和确认草稿。'] },
@@ -39,6 +40,8 @@ export const DOCTOR_RUNBOOK: Readonly<Record<string, DoctorRunbookEntry>> = Obje
 export const doctorRunbook = (code: string): DoctorRunbookEntry => DOCTOR_RUNBOOK[safeDoctorCode(code)]!;
 
 export const DOCTOR_GROUP_RULES = [
+  { code: 'wechat.receiveUnavailable', title: '桌宠暂时读不到微信新消息', all: ['wechat.database_unavailable', 'wechat.friend_database_unavailable'],
+    include: ['wechat.database_unavailable', 'wechat.friend_database_unavailable'] },
   { code: 'wechat.vmUnavailable', title: '微信虚拟机可能整体不可用', all: ['wechat.stale', 'wechat.vmUnreachable'],
     include: ['wechat.stale', 'wechat.vmUnreachable', 'wechat.selfTestFailed', 'wechat.selfTestUncertain'] },
   { code: 'wechat.vmStopped', title: '微信虚拟机可能整体不可用', all: ['wechat.stopped', 'wechat.vmUnreachable'],

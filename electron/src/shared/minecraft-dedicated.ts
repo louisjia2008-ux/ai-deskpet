@@ -5,8 +5,11 @@ export const MINECRAFT_OFFLINE_MODEL_LIMIT_MAX = 1000;
 export const minecraftDedicatedSettingsSchema = z.object({
   enabled: z.boolean(),
   memoryGb: z.number().int().min(2).max(6),
+  difficulty: z.enum(['easy', 'normal']).optional(),
   allowPlanApproval: z.boolean(),
   offlineModelDailyLimit: z.number().int().min(0).max(MINECRAFT_OFFLINE_MODEL_LIMIT_MAX),
+  /** Her body: the mod's own player that lives on its own (default), or the older network helper. */
+  herBody: z.enum(['mod', 'helper']).optional(),
 }).strict();
 
 export type MinecraftDedicatedSettings = z.infer<typeof minecraftDedicatedSettingsSchema>;

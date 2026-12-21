@@ -7,7 +7,7 @@ export default defineConfig({
     maxWorkers: Math.min(4, availableParallelism()),
     environment: 'jsdom',
     globals: false,
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'tests/unit/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'tests/unit/**/*.test.ts', 'scripts/mc-life-*.test.mjs'],
     setupFiles: ['./tests/setup.ts'],
     coverage: {
       provider: 'v8',

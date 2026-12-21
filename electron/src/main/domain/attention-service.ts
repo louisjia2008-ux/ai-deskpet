@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import type { AttentionAcknowledge, AttentionItem, AttentionKind, AttentionReceipt, AttentionSnapshot, AttentionStatus } from '../../shared/attention';
 import type { DomainRepository } from './repository';
 import type { PersistentState } from './schemas';
+import { methodProposalsForReview } from './method-proposals';
 
 export const ATTENTION_RECENT_RESULT_MS = 7 * 24 * 60 * 60_000;
 type Sources = Pick<PersistentState, 'profileId' | 'backgroundJobs' | 'delegationBatches' | 'consolidationBatches' | 'chatSessions' | 'automationTriggers'>
-  & { attentionReceipts?: AttentionReceipt[] };
+  & { attentionReceipts?: AttentionReceipt[]; methodProposals?: PersistentState['methodProposals'] };
 const active = new Set(['queued', 'dispatching', 'running']);
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const title = (value: string): string => value.length <= 160 ? value : `${value.slice(0, 157)}…`;
@@ -106,6 +107,13 @@ const candidates = (state: Sources, now: number): Omit<AttentionSnapshot, 'count
       job: job ? { status: job.status, updatedAt: job.updatedAt, reason: job.completionReason } : null }),
       source: 'consolidation', kind, title: '', status, updatedAt, target: { kind: 'consolidation', id: batch.id, sessionId: batch.sessionId },
       completedChildren: kind === 'review' ? 1 : 0, totalChildren: 1 });
+  }
+  // Her offers to keep a way of working wait here from the next day on, so they never interrupt the owner's day.
+  for (const proposal of methodProposalsForReview(state as PersistentState, new Date(now))) {
+    if (!visibleSession(state, proposal.sessionId)) continue;
+    items.push({ id: `method:${proposal.id}`, fingerprint: digest({ source: 'method', profileId: state.profileId, id: proposal.id, status: proposal.status }),
+      source: 'method', kind: 'review', title: title(proposal.goal), status: 'review', updatedAt: proposal.createdAt,
+      target: { kind: 'method', id: proposal.id, sessionId: proposal.sessionId }, completedChildren: 0, totalChildren: 1 });
   }
   items.sort((a, b) => rank[a.kind] - rank[b.kind] || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
   return { items, runningCount, olderResults, sourceCounts };

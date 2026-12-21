@@ -61,6 +61,24 @@ describe('background status page', () => {
     expect(within(card).queryByRole('button', { name: '知道了' })).toBeNull();
   });
 
+  it.each(['zh-CN', 'en'] as const)('explains where to retry only a retained pre-publish visibility failure in %s', async locale => {
+    const f = fixture([entry('wechat-moments', 'failing', { errorCode: 'wechat.momentWindowError', momentStage: 'visibility' })]);
+    render(<HealthPanel api={f.api} locale={locale} onOpen={f.onOpen} />);
+    const card = within(await screen.findByRole('article'));
+    const instruction = card.getByText(/重试这条朋友圈/u);
+    expect(instruction).toHaveTextContent(locale === 'zh-CN' ? '还没点「发表」' : 'before pressing Post');
+    expect(instruction).toHaveTextContent(locale === 'zh-CN' ? '如果这条草稿还在' : 'If the draft is still available');
+    expect(instruction).toHaveTextContent(locale === 'zh-CN' ? '绑定的微信私聊' : 'linked private WeChat chat');
+  });
+
+  it.each(['wechat.momentUncertain', 'wechat.momentPublishUnconfirmed'])('asks the owner to verify %s on the phone even with a visibility stage', async errorCode => {
+    const f = fixture([entry('wechat-moments', 'failing', { errorCode, momentStage: 'visibility' })]);
+    render(<HealthPanel api={f.api} locale="zh-CN" onOpen={f.onOpen} />);
+    const card = within(await screen.findByRole('article'));
+    expect(card.getByRole('status')).toHaveTextContent('请在手机核对');
+    expect(card.queryByText(/重试这条朋友圈/u)).toBeNull();
+  });
+
   it('shows WeChat recovery and opens WeChat settings when proactive delivery fails its preflight', async () => {
     const f = fixture([entry('proactive', 'failing', { errorCode: 'wechat.drawer_state_unknown' })]);
     render(<HealthPanel api={f.api} locale="zh-CN" onOpen={f.onOpen} />);

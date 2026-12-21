@@ -4,6 +4,17 @@ import { minecraftCompanionConfigSchema, minecraftCompanionTaskSchema } from './
 const config = { host: '127.0.0.1', port: 25565, username: 'DeskPet', auth: 'offline', version: '1.21.8' };
 
 describe('Minecraft Companion basic input contract', () => {
+  it('limits a single approval to two through four finite steps, with ongoing follow allowed only last', () => {
+    const collect = { name: 'gatherLogs', parameters: { count: 4 } };
+    const store = { name: 'gatherMaterials', parameters: { chest: 'home', requirements: [{ key: 'log', count: 1 }] } };
+    const follow = { name: 'followOwner', parameters: { stay: true } };
+    const sequence = (...tasks: unknown[]) => ({ name: 'sequence', parameters: { tasks } });
+    expect(minecraftCompanionTaskSchema.parse(sequence(collect, store, follow))).toEqual(sequence(collect, store, follow));
+    for (const invalid of [sequence(collect), sequence(follow, store), sequence(collect, sequence(collect, store)),
+      sequence(collect, collect, collect, collect, collect), sequence(collect, { ...store, extra: 'unexpected' })])
+      expect(minecraftCompanionTaskSchema.safeParse(invalid).success).toBe(false);
+  });
+
   it('accepts explicit connection settings and Microsoft account names', () => {
     expect(minecraftCompanionConfigSchema.parse(config)).toEqual(config);
     expect(minecraftCompanionConfigSchema.safeParse({ ...config, auth: 'microsoft', username: 'player@example.invalid', version: 'auto' }).success).toBe(true);

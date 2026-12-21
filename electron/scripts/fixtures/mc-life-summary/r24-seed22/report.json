@@ -1,0 +1,5 @@
+{
+  "seed": "22", "days": 3, "ticks": 72008, "finishedDay": 4, "deaths": [], "skills": {},
+  "home": {"bed":null,"furnace":null,"chest":null,"builtAt":null,"spots":{"furnace":[1,67,1]}},
+  "stats": {"nights":0,"built":0,"meals":0,"trees":1}, "modelCalls": 0, "idleShare": 0.5
+}

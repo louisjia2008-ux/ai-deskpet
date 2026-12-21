@@ -111,6 +111,14 @@ function fileFingerprint(path: string): FileFingerprint | 'missing' | 'changed' 
   }
 }
 
+export function matchesManagedDiaryAt(root: string, device: number, copy: TrackedDiaryCopy): boolean {
+  const parent = folderIdentity(root, parentName(copy));
+  if (!parent || parent.dev !== device || parent.ino !== copy.parent.ino) return false;
+  const actual = fileFingerprint(join(root, copy.path));
+  return typeof actual !== 'string' && actual.dev === device && actual.ino === copy.ino && actual.sha256 === copy.sha256
+    && sameIdentity(folderIdentity(root, parentName(copy)), parent);
+}
+
 function sameCopyAt(root: Root, path: string, copy: TrackedDiaryCopy): FileFingerprint | 'missing' | 'changed' {
   const name = parentName(copy);
   if (!sameIdentity(folderIdentity(root.path, name), copy.parent)) return pathMissing(join(root.path, name)) ? 'missing' : 'changed';

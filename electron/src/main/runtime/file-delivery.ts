@@ -63,6 +63,7 @@ function unnamedOutput(text: string): 'csv' | 'md' | 'txt' | 'json' | null {
   const plain = text.replace(QUOTED, ' ');
   if (CANCEL_WRITE.test(plain) || QUESTION.test(plain) || /假设|如果|举例|示例|例如|如何|怎样|怎么|翻译|是否|已经保存|保存(?:过|了)|只(?:在|要|用).*(?:聊天|文字)|\b(?:example|explain|if|translate|saved|exported|without)\b/iu.test(plain)
     || /[\\/]|[\w\p{Script=Han}]\.[a-z]{1,8}\b|Obsidian|知识库|笔记库|日记|提醒|到桌面|PDF|Excel|Word|图片|音频|视频|压缩包|\b(?:vault|desktop|image|video|pdf|excel|word)\b/iu.test(text.replace(/https?:\/\/[^\s，。；<>]+/giu, ' '))) return null;
+  if (/\b(?:to|into|in)\s+(?:(?:my|the|our)\s+)?(?:notes|notebook)\b|(?:存到|存进|保存到|保存进|写入)(?:我的|这套)?笔记(?:里|中|$)/iu.test(plain)) return null;
   const save = /保存|存下来|存一下|存成|存到文件|另存|导出|(?:做成|生成).{0,16}文件|\b(?:save|export|create (?:a |an )?(?:markdown |csv |text |json )?file)\b/iu;
   const clauses = plain.split(/[,，;；。]|\b(?:and|then|but)\b|并(?:且)?|然后/iu);
   if (!clauses.some(clause => save.test(clause) && !EXPLANATORY.test(clause) && !/方法|流程|意思|(?:他|她|老师)说|想了解/u.test(clause))) return null;
