@@ -61,6 +61,60 @@ class Occurrence:
     reply: str | None
 
 
+@dataclass(frozen=True)
+class UnsentStickerDraft:
+    """A short-lived, single-use cleanup permission, separate from send receipts."""
+    state: "WeChatState"
+    binding: str
+    MAX_AGE = 6 * 60 * 60
+
+    def remember(self, digest):
+        now = time.time()
+        with self.state.db as db:
+            db.execute("DELETE FROM wechat_unsent_stickers WHERE staged_at < ?", (now - self.MAX_AGE,))
+            db.execute("""
+                INSERT OR REPLACE INTO wechat_unsent_stickers (binding, digest, staged_at, phase)
+                VALUES (?, ?, ?, 'unsent')
+            """, (self.binding, digest, now))
+
+    def pending(self):
+        row = self.state.db.execute("""
+            SELECT digest, staged_at FROM wechat_unsent_stickers WHERE binding = ? AND digest IS NOT NULL
+        """, (self.binding,)).fetchone()
+        if row is not None:
+            if 0 <= time.time() - row[1] <= self.MAX_AGE:
+                return row[0]
+            self.forget()
+        return None
+
+    def forget(self):
+        with self.state.db as db:
+            db.execute("DELETE FROM wechat_unsent_stickers WHERE binding = ? AND digest IS NOT NULL", (self.binding,))
+
+    def claim_on_repeat(self, digest):
+        # Commit consumption BEFORE any input. A crash or a timeout must never
+        # grant another deletion. Leave only an outcome and time for diagnostics.
+        now = time.time()
+        with self.state.db as db:
+            row = db.execute("""
+                UPDATE wechat_unsent_stickers
+                SET phase = CASE phase WHEN 'unsent' THEN 'occupied' ELSE 'clearing' END,
+                    digest = CASE WHEN phase = 'unsent' THEN digest END,
+                    recovery_at = CASE WHEN phase = 'occupied' THEN ? END
+                WHERE binding = ? AND digest = ? AND phase IN ('unsent', 'occupied')
+                  AND staged_at BETWEEN ? AND ?
+                RETURNING phase
+            """, (now, self.binding, digest, now - self.MAX_AGE, now)).fetchone()
+            return row == ("clearing",)
+
+    def finish(self, cleared):
+        with self.state.db as db:
+            db.execute("""
+                UPDATE wechat_unsent_stickers SET phase = ?
+                WHERE binding = ? AND phase = 'clearing'
+            """, ("cleared" if cleared else "unconfirmed", self.binding))
+
+
 def binding_key(account: str, target: str, title: str, generation: str | int) -> str:
     if any(not isinstance(value, str) or not value for value in (account, target, title)):
         raise ValueError("A binding needs an account, target and title.")
@@ -235,6 +289,13 @@ class WeChatState:
                 );
                 CREATE TABLE IF NOT EXISTS wechat_queue_controls (
                     binding TEXT PRIMARY KEY
+                );
+                CREATE TABLE IF NOT EXISTS wechat_unsent_stickers (
+                    binding TEXT PRIMARY KEY,
+                    digest TEXT,
+                    staged_at REAL NOT NULL,
+                    phase TEXT NOT NULL CHECK (phase IN ('unsent', 'occupied', 'clearing', 'cleared', 'unconfirmed')),
+                    recovery_at REAL
                 );
                 CREATE TABLE IF NOT EXISTS wechat_db_pins (
                     binding TEXT PRIMARY KEY,

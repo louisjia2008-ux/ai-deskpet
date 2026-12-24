@@ -257,6 +257,14 @@ def redacted_send_frame(settings, path):
     return result
 
 
+def preserve_send_frame(error, settings, path):
+    # Cleanup takes fresh screenshots. Preserve only the original diagnostic pixels.
+    try:
+        error.send_frame = redacted_send_frame(settings, path)
+    except Exception:  # Diagnostics must not prevent cleanup or replace the original failure.
+        pass
+
+
 def normalize(value):
     return "".join(unicodedata.normalize("NFKC", value).split()).casefold()
 
@@ -809,6 +817,11 @@ def verify_title(settings, path, target):
     return sum(conversation_title_matches(line["text"], title, target) for line in header) == 1
 
 
+def same_send_target(settings, path, target, window):
+    """Refresh the frame and pin both sides of title recognition to the original window."""
+    return active_window_id() == window and verify_title(settings, path, target) and active_window_id() == window
+
+
 def active_friend_avatars(settings, path, header, *, fingerprints=()):
     title = settings["targets"]["private"]["title"]
     if sum(unicodedata.normalize("NFC", line["text"]).strip() == title for line in header) != 1:
@@ -961,24 +974,29 @@ def quote_close_point(settings, path):
     return (run[len(run) // 2], row) if 8 <= len(run) <= 24 else None
 
 
-def clear_quote_preview(settings, path):
+def clear_quote_preview(settings, path, target, window):
     """Close a native quote preview; True when none is left."""
-    capture_wechat(settings, path)
+    if not same_send_target(settings, path, target, window):
+        return False
     point = quote_close_point(settings, path)
     if point is not None:
+        if active_window_id() != window:
+            return False
         click(*point)
         time.sleep(0.4)
         capture_wechat(settings, path)
     return not points(settings["ocr"], path, settings["quote_preview"])
 
 
-def discard_staged_draft(settings, path):
-    """Remove the text and quote this attempt staged but never sent."""
+def discard_staged_draft(settings, path, target, window, *, pasted, quoted):
+    """Only undo this attempt's inputs, never requiring the failed content check again."""
     try:
-        click(*checked_input(settings["draft_click"], settings["draft"]))
-        guest("xdotool key --clearmodifiers ctrl+a BackSpace")
-        if "quote_preview" in settings:
-            clear_quote_preview(settings, path)
+        if pasted:
+            if not same_send_target(settings, path, target, window):
+                return
+            focus_wechat_editor(settings, window, clear=True)
+        if quoted:
+            clear_quote_preview(settings, path, target, window)
     except Exception:  # noqa: BLE001 - best effort; the caller re-raises the original failure.
         pass
 
@@ -1107,9 +1125,6 @@ def open_quote(settings, path, target, original, *, resolve_group_quote=None):
         guest("xdotool key --clearmodifiers Escape")
         raise TestError("无法在目标气泡的菜单里确认原生引用按钮。", code="send_quote_menu_missing")
     click(*center(menu[0]))
-    time.sleep(0.35)
-    if not verify_title(settings, path, target) or not verified_quote_preview(settings, path, original):
-        raise TestError("原生引用草稿与指定发言不符，未发送。", code="send_quote_mismatch")
 
 
 def outgoing_receipt(messages, message, original):
@@ -1290,9 +1305,25 @@ def sticker_editor_ready(settings, path):
     return blank or editor_shows_only_hint(settings["ocr"], path, draft)
 
 
+def require_blank_composer(settings, path, target, window):
+    # OCR and the receipt baseline can be slow. Take ownership only if the
+    # original target still has neither a draft nor a quote right before input.
+    if not same_send_target(settings, path, target, window):
+        raise TestError("发送前无法确认微信会话。", code="title_mismatch")
+    if not sticker_editor_ready(settings, path) or (
+        "quote_preview" in settings and points(settings["ocr"], path, settings["quote_preview"])
+    ):
+        raise TestError("输入框已有内容，请先在虚拟机里核对。", code="send_draft_occupied")
+
+
+def sticker_origin(settings):
+    left, top, _, height = settings["window"]
+    return left + 325, top + height - 257
+
+
 def sticker_draft_verified(settings, path, signature):
-    left, top, width, height = settings["window"]
-    x, y = left + 325, top + height - 257
+    left, _, width, _ = settings["window"]
+    x, y = sticker_origin(settings)
     send_x, send_y = settings["send_click"]
     editor_suffix = x + 205, y + 2, left + width - x - 222, 197
     button = send_x - 16, send_y - 7, 1, 1
@@ -1303,12 +1334,104 @@ def sticker_draft_verified(settings, path, signature):
                 or not matches_sticker_image(image, (x, y, 200), signature)
                 or not editor_pixels_blank(image, editor_suffix)):
             return False
-    labels = points(settings["ocr"], path, settings["send"])
+    # Full-frame Vision can misread the small Send label even when the
+    # calibrated button crop reads exactly "Send". Keep the exact match.
+    labels = recognize(settings["ocr"], path, settings["send"])
     return sum(normalize(line["text"]) in {"send", "发送"} for line in labels) == 1
 
 
 def receipt_digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def lone_sticker_digest(settings, path, target, window, *, signature=None):
+    """Identify an exact rendering. Only the known blinking caret may differ."""
+    x, y = sticker_origin(settings)
+    left, _, width, _ = settings["window"]
+    send_x, send_y = settings["send_click"]
+    # The expanded editor interior between the top divider and the toolbar.
+    # Require solid blank margins on *all* sides, including the quote area.
+    start, top, right, bottom = x - 15, y - 7, left + width - 11, y + 214
+    click_x, click_y = settings["draft_click"]
+    if right < x + 205 or not (start <= click_x < right and top <= click_y < bottom):
+        return None
+    with Image.open(path) as frame:
+        image = frame.convert("RGB")
+    if (not sticker_region_in_frame(image, (start, top, right - start, bottom - top))
+            or not sticker_region_in_frame(image, (send_x - 16, send_y - 7, 1, 1))
+            or image.getpixel((send_x - 16, send_y - 7)) != (0, 185, 111)
+            or (signature is not None and not matches_sticker_image(image, (x, y, 200), signature))):
+        return None
+    art = image.crop((x, y, x + 200, y + 200))
+    if max(ImageStat.Stat(sticker_image_signature(art)).stddev) < 15:
+        return None
+
+    def solid(box, color):
+        region = image.crop(box)
+        return region.getcolors(1) == [(region.width * region.height, color)]
+
+    background = (250, 250, 250)
+    image.paste(background, (x, y, x + 200, y + 200))
+    caret = x + 202, y - 2, x + 204, y + 202
+    if solid(caret, (0, 195, 117)):
+        image.paste(background, caret)
+    if not solid((start, top, right, bottom), background):
+        return None
+    return receipt_digest([target, window, settings["window"], settings["draft_click"],
+                           hashlib.sha256(art.tobytes()).hexdigest()])
+
+
+def discard_staged_sticker(settings, path, target, window, signature, sticker_draft):
+    # Optional evidence for a later recovery must never gate immediate cleanup.
+    digest = None
+    try:
+        if sticker_draft is not None:
+            digest = lone_sticker_digest(settings, path, target, window, signature=signature)
+    except Exception:
+        pass
+    discard_staged_draft(settings, path, target, window, pasted=True, quoted=False)
+    if digest is None:
+        return
+    try:
+        time.sleep(0.3)
+        if (same_send_target(settings, path, target, window)
+                and lone_sticker_digest(settings, path, target, window) == digest):
+            sticker_draft.remember(digest)
+    except Exception:  # Best effort. Keep the original preflight error.
+        pass
+
+
+def composer_ready(settings, path, target, window, sticker_draft):
+    blank = sticker_editor_ready(settings, path)
+    if sticker_draft is None or (digest := sticker_draft.pending()) is None:
+        return blank
+    if blank:
+        sticker_draft.forget()
+        return True
+    occupied = TestError("输入框已有内容，请先在虚拟机里核对。", code="send_draft_occupied")
+    if lone_sticker_digest(settings, path, target, window) != digest:
+        sticker_draft.forget()
+        raise occupied
+    if not sticker_draft.claim_on_repeat(digest):
+        raise occupied
+    cleared = False
+    try:
+        if (same_send_target(settings, path, target, window)
+                and lone_sticker_digest(settings, path, target, window) == digest):
+            focus_wechat_editor(settings, window, clear=True)
+            time.sleep(0.3)
+            cleared = same_send_target(settings, path, target, window) and sticker_editor_ready(settings, path)
+    except (TestError, OSError, ValueError, subprocess.SubprocessError):
+        pass
+    finally:
+        sticker_draft.finish(cleared)
+        # Owner control reserves stdout for a single JSON response. Its
+        # durable diagnostic is the recovery_at/phase row written above.
+        print(json.dumps({"event": "sticker_draft_recovery", "at": time.time(), "target": target,
+                          "outcome": "cleared" if cleared else "unconfirmed"}), file=sys.stderr, flush=True)
+    if not cleared:
+        raise occupied
+    return True
 
 
 def text_attempt_proof(previous, message, original):
@@ -1421,7 +1544,8 @@ def sticker_receipt_box(settings, path, signature, anchor, *, fingerprints=None)
     return None
 
 
-def run_sticker(target, settings, path, image_png, *, before_send, receipt, expected_anchor=None, database_receipt=None, remember_visual=None):
+def run_sticker(target, settings, path, image_png, *, before_send, receipt, expected_anchor=None, database_receipt=None,
+                remember_visual=None, sticker_draft=None):
     """Send one approved PNG via the official composer under the shared desktop lock."""
     if target not in {"private", "group"} or not callable(before_send) or not callable(receipt):
         raise TestError("微信图片发送需要已绑定会话和发送记录。", code="send_target_unbound")
@@ -1433,7 +1557,7 @@ def run_sticker(target, settings, path, image_png, *, before_send, receipt, expe
         raise TestError("无法确认图片发送目标。", code="title_mismatch")
     if active_window_id() != window:
         raise TestError("微信窗口已经改变。", code="send_window_changed")
-    if not sticker_editor_ready(settings, path):
+    if not composer_ready(settings, path, target, window, sticker_draft):
         raise TestError("微信编辑器不是空白。", code="send_draft_occupied")
     previous = conversation_messages(settings, path, target)
     if not previous or (expected_anchor is not None and previous[-1] != expected_anchor) or (
@@ -1446,10 +1570,6 @@ def run_sticker(target, settings, path, image_png, *, before_send, receipt, expe
     if sticker_receipt_box(settings, path, signature, anchor):
         raise TestError("当前会话末尾已有相同的图片，请核对以免重复发送。", code="send_duplicate")
 
-    def staged_image_matches():
-        return (active_window_id() == window and verify_title(settings, path, target)
-                and active_window_id() == window and sticker_draft_verified(settings, path, signature))
-
     confirm = database_receipt(kind="image") if database_receipt is not None else None
     if remember_visual is not None:
         proof = media_attempt_proof("image", anchor, anchor_pixels, [signature])
@@ -1457,7 +1577,9 @@ def run_sticker(target, settings, path, image_png, *, before_send, receipt, expe
             proof = {"kind": "image"}
         remember_visual(proof)
     x, y = checked_input(settings["send_click"], settings["send"])
+    require_blank_composer(settings, path, target, window)
     staged = False
+    verifying = False
     try:
         try:
             focus_wechat_editor(settings, window, image_png=image_png)
@@ -1465,16 +1587,24 @@ def run_sticker(target, settings, path, image_png, *, before_send, receipt, expe
             time.sleep(0.45)
         finally:
             clear_clipboard()
-        if not staged_image_matches():
+        if not same_send_target(settings, path, target, window):
+            raise TestError("无法确认图片发送目标。", code="title_mismatch")
+        # A slow paste may still show the empty, disabled editor. Refresh
+        # that frame once, without pasting again or retrying a wrong image.
+        if sticker_editor_ready(settings, path):
+            time.sleep(0.3)
+            if not same_send_target(settings, path, target, window):
+                raise TestError("无法确认图片发送目标。", code="title_mismatch")
+        verifying = True
+        if not sticker_draft_verified(settings, path, signature):
             raise TestError("发送前无法核对微信草稿中的图片。", code="send_draft_mismatch")
+        verifying = False
         if before_send() is False:
             raise TestError("未能记录本次图片发送，未发送。", code="send_attempt_unrecorded")
-    except Exception:
-        try:
-            if staged and staged_image_matches():
-                focus_wechat_editor(settings, window, clear=True)
-        except (TestError, OSError, ValueError, subprocess.TimeoutExpired):
-            pass
+    except Exception as error:
+        if staged:
+            preserve_send_frame(error, settings, path)
+            discard_staged_sticker(settings, path, target, window, signature, sticker_draft if verifying else None)
         raise
 
     try:
@@ -1509,7 +1639,7 @@ def run_sticker(target, settings, path, image_png, *, before_send, receipt, expe
 def run_test(action, target, message, settings, path, quote=None, *, before_send=None, receipt=None,
              previously_confirmed_part=None, before_send_snapshot=None, native_private_receipt=False,
              resolve_group_quote=None, database_receipt=None, remember_visual=None,
-             require_database_receipt=False, send_progress=None):
+             require_database_receipt=False, send_progress=None, sticker_draft=None):
     """Operate under vm_operation and bracket the irreversible click with caller hooks."""
     open_target(settings, path, target)
     if action == "inspect":
@@ -1520,7 +1650,8 @@ def run_test(action, target, message, settings, path, quote=None, *, before_send
         raise TestError("当前会话已出现同样的测试文字，请核对以免重复发送。", code="send_duplicate")
     # Full-frame OCR pads text boxes and can put chat or toolbar lines on the
     # draft side of the divider. Check the editable pixels and Send button.
-    draft = not sticker_editor_ready(settings, path)
+    window = active_window_id()
+    draft = not composer_ready(settings, path, target, window, sticker_draft)
     preview = points(ocr, path, settings["quote_preview"]) if "quote_preview" in settings else []
     original = None
     if resolve_group_quote is not None and (target != "group" or not quote or before_send is None):
@@ -1540,31 +1671,34 @@ def run_test(action, target, message, settings, path, quote=None, *, before_send
             raise TestError("找不到唯一匹配的指定发言，未发送。", code="send_anchor_mismatch")
     if preview and before_send is not None and read_draft(settings) == "":
         # A quote left by an earlier attempt, with nothing typed: close it and start over.
-        if not clear_quote_preview(settings, path):
+        # Only this app drives the VM's WeChat, so a lone quote with no text blocks every
+        # later send if it is kept.
+        if not clear_quote_preview(settings, path, target, window):
             raise TestError("输入框上方有无法关闭的引用，请先在虚拟机里核对。", code="send_quote_mismatch")
         draft = not sticker_editor_ready(settings, path)
         preview = points(ocr, path, settings["quote_preview"])
-    staged = False
+    pasted = quoted = False
     if draft or preview:
         if (resolve_group_quote is not None or before_send is None or (not original and preview)
                 or (original and not verified_quote_preview(settings, path, original))
                 or read_draft(settings) != message):
             raise TestError("输入框已有内容，请先在虚拟机里核对。", code="send_draft_occupied")
-    window = active_window_id()
     try:
         confirm = database_receipt(message, kind="quote" if original else "text") if database_receipt is not None else None
         if require_database_receipt and confirm is None:
             raise TestError("发送自检无法取得数据库基线。", code="self_test_db_unavailable")
         if not (draft or preview):
-            staged = True
+            require_blank_composer(settings, path, target, window)
             if original:
-                if resolve_group_quote is None:
-                    open_quote(settings, path, target, original)
-                else:
-                    open_quote(settings, path, target, original, resolve_group_quote=resolve_group_quote)
+                open_quote(settings, path, target, original, resolve_group_quote=resolve_group_quote)
+                quoted = True
+                time.sleep(0.35)
+                if not same_send_target(settings, path, target, window) or not verified_quote_preview(settings, path, original):
+                    raise TestError("原生引用草稿与指定发言不符，未发送。", code="send_quote_mismatch")
             click(*checked_input(settings["draft_click"], settings["draft"]))
             try:
                 paste(message)
+                pasted = True
                 time.sleep(0.4)
             finally:
                 clear_clipboard()
@@ -1601,18 +1735,11 @@ def run_test(action, target, message, settings, path, quote=None, *, before_send
             raise TestError("未能记录本次发送，未发送。", code="send_attempt_unrecorded")
     except (AttemptUncertain, SendWindowChanged):
         raise
-    except TestError as error:
-        # Nothing was clicked: leave no quote or text behind for the next attempt.
-        if staged:
-            try:
-                error.send_frame = redacted_send_frame(settings, path)
-            except (OSError, ValueError, TypeError):
-                pass
-            try:
-                if active_window_id() == window and verify_title(settings, path, target) and active_window_id() == window:
-                    discard_staged_draft(settings, path)
-            except (TestError, OSError, ValueError, subprocess.SubprocessError):
-                pass
+    except Exception as error:
+        # The send button wasn't clicked. Undo only our own inputs.
+        if pasted or quoted:
+            preserve_send_frame(error, settings, path)
+            discard_staged_draft(settings, path, target, window, pasted=pasted, quoted=quoted)
         raise
     try:
         if send_progress is not None:

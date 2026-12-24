@@ -531,6 +531,14 @@ const mcLifeRuntime = {
   mainSHA256: 'cc92e2af727185b7ff5cffcdaf8415eba60c2a81d0eccf23aa721fe83405a10b',
   asarSHA256: '39d4bd2a24018cdf901d8ef1d2e837daf5c8685f5c22d034f96d33ef49e3571b',
 };
+// Owner-requested 2026-12-23 build (claude/ui-polish-20261223): WeChat composer cleanup after a failed sticker,
+// QQ unknown deliveries retire after 24 h, diary timeout retry, the moon-cat app icon, her arrival animation and
+// the Tahoe glass pass, over the installed MC life build.
+const uiPolishRuntime = {
+  sourceSHA256: 'fc003169dfbcbd791cab110a759c45389373b146ae68022d4768c546d8483656',
+  mainSHA256: '9a93ea933cf52900faebc1d74e358a2b6f81ca8c59a2d943397a6c4f7e277edf',
+  asarSHA256: '59917c2de1c2e086dfb9a1fdb8594ad2cc046523359555d26b766b8a9d9a8d32',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -737,6 +745,7 @@ const reviewedRuntimeManifest = [
   { runtime: wechatDelegationLoginRuntime, previous: diaryGlassRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: wechatWindowSizeRuntime, previous: wechatDelegationLoginRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: mcLifeRuntime, previous: wechatWindowSizeRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: uiPolishRuntime, previous: mcLifeRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));

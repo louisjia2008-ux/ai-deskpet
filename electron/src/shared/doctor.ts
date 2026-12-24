@@ -27,6 +27,10 @@ export const doctorCaseSchema = z.object({
 }).strict();
 export type DoctorCase = z.infer<typeof doctorCaseSchema>;
 
+/** Losing a warning is not proof that a message arrived or a missing page was written. */
+export const closesWithoutRecovery = (code: string): boolean =>
+  code === 'qq.uncertain' || code === 'qq.resolvedUnknown' || code === 'diary.timeout';
+
 /** A diagnosis is display-only; reject the entire text rather than trying to redact instructions. */
 export const safeDoctorDiagnosis = (text: string): boolean => {
   if (!text.trim() || [...text].length > 200 || /[\p{Cc}\p{Cf}`\\/|;&<>$]/u.test(text)) return false;
@@ -200,6 +204,7 @@ export const DOCTOR_CODES: Record<string, string> = {
   'wechat.momentRestricted': '微信提示账号有风险，暂时不能发朋友圈，需要在手机微信里处理。草稿已保留。',
   'wechat.momentPublishUnconfirmed': '无法确认朋友圈是否发布，请在手机核对。',
   'qq.offline': 'QQ 连接断开了。', 'qq.deliveryFailed': '有 QQ 消息发送失败。', 'qq.uncertain': '有 QQ 消息不确定是否送达。',
+  'qq.resolvedUnknown': 'QQ 消息仍无法确认是否送达，不会自动重发。',
   'telegram.offline': 'Telegram 连接断开了。', 'telegram.uncertain': '有 Telegram 消息不确定是否送达。',
   'provider.authentication': 'API key 无效或已过期。', 'provider.quota': '模型服务的额度用完了。', 'provider.rateLimit': '请求太频繁，被模型服务限流了。',
   'provider.selfTestFailed': '聊天模型自检连续两天失败，请检查 API key、额度和服务状态。',
@@ -268,6 +273,7 @@ export const describeDoctorCase = (entry: Pick<DoctorCase, 'feature' | 'code' | 
     return `${feature}：卡在「${WECHAT_MOMENT_STAGE_LABELS[detail]}」（${detail}）。${suffix}`;
   }
   switch (entry.code) {
+    case 'qq.resolvedUnknown': return `有 ${detail ?? 1} 条 QQ 消息已超过 24 小时，仍无法确认是否送达。不会自动重发，请在 QQ 里核对。`;
     case 'wechat.dropped': return `微信：最近一天有 ${detail ?? 1} 条消息没回成（一直发不出去或等太久，已跳过）。`;
     case 'wechat.skipped': return `微信：你发的一条${KINDS[detail ?? 'other'] ?? '消息'}她还看不懂，没有回复。`;
     case 'system.diskLow': return `系统：系统盘只剩 ${detail ?? '未知'}。`;

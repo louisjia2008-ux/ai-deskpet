@@ -6,6 +6,7 @@ import { DEFAULT_GLASS_TRANSPARENCY, messages } from '../../shared';
 import { glassStyle } from '../glass';
 import { Live2DHost } from '../live2d';
 import type { ModelBox } from '../live2d';
+import { Arrival, ARRIVAL_MS } from './Arrival';
 import { SpeechBubble } from './SpeechBubble';
 import { VoicePlayer } from './voice-player';
 
@@ -40,6 +41,9 @@ export const OverlayApp = (): JSX.Element => {
   const [modelLoaded, setModelLoaded] = useState(false);
   const [playedActions, setPlayedActions] = useState(0);
   const [dragging, setDragging] = useState(false);
+  // She arrives with a little show once per app start, the first time her model is on screen.
+  const arrivalPlayed = useRef(false);
+  const [arriving, setArriving] = useState(false);
   const coreUrl = state?.coreUrl ?? null;
   // Committing a staged import changes its URL, but keeps the same model.
   const modelKey = state?.modelUrl?.replace('/models/.staging/', '/models/') ?? null;
@@ -287,6 +291,14 @@ export const OverlayApp = (): JSX.Element => {
       stroke.current = null;
     }
   };
+  useEffect(() => {
+    if (!modelLoaded || arrivalPlayed.current) return;
+    arrivalPlayed.current = true;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true) return;
+    setArriving(true);
+    const done = window.setTimeout(() => setArriving(false), ARRIVAL_MS);
+    return () => { window.clearTimeout(done); setArriving(false); };
+  }, [modelLoaded]);
   const t = (key: keyof typeof messages.en): string => messages[locale][key];
   const ready = state?.coreState === 'ready' && (state.modelState === 'ready' || state.modelState === 'loading');
 
@@ -309,7 +321,8 @@ export const OverlayApp = (): JSX.Element => {
         if (delta !== undefined) { event.preventDefault(); moveWindow(window.screenX + delta[0], window.screenY + delta[1]); }
       }}><i /></button>
       {state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} onDismiss={releaseBubble} />}
-      <canvas key={modelKey ?? 'empty'} ref={canvas} onPointerDown={beginModelDrag} data-hops={hops} onAnimationEnd={() => setHops(0)} className={`${ready ? 'live2d-canvas visible' : 'live2d-canvas'}${hops > 0 ? ' is-hopping' : ''}`} aria-label={state?.modelName ?? t('nav.companion')} />
+      <canvas key={modelKey ?? 'empty'} ref={canvas} onPointerDown={beginModelDrag} data-hops={hops} onAnimationEnd={() => setHops(0)} className={`${ready ? 'live2d-canvas visible' : 'live2d-canvas'}${hops > 0 ? ' is-hopping' : ''}${arriving ? ' is-arriving' : ''}`} style={arriving && modelBox ? { transformOrigin: `50% ${Math.round(modelBox.top + modelBox.height * 0.46)}px` } : undefined} aria-label={state?.modelName ?? t('nav.companion')} />
+      {arriving ? <Arrival box={modelBox} /> : null}
       {state !== null && (!ready || loadError) ? <button type="button" className="setup-card" onClick={() => void window.deskpet.app.showConsole()}><span aria-hidden="true">✦</span><strong>{loadError ? t('setup.overlayLoadFailed') : t('setup.notSet')}</strong><small>{t('setup.openSettings')}</small></button> : null}
     </main>
   );

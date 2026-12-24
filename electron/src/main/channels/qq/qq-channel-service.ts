@@ -81,6 +81,12 @@ const hasPrivateOfficialInbound = (state: QqChannelState, authority: QqAuthority
 
 const endpoint = (state: QqChannelState): string => state.config.transport === 'onebot' ? state.config.onebotUrl : state.config.appId;
 const WEB_BUDGET_REPLY_TIMEOUT_MS = 5 * 60_000;
+const UNKNOWN_LIFETIME_MS = 24 * 60 * 60_000;
+const expiredUnknown = (item: QqOutboxItem, now: number): boolean => {
+  if (item.status !== 'unknown') return false;
+  const attempt = Date.parse(item.lastAttemptAt ?? '');
+  return now - (Number.isFinite(attempt) ? attempt : Date.parse(item.createdAt)) >= UNKNOWN_LIFETIME_MS;
+};
 
 interface ActivePrivateRun {
   authority: QqAuthority;
@@ -201,6 +207,7 @@ export class QqChannelService {
 
   status(): QqChannelStatus {
     const state = this.#store.snapshot();
+    const now = this.#now().getTime();
     const privatePush = state.outbox.filter(item => item.authority.authorityId === state.authorityId
       && item.authority.bindingId === state.binding?.id && (item.kind !== 'reply' && item.kind !== 'system' || !!item.reminderDueAt)
       && item.lastAttemptAt !== null).sort((a,b) => b.lastAttemptAt!.localeCompare(a.lastAttemptAt!))[0];
@@ -228,8 +235,8 @@ export class QqChannelService {
       dailyRequestLimit: state.config.dailyRequestLimit, webCallLimit: state.config.webCallLimit,
       pendingOutbox: state.outbox.filter(item => item.status === 'pending' || item.status === 'sending').length,
       failedOutbox: state.outbox.filter(item => item.status === 'failed').length,
-      uncertainOutbox: state.outbox.filter(item => item.status === 'unknown').length,
-      lastPrivatePush: privatePush ? { status: privatePush.status, at: privatePush.lastAttemptAt!,
+      uncertainOutbox: state.outbox.filter(item => item.status === 'unknown' && !expiredUnknown(item, now)).length,
+      lastPrivatePush: privatePush ? { status: privatePush.errorCode === 'qq.resolvedUnknown' ? 'unknown' : privatePush.status, at: privatePush.lastAttemptAt!,
         errorCode: privatePush.errorCode && /^(?:qq\.send(?:Http|Retcode|Code)_\d{1,10}|qq\.(?:sendBlocked|sendFailed|sendUnknown|sendPartial|unconfirmedReceipt|proactivePermission|recipientDeclined|proactiveRateLimit|friendRequired|replyLimit|replyExpired))$/u.test(privatePush.errorCode)
           ? privatePush.errorCode : null } : null,
       lastError: state.lastError ?? this.#adapter.lastError,
@@ -237,6 +244,27 @@ export class QqChannelService {
   }
 
   #changed(): void { this.#deps.onChanged?.(); }
+
+  /** The adapter has no late confirmation path. Retire these rows without ever
+   * making them eligible for retry. Only the count leaves the encrypted store. */
+  async expireUnknownDeliveries(): Promise<number> {
+    const now = this.#now().getTime();
+    if (!this.#store.snapshot().outbox.some(item => expiredUnknown(item, now))) return 0;
+    const count = await this.#store.update(draft => {
+      let expired = 0;
+      for (const item of draft.outbox) {
+        if (!expiredUnknown(item, now)) continue;
+        // Use the existing terminal state so older builds can still read and rotate the outbox.
+        item.status = 'discarded';
+        item.errorCode = 'qq.resolvedUnknown';
+        expired++;
+      }
+      return expired;
+    });
+    if (count) this.#changed();
+    return count;
+  }
+
   async setPrivateCare(bindingId: string, enabled: boolean): Promise<QqChannelStatus> {
     await this.#privateCare.setEnabled(bindingId, enabled); this.#privateCareResult = null; this.#changed(); return this.status();
   }

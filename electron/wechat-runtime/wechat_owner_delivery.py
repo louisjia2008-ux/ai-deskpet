@@ -16,7 +16,7 @@ import vm_console as ui
 from wechat_db_intake import DbIntake
 from wechat_replies import clean_reply_text
 from wechat_service import is_paused
-from wechat_state import DIGEST_KINDS, WeChatState
+from wechat_state import DIGEST_KINDS, UnsentStickerDraft, WeChatState
 
 
 DELIVERY_ID = re.compile(r"[0-9a-f]{64}\Z")
@@ -182,6 +182,7 @@ def _deliver_text(settings, runtime, state_path, request, *, allow_send=None, de
 
             try:
                 ui.run_test("send", "private", text, settings, path, before_send=before_send,
+                            sticker_draft=UnsentStickerDraft(state, binding),
                             database_receipt=receipt_for_pin(pin) if pin is not None else None,
                             receipt=lambda: ledger.finish(delivery_id, "sent", record_delivery))
             except (ui.TestError, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
@@ -296,6 +297,7 @@ def owner_deliver(settings, runtime, state_path, request, *, report_preflight=No
                 return attempted
 
             ui.run_sticker("private", settings, path, image, before_send=before_send,
+                           sticker_draft=UnsentStickerDraft(state, request["binding"]),
                            receipt=lambda: ledger.finish(image_id, "sent"), database_receipt=receipt_for_pin(pin))
             if ledger.previous(image_id, request["binding"], request["stickerAsset"]) == "sent":
                 return "sent"

@@ -386,6 +386,23 @@ class GroupDeliveryTest(unittest.TestCase):
         self.assertEqual(len(attempts), 1)
         self.assertEqual(calls, ["attempted", "uncertain"])
 
+    def test_occupied_composer_does_not_count_a_text_fallback_as_a_second_observation(self):
+        occupied = ui.TestError("已有草稿", code="send_draft_occupied")
+        send = Mock(side_effect=occupied)
+        quote = self.incoming, None
+        self.assertEqual(self.deliver(send, quote), ("send_preflight_blocked", []))
+        send.assert_called_once()
+        send.reset_mock()
+        event = self.event()
+        event.observation["presentation"].update(stickerMode="library", stickerAsset="a" * 64)
+        with (patch.object(self, "event", return_value=event),
+              patch.dict(listener.DEFAULT_REPLY, stickers=True),
+              patch.object(listener, "read_staged_sticker", return_value=b"fixture"),
+              patch.object(ui, "run_sticker", side_effect=occupied) as sticker):
+            self.assertEqual(self.deliver(send, quote), ("send_preflight_blocked", []))
+        sticker.assert_called_once()
+        send.assert_not_called()
+
     def test_address_is_plain_and_bounded(self):
         self.assertEqual(listener.group_address("  小  明 "), "@小 明 ")
         self.assertEqual(listener.group_address(None), "")

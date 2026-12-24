@@ -54,7 +54,7 @@ from wechat_service import (
     GROUP_POLICY_VERSION, is_paused, launchd_plist, pause_for_target_binding, prepare_runtime, read_status,
     reply_target_binding_supported, restart_listener, service_lock, set_paused, write_status,
 )
-from wechat_state import QUEUE_COMMANDS, StateConflict, WeChatState, binding_key, database_queue_command
+from wechat_state import QUEUE_COMMANDS, StateConflict, UnsentStickerDraft, WeChatState, binding_key, database_queue_command
 from wechat_sticker_spool import read_staged_sticker
 from wechat_native_sticker import run_native_sticker, sticker_receipt_art, sticker_visual_anchors
 from wechat_viewer import start_viewer
@@ -1246,6 +1246,7 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
             return "send_preflight_blocked"
         attempted = False
         receipt_proof = {}
+        sticker_draft = UnsentStickerDraft(state, binding)
         confirmed_end = 0
         previous_bubble = None
         current_click = False
@@ -1375,13 +1376,15 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                                 return read_staged_sticker(runtime, event.id, digest) == image and verify_sticker_scope()
 
                             ui.run_sticker(target, settings, path, image, before_send=verify_library_scope,
-                                           receipt=lambda: state.mark_sent(event.id), expected_anchor=matched, **send_receipt_options())
+                                           receipt=lambda: state.mark_sent(event.id), expected_anchor=matched,
+                                           sticker_draft=sticker_draft, **send_receipt_options())
                             log("sticker_delivery", target=target, source="library", outcome="confirmed")
                             return "ready"
                         except (ui.AttemptUncertain, ui.SendWindowChanged, ReplyRouteChanged):
                             raise
-                        except (ui.TestError, OSError, ValueError, subprocess.SubprocessError):
-                            if attempted:
+                        except (ui.TestError, OSError, ValueError, subprocess.SubprocessError) as error:
+                            # A fallback in this turn must not count as another occupied send.
+                            if attempted or ui.send_reason(error) == "send_draft_occupied":
                                 raise
                             fallback = STICKER_SELECTION_FAILED
                             log("sticker_delivery", target=target, source="library", outcome="preflight_blocked")
@@ -1392,7 +1395,7 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                 evidence = {"resolve_group_quote": resolve_group_quote} if resolve_group_quote is not None else {}
                 ui.run_test("send", target, (addressed if reference is None else "") + fallback, settings, path,
                             quote=reference, before_send=before_send, receipt=lambda: state.mark_sent(event.id),
-                            **send_receipt_options(), **evidence)
+                            sticker_draft=sticker_draft, **send_receipt_options(), **evidence)
                 return "ready"
             split = presentation.get("split") is True and preferences["split"]
             owner_chat = target == "private" and presentation.get("ownerChatBubbles") is True
@@ -1448,18 +1451,18 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                 try:
                     ui.run_test("send", target, (addressed if index == 0 and quoted is None else "") + text,
                                 settings, path, quote=quoted, before_send=before_send, receipt=receipt,
-                                **text_receipt, **evidence)
+                                sticker_draft=sticker_draft, **text_receipt, **evidence)
                 except ui.TestError as error:
                     # A native quote that cannot be opened or verified before anything was sent
                     # must not cost the reply: send it once more, addressed instead of quoted.
                     if (quoted is None or attempted or isinstance(error, (ui.AttemptUncertain, ui.SendWindowChanged))
-                            or not addressed):
+                            or not addressed or ui.send_reason(error) == "send_draft_occupied"):
                         raise
                     log_failure("send_check_waiting", error, "group_quote_fallback")
                     ui.open_target(settings, path, target)
                     verify_group(settings, path, runtime, active=True)
                     ui.run_test("send", target, addressed + text, settings, path, before_send=before_send, receipt=receipt,
-                                **send_receipt_options(final=final_text and not has_sticker))
+                                sticker_draft=sticker_draft, **send_receipt_options(final=final_text and not has_sticker))
                 if ends:
                     confirmed_end = ends[index]
             if ends:
@@ -1481,7 +1484,7 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
                     return before_send()
 
                 ui.run_sticker(target, settings, path, sticker_png, before_send=before_sticker,
-                               receipt=lambda: state.mark_sent(event.id), **send_receipt_options())
+                               receipt=lambda: state.mark_sent(event.id), sticker_draft=sticker_draft, **send_receipt_options())
         except OwnerReplyInterrupted:
             if not state.finish_bubble_prefix(event.id, "attempted"):
                 raise StateConflict("Confirmed bubble prefix changed.")

@@ -1114,6 +1114,59 @@ describe('QQ delivery and persistence', () => {
     expect(f.store.snapshot().outbox[0]?.status).toBe('unknown');
   });
 
+  it('retires a 24-hour unknown once, even offline, without confirming or retrying it after restart', async () => {
+    let time = Date.parse('2026-12-16T19:03:00Z');
+    const f = await fixture({ now: () => new Date(time) }); await f.pair();
+    f.adapter.nextResult = { ok: false, unknown: true, error: 'qq.sendPartial' };
+    await f.service.handleInbound(message('partial', 'owner-1', 'hello'));
+    const original = f.store.snapshot().outbox[0]!;
+    time += 86_400_000 - 1;
+    await f.service.handleInbound(message('fresh', 'owner-1', 'hello again'));
+    expect(f.service.status().uncertainOutbox).toBe(2);
+    f.adapter.events!.onConnectionChange('offline');
+    time++;
+    expect(f.service.status().uncertainOutbox).toBe(1);
+    const counts = await Promise.all([f.service.expireUnknownDeliveries(), f.service.expireUnknownDeliveries()]);
+    expect(counts.sort()).toEqual([0, 1]);
+    expect(f.store.snapshot().outbox[0]).toEqual({ ...original, status: 'discarded', errorCode: 'qq.resolvedUnknown' });
+    f.service.dispose();
+    const reopened = new QqChannelService({ ...f.deps, store: new QqChannelStore(f.path, f.vault) });
+    await reopened.initialize();
+    expect(await reopened.expireUnknownDeliveries()).toBe(0);
+    await reopened.retryUnknownDeliveries();
+    expect(reopened.status()).toMatchObject({ failedOutbox: 0, uncertainOutbox: 1 });
+    expect(f.adapter.sends).toHaveLength(2);
+    reopened.dispose();
+  });
+
+  it('uses the last attempt with a legacy creation fallback and keeps an expired reminder unconfirmed', async () => {
+    let time = Date.parse('2026-12-16T19:03:00Z');
+    const f = await fixture({ now: () => new Date(time) }); await f.pair();
+    await f.service.setPrivateReminders(f.service.authority().bindingId, true);
+    await f.service.handleInbound(message('reminder', 'owner-1', '一分钟后提醒我喝水'));
+    time += 60_000;
+    f.adapter.nextResult = { ok: false, unknown: true, error: 'qq.sendUnknown' };
+    await f.service.tickReminders();
+    const reminder = f.store.snapshot().outbox.find(item => item.reminderDueAt)!;
+    expect(reminder.status).toBe('unknown');
+    await f.store.update(state => {
+      const legacy = { ...state.outbox[0]!, id: randomUUID(), lastAttemptAt: null };
+      state.outbox.push({ ...legacy, status: 'unknown' }, { ...legacy, id: randomUUID(), status: 'sending' },
+        { ...legacy, id: randomUUID(), status: 'failed' });
+    });
+    time += 86_400_000 - 60_000;
+    expect(f.service.status().uncertainOutbox).toBe(1);
+    expect(await f.service.expireUnknownDeliveries()).toBe(1);
+    expect(f.store.snapshot().outbox.slice(-3).map(item => item.status)).toEqual(['discarded', 'sending', 'failed']);
+    time += 60_000;
+    expect(await f.service.expireUnknownDeliveries()).toBe(1);
+    expect(f.service.status().lastPrivatePush?.status).toBe('unknown');
+    f.adapter.nextResult = { ok: true, unknown: false };
+    await f.service.handleInbound(message('list', 'owner-1', '我的提醒'));
+    expect(f.adapter.sends.at(-1)?.content).toContain('送达未确认');
+    expect(f.adapter.sends.at(-1)?.content).not.toMatch(/已送达|已取消/u);
+  });
+
   it('does not automatically loop on explicit platform rejects or retry across re-enable', async () => {
     const f = await fixture(); await f.pair();
     f.adapter.nextResult = { ok: false, unknown: false, error: 'qq.sendHttp_429' };

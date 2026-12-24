@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { HealthSnapshot } from '../../shared/attention';
-import { DOCTOR_REPAIR_ACTIONS, DOCTOR_REPAIR_LOG_LIMIT, doctorStateSchema, doctorSelfTestResultSchema, doctorVmHealthSchema, doctorProviderTestResultSchema, doctorDiagnosisSchema, type DoctorCase, type DoctorRepair, type DoctorRepairId, type DoctorProviderTestResult, type DoctorSelfTestResult, type DoctorState, type DoctorStatus, type DoctorVmHealth } from '../../shared/doctor';
+import { DOCTOR_REPAIR_ACTIONS, DOCTOR_REPAIR_LOG_LIMIT, describeDoctorCase, doctorStateSchema, doctorSelfTestResultSchema, doctorVmHealthSchema, doctorProviderTestResultSchema, doctorDiagnosisSchema, type DoctorCase, type DoctorRepair, type DoctorRepairId, type DoctorProviderTestResult, type DoctorSelfTestResult, type DoctorState, type DoctorStatus, type DoctorVmHealth } from '../../shared/doctor';
 import type { WeChatChannelState } from '../../shared/wechat-channel';
 import { AtomicJsonStore } from '../persistence/atomic-json-store';
 import {
-  DOCTOR_DAILY_LIMIT, type DoctorFinding, acknowledgedDoctorKeys, doctorFindings, formatCheckup, formatDoctorReport, isDoctorQuiet, planDoctorReport, reconcileDoctor, sanitizeDoctorCase,
+  DOCTOR_DAILY_LIMIT, type DoctorFinding, acknowledgedDoctorKeys, doctorFindings, formatCheckup, formatDoctorReport, isDoctorQuiet, planDoctorReport, reconcileDoctor, retainDoctorCases, sanitizeDoctorCase,
 } from './doctor';
 import { afterDoctorMorning, applySelfTest, doctorDay, observeSelfTestDay, selfTestDays, selfTestDue, selfTestFindings, selfTestPassRate } from './doctor-self-test';
 import { applyVmHealth, formatVmHealth, vmHealthDue, vmHealthFindings } from './doctor-vm';
@@ -34,6 +34,8 @@ export interface DoctorServiceDeps {
 
 const initial = (): DoctorState => doctorStateSchema.parse({ enabled: true, cases: [], alerts: { day: '', count: 0 }, session: null });
 const same = (a: DoctorCase, b: DoctorCase): boolean => a.key === b.key && a.openedAt === b.openedAt;
+const pendingQqExpiry = (entry: DoctorCase): boolean => entry.code === 'qq.resolvedUnknown' && entry.event
+  && entry.resolvedAt !== null && (entry.reported === null || entry.reported === 'held');
 
 /** A second agent that watches the first: it reads health and reports problems to the owner,
  * over QQ when it can and a desktop notification when it cannot. */
@@ -170,6 +172,23 @@ export class DoctorService {
   check(): Promise<void> {
     this.#checking ??= this.#serial(() => this.#check()).finally(() => { this.#checking = null; });
     return this.#checking;
+  }
+
+  /** The outbox has retired these rows. Remember only a count, including across quiet hours and restart. */
+  recordQqExpiry(count: number): Promise<void> {
+    return this.#serial(async () => {
+      if (!this.#ready || !this.#state.enabled || this.#disposed || !Number.isSafeInteger(count) || count <= 0) return;
+      const now = this.#now(), at = now.toISOString();
+      const pending = this.#state.cases.find(pendingQqExpiry);
+      const entry: DoctorCase = { key: 'qq:qq.resolvedUnknown', feature: 'qq', code: 'qq.resolvedUnknown',
+        severity: 'warning', event: true, openedAt: pending?.openedAt ?? at, lastSeenAt: at, resolvedAt: at, seen: 1,
+        detail: String(count + Number(pending?.detail ?? 0)), reported: isDoctorQuiet(now, this.deps.timeZone) ? 'held' : null,
+        reportedAt: null, recoveryReported: false };
+      const cases = retainDoctorCases([...this.#state.cases.filter(item => item !== pending), entry]);
+      await this.#store.save({ ...this.#state, cases });
+      this.#state = { ...this.#state, cases };
+      this.deps.changed();
+    });
   }
 
   testWeChatNow(): Promise<DoctorStatus> {
@@ -317,6 +336,18 @@ export class DoctorService {
     const acknowledged = acknowledgedDoctorKeys(health, wechat);
     let cases = reconcileDoctor(this.#state.cases, findings, now, acknowledged);
     const quiet = isDoctorQuiet(now, this.deps.timeZone);
+    const expiry = cases.find(pendingQqExpiry);
+    if (expiry && !quiet && this.deps.available()) {
+      // Sending this over QQ could create another unknown. Reserve before notifying so a crash cannot replay it.
+      cases = cases.map(entry => entry === expiry ? { ...entry, reported: 'failed', reportedAt: now.toISOString() } : entry);
+      await this.#store.save({ ...this.#state, cases });
+      this.#state = { ...this.#state, cases };
+      let shown = false;
+      try { shown = this.deps.notifyDesktop(`【医生】${describeDoctorCase(expiry)}`); }
+      catch { /* Keep the failed notice in the log and continue checking other services. */ }
+      if (shown) cases = cases.map(entry => same(entry, expiry) ? { ...entry, reported: 'desktop' } : entry);
+      else this.deps.changed();
+    }
     const unreportedRepairs = this.#state.repairs.filter(repair => repair.result !== 'running' && repair.reportedAt === null);
     const dueRepairs = quiet ? [] : unreportedRepairs;
     const covered = (entry: DoctorCase) => unreportedRepairs.some(repair =>

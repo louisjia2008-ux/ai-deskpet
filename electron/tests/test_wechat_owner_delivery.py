@@ -361,7 +361,8 @@ class OwnerDeliveryTest(unittest.TestCase):
             patch.object(moments.ui, 'vm_operation', side_effect=lambda **_: nullcontext()),
             patch.object(moments.ui, 'open_target'),
             patch.object(listener, 'owner_fingerprint', return_value=self.owner['fingerprint']),
-            patch.object(moments.ui, 'run_test', side_effect=lambda *a, before_send, receipt, database_receipt: before_send() and receipt()),
+            patch.object(moments.ui, 'run_test', side_effect=lambda *a, before_send, receipt, database_receipt,
+                         sticker_draft: before_send() and receipt()),
             patch.object(moments.ui, 'run_sticker', side_effect=image),
         ):
             self.assertEqual(moments.send_preview(self.settings, self.root, self.db, preview_request), 'sent')

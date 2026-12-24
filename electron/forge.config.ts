@@ -49,6 +49,8 @@ const config: ForgeConfig = {
     ...(process.env.DESKPET_ELECTRON_ZIP_DIR ? { electronZipDir: process.env.DESKPET_ELECTRON_ZIP_DIR } : {}),
     name: appName,
     executableName: 'deskpet-electron',
+    // The packager adds .icns or .ico by platform. Regenerate with scripts/generate-app-icon.cjs.
+    icon: './resources/icon/deskpet',
     appBundleId: validationCandidate ? 'com.deskpet.companion.electron.validation' : 'com.deskpet.companion.electron',
     extendInfo: { DeskPetArtifactMode: buildMode, NSMicrophoneUsageDescription: '仅在你主动录音时使用麦克风，语音在本机识别。DeskPet uses the microphone only when you record a message. Speech is recognised locally on this Mac.' },
     appCategoryType: 'public.app-category.productivity',
@@ -73,12 +75,14 @@ const config: ForgeConfig = {
     new MakerSquirrel({
       name: 'deskpet_electron',
       setupExe: 'DeskPet-Electron-Setup.exe',
+      setupIcon: './resources/icon/deskpet.ico',
     }),
     new MakerZIP({}, ['darwin']),
     new MakerDeb({
       options: {
         maintainer: 'DeskPet contributors',
         homepage: 'https://github.com/louisjia2008-ux/ai-deskpet',
+        icon: './resources/icon/deskpet.png',
       },
     }),
   ],

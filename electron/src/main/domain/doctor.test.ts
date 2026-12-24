@@ -132,6 +132,47 @@ describe('doctor service', () => {
     expect(doctor.status().alertsToday).toBe(0);
   });
 
+  it('closes unknown delivery and timeout cases without reporting a recovery it cannot verify', async () => {
+    let snapshot = health(item('qq', 'failing', 'qq.uncertain', 1), item('diary', 'failing', 'diary.timeout', 1));
+    const { doctor, sent, shown } = await service({ health: () => snapshot });
+    await doctor.check(); await doctor.check();
+    expect(sent).toHaveLength(1);
+    snapshot = health(item('qq', 'failing', 'qq.offline'), item('diary', 'waiting'));
+    await doctor.check();
+    expect(doctor.status().cases.filter(entry => entry.resolvedAt !== null)).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+    expect(shown).toEqual([]);
+  });
+
+  it('holds expired QQ outcomes overnight and reports the count only once on the desktop after restart', async () => {
+    let now = at('01:00');
+    let snapshot = health(item('qq', 'failing', 'qq.uncertain', 2));
+    const { doctor, sent, shown, path } = await service({ health: () => snapshot, now: () => now });
+    await doctor.check(); await doctor.check();
+    snapshot = health(item('qq', 'ok'));
+    await doctor.recordQqExpiry(1);
+    await doctor.recordQqExpiry(1);
+    await doctor.check();
+    expect(doctor.status().open).toBe(0);
+    expect(shown).toEqual([]);
+    await doctor.shutdown();
+    now = at('08:05');
+    const reopened = new DoctorService({ path, timeZone: TZ, now: () => now, available: () => true, changed: () => undefined,
+      inputs: async () => ({ health: snapshot, wechat: null }), diskFree: async () => null,
+      sendQq: async text => { sent.push(text); return true; }, notifyDesktop: text => { shown.push(text); return true; } });
+    await reopened.initialize();
+    await reopened.check(); await reopened.check();
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatch(/2 条.*仍无法确认.*不会自动重发/u);
+    expect(shown[0]).not.toMatch(/已恢复|已送达|发送失败/u);
+    expect(sent).toEqual([]);
+    expect(reopened.status().open).toBe(0);
+    expect(reopened.status().cases.find(entry => entry.code === 'qq.resolvedUnknown')).toMatchObject({
+      event: true, detail: '2', reported: 'desktop', resolvedAt: at('01:00').toISOString(),
+    });
+    await reopened.shutdown();
+  });
+
   it('reports a shared WeChat intake outage once, suggests checking the login screen, and rearms after recovery', async () => {
     const intake = item('wechat', 'failing', 'wechat.database_unavailable');
     const friend = { ...item('wechat-friend-reply', 'failing', 'wechat.friend_database_unavailable'), ordinal: 1 };

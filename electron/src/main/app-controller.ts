@@ -3,7 +3,6 @@ import { operationUuid } from './domain/operation-uuid';
 import { MinecraftWorldService } from './minecraft/world-service';
 import { captureMinecraftMap, minecraftMapReady } from './minecraft/world-map-snapshot';
 import { readMinecraftDiaryEvents, readMinecraftWorldState } from './minecraft/world-events';
-import { companionDiaryDate } from './domain/companion-journal';
 import { macSystemTimers } from './macos-timer';
 import { LocalMemoryRecall } from './domain/memory-semantic-recall';
 import { MemoryRecallService } from './domain/memory-recall-service';
@@ -1059,7 +1058,7 @@ export class AppController {
         ...(this.#wechatOfficialBrief ? [await this.#wechatOfficialBrief.health()] : []),
         ...(this.#wechatFriendsMoments ? [await this.#wechatFriendsMoments.health()] : []),
         ...(['asr', 'diary'] as const).map(feature => {
-          const status = feature === 'asr' ? { ...this.#speech.status(), enabled: true } : { ...this.#journal.status(),
+          const status = feature === 'asr' ? { ...this.#speech.status(), enabled: true } : { ...this.#journal.status(Date.now(), state.memorySleep.settings.timezone),
             ...(this.#diarySchedulerError ? { errorCode: this.#diarySchedulerError.code, lastFailureAt: this.#diarySchedulerError.at } : {}) };
           return { feature, state: !status.enabled ? 'off' as const : status.errorCode ? 'failing' as const : status.lastSuccessAt ? 'ok' as const : 'waiting' as const,
             lastSuccessAt: status.lastSuccessAt, lastFailureAt: status.lastFailureAt, errorCode: status.errorCode, failures: status.errorCode ? 1 : 0, sinceLaunch: feature === 'asr' };
@@ -1312,6 +1311,8 @@ export class AppController {
       });
       void this.#autoMemory.tick().catch(() => undefined);
       void this.#recent.tick().catch(() => undefined);
+      if (!this.#closing && !this.#profileMaintenance) void this.#qq.expireUnknownDeliveries()
+        .then(count => count ? this.#doctor.recordQqExpiry(count) : undefined).catch(() => undefined);
       void this.#qq.offerPrivateCare().catch(() => undefined);
       void this.#offerCareMoment().catch(error => this.#noteProactiveError(error));
     }, 30_000);
@@ -1516,14 +1517,15 @@ export class AppController {
   async #writeDiary(retry?: DiaryRetry): Promise<DiaryWriteOutcome> {
     const timezone = this.#repository.read('memorySleep').settings.timezone;
     const now = Date.now();
-    const minecraftDate = retry?.date ?? companionDiaryDate(now, timezone);
     const worldPath = this.#minecraftDedicated.getState().worldPath;
     const world = this.#journal.preferences().diaryEnabled ? await readMinecraftWorldState(worldPath) : undefined;
-    const minecraft = world ? await readMinecraftDiaryEvents(worldPath, minecraftDate, timezone, { worldId: world.worldId }) : undefined;
-    if (minecraft?.truncated) throw new Error('minecraft.events.tooLarge');
-    const lastSuccess = this.#journal.status().lastSuccessAt;
+    const lastSuccess = this.#journal.status(now, timezone).lastSuccessAt;
     const result = await this.#journal.tick({ now, timezone,
-      ...(world ? { minecraft: (date: string) => date === minecraftDate ? minecraft?.highlights : undefined } : {}),
+      ...(world ? { minecraft: async (date: string) => {
+        const events = await readMinecraftDiaryEvents(worldPath, date, timezone, { worldId: world.worldId });
+        if (events.truncated) throw new Error('minecraft.events.tooLarge');
+        return events.highlights;
+      } } : {}),
       available: () => !this.#closing && !this.#profileMaintenance && !this.#suspended && !this.#sleep.active && this.#chatRuns.size === 0,
       state: () => this.#repository.snapshot(), suppressed: id => this.#repository.isMemoryRecallSuppressed(id),
       complete: async (material, signal, assertCurrent, date) => {
@@ -1563,7 +1565,7 @@ export class AppController {
     }, retry);
     const day = proactiveDayKey(now, timezone);
     const nightlyCheck = day !== this.#diaryVaultNight && proactiveMinuteOfDay(now, timezone) >= 180;
-    if (nightlyCheck || lastSuccess !== this.#journal.status().lastSuccessAt) {
+    if (nightlyCheck || lastSuccess !== this.#journal.status(now, timezone).lastSuccessAt) {
       if (nightlyCheck) this.#diaryVaultNight = day;
       // The vault owns copy failures. The encrypted diary already has its own durable outcome.
       await this.#syncDiaryVault().catch(() => undefined);

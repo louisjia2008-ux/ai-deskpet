@@ -200,6 +200,7 @@ function sourceStatus(entry: Provenance, state: PersistentState, suppressed: (id
 export class CompanionJournal {
   readonly #store: EncryptedJsonStore<State>;
   #state = initial(); #writes: Promise<unknown> = Promise.resolve(); #running: Promise<DiaryWriteOutcome> | null = null;
+  #retryingTimeout: string | null = null;
   #closed = false; #controller: AbortController | null = null;
   #loadFailed = false;
   constructor(path: string, vault: VaultKeyProvider) { this.#store = new EncryptedJsonStore({ path, vault, schema, defaultValue: initial }); }
@@ -219,7 +220,18 @@ export class CompanionJournal {
       });
     }
   }
-  status() { return { enabled: this.#loadFailed || this.#state.preferences.diaryEnabled, running: this.#running !== null, lastSuccessAt: this.#state.lastSuccessAt, lastFailureAt: this.#state.lastFailureAt, errorCode: this.#state.errorCode }; }
+  status(now = Date.now(), timezone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+    const { preferences, lastSuccessAt, lastFailureAt } = this.#state;
+    let { errorCode } = this.#state;
+    // A different day's success is not a backfill. Keep a timeout through the next
+    // night (including the 03:00 cutoff), then leave it in the manual list only.
+    if (errorCode === 'diary.timeout' || !errorCode) {
+      const oldest = previousDate(dueDate(now, timezone));
+      errorCode = failedDates(this.#state, timezone).some(item => (item.code === 'diary.timeout' || item.date === this.#retryingTimeout)
+        && item.date >= oldest && !unavailableDate(this.#state, item.date)) ? 'diary.timeout' : null;
+    }
+    return { enabled: this.#loadFailed || preferences.diaryEnabled, running: this.#running !== null, lastSuccessAt, lastFailureAt, errorCode };
+  }
   preferences(): CompanionPreferences { return structuredClone(this.#state.preferences); }
   list(): DiaryEntry[] { return structuredClone(this.#state.entries).sort((a, b) => b.date.localeCompare(a.date)); }
   failures(timezone: string): DiaryFailure[] {
@@ -298,12 +310,19 @@ export class CompanionJournal {
   }
 
   async tick(input: { now: number; timezone: string; available(): boolean; state(): PersistentState; suppressed(id: string): boolean;
-    minecraft?(date: string): MinecraftDiaryHighlights | undefined;
+    minecraft?(date: string): MinecraftDiaryHighlights | undefined | Promise<MinecraftDiaryHighlights | undefined>;
     complete(material: string, signal: AbortSignal, assertCurrent: () => void, date: string): Promise<{ text: string; summary: string }> },
     retry?: DiaryRetry): Promise<DiaryWriteOutcome> {
     if (this.#running) return 'busy';
     if (this.#closed || this.#loadFailed || !this.#state.preferences.diaryEnabled || !input.available()) return 'unavailable';
     const due = (input.minecraft ? companionDiaryDate : dueDate)(input.now, input.timezone);
+    // Only an explicitly dated first timeout qualifies. The durable claim below
+    // consumes revision 1 without advancing lastDate. The next tick can write the regular entry.
+    if (!retry && this.#state.entries.length < 366) {
+      const previous = previousDate(due);
+      retry = this.#state.failedDates?.find(item => item.date === previous && item.revision === 1
+        && item.code === 'diary.timeout' && !unavailableDate(this.#state, previous));
+    }
     const date = retry?.date ?? due;
     const canStart = (state: State): boolean => date <= due && !unavailableDate(state, date) && (retry
       ? failedDates(state, input.timezone).some(item => item.date === date && item.revision === retry.revision)
@@ -313,11 +332,12 @@ export class CompanionJournal {
     if (retry && this.#state.entries.length >= 366) return 'full';
     const controller = new AbortController(); this.#controller = controller;
     this.#running = (async (): Promise<DiaryWriteOutcome> => {
+      let highlights: MinecraftDiaryHighlights | undefined;
       const collect = () => {
         const state = input.state();
         const chat = diaryMaterial(state, date, input.timezone, input.suppressed, reference => this.referenceRetained(reference, state, input.suppressed),
           reference => this.referenceCurrent(reference, state, 'remote', input.suppressed));
-        const minecraft = input.minecraft?.(date);
+        const minecraft = highlights;
         // A caller cannot accidentally attach another real day's events to this diary.
         if (minecraft && minecraft.date !== date) throw new Error('diary.contextChanged');
         return { ...chat, ...(minecraft?.highlights.length ? { minecraft: {
@@ -328,6 +348,8 @@ export class CompanionJournal {
       };
       // A late world event may still arrive. Never reserve an empty day or consume a retry.
       if (input.minecraft && !retry) {
+        highlights = await input.minecraft(date);
+        if (controller.signal.aborted || !input.available()) return 'unavailable';
         try {
           const preview = collect();
           if (!preview.sources.length && !preview.minecraft) return 'no-material';
@@ -335,7 +357,10 @@ export class CompanionJournal {
       }
       const claimed = await this.#update(state => {
         if (!state.preferences.diaryEnabled || !canStart(state)) return false;
-        const records = failedDates(state, input.timezone).filter(item => item.date !== date);
+        const failures = failedDates(state, input.timezone);
+        // The in-flight claim replaces the timeout on disk. Keep it visible until this attempt settles.
+        if (retry && failures.some(item => item.date === date && item.code === 'diary.timeout')) this.#retryingTimeout = date;
+        const records = failures.filter(item => item.date !== date);
         // Claim durably before dispatch. A crash leaves one explicit recovery action.
         records.push({ date, revision: (retry?.revision ?? 0) + 1, code: 'diary.interrupted' });
         state.failedDates = records.slice(-366);
@@ -344,6 +369,7 @@ export class CompanionJournal {
       });
       if (!claimed) return 'stale';
       try {
+        if (retry) highlights = await input.minecraft?.(date);
         const material = collect();
         if (!material.sources.length && !material.minecraft) {
           await this.#update(state => {
@@ -399,7 +425,7 @@ export class CompanionJournal {
         });
         return 'failed';
       }
-    })().finally(() => { this.#running = null; this.#controller = null; });
+    })().finally(() => { this.#running = null; this.#controller = null; this.#retryingTimeout = null; });
     return this.#running;
   }
   async shutdown(): Promise<void> { this.#closed = true; this.#controller?.abort(); await this.#running; await this.#writes; }

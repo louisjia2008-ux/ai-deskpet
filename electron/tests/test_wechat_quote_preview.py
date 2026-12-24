@@ -43,17 +43,29 @@ class QuotePreviewTest(unittest.TestCase):
 
     def test_clearing_clicks_the_disc_and_reports_whether_the_preview_is_gone(self):
         path = self.frame()
+        self.enterContext(patch.object(ui, "verify_title", return_value=True))
+        self.enterContext(patch.object(ui, "active_window_id", return_value=123))
         with patch.object(ui, "capture_wechat"), patch.object(ui, "points", side_effect=[[LINE], []]), \
                 patch.object(ui, "click") as click, patch.object(ui.time, "sleep"):
-            self.assertTrue(ui.clear_quote_preview(SETTINGS, path))
+            self.assertTrue(ui.clear_quote_preview(SETTINGS, path, "group", 123))
         click.assert_called_once()
         with patch.object(ui, "capture_wechat"), patch.object(ui, "points", side_effect=[[LINE], [LINE]]), \
                 patch.object(ui, "click"), patch.object(ui.time, "sleep"):
-            self.assertFalse(ui.clear_quote_preview(SETTINGS, path))
+            self.assertFalse(ui.clear_quote_preview(SETTINGS, path, "group", 123))
+
+    def test_changed_window_or_title_keeps_the_quote(self):
+        with (patch.object(ui, "active_window_id", side_effect=[123, 123, 124, 123]),
+              patch.object(ui, "verify_title", side_effect=[True, False]),
+              patch.object(ui, "quote_close_point", return_value=(817, 755)), patch.object(ui, "click") as click):
+            for _ in range(2):
+                self.assertFalse(ui.clear_quote_preview(SETTINGS, Path("/unused"), "group", 123))
+            click.assert_not_called()
 
     def test_discarding_a_staged_draft_never_raises(self):
-        with patch.object(ui, "click"), patch.object(ui, "guest", side_effect=KeyError("window_class")):
-            ui.discard_staged_draft(SETTINGS, Path("/unused"))
+        with (patch.object(ui, "same_send_target", return_value=True),
+              patch.object(ui, "focus_wechat_editor", side_effect=KeyError("window_class")) as clear):
+            ui.discard_staged_draft(SETTINGS, Path("/unused"), "group", 123, pasted=True, quoted=True)
+        clear.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -266,3 +266,103 @@
 @media (prefers-contrast: more) {
   .app-shell, .app-shell .nav-item.active, .app-shell .settings-tabs [role=tab][aria-selected=true] { background-image: none; }
 }
+
+/* ── Tahoe pass (2026-12-23) ───────────────────────────────────────────────
+   The owner found the glass did not feel like Apple's. Apple's rules, applied:
+   1. Glass is the navigation layer only: the sidebar, the composer, segmented
+      controls and toolbar buttons. It is clear rather than milky, richly
+      saturated, and its edge is a hairline lit from above, not a white band.
+   2. Content (cards, settings, empty states) sits on a calm near-white sheet
+      with a hairline and barely any shadow, so text never fights the desktop.
+   3. Buttons are flat capsules in the bow blue: no gloss gradients.
+   4. A selected row is a quiet wash; it does not rise off the page.
+   Every fill still reaches its solid colour at glass 0%, and the media blocks
+   further up still turn everything solid for reduced transparency. */
+.app-shell, .app-shell[data-theme] {
+  --glass-frost: blur(34px) saturate(1.9) brightness(1.03);
+  --pane-fill: color-mix(in srgb, light-dark(#ffffff, #1d2738) calc(max(16%, 100% - var(--glass-level) * 1.1)), transparent);
+  --capsule-fill: color-mix(in srgb, light-dark(#ffffff, #26324a) calc(max(26%, 100% - var(--glass-level) * .95)), transparent);
+  --content-fill: color-mix(in srgb, light-dark(#ffffff, #1b2433) calc(100% - var(--glass-level) * .58), transparent);
+  --hairline-line: light-dark(rgb(15 30 60 / 9%), rgb(255 255 255 / 10%));
+  --content-shadow: 0 0 0 .5px var(--hairline-line), 0 1px 2px light-dark(rgb(15 30 60 / 4%), rgb(0 0 0 / 30%));
+  --nav-shadow: 0 0 0 .5px light-dark(rgb(15 30 60 / 7%), rgb(0 0 0 / 40%)), 0 12px 32px -8px light-dark(rgb(25 60 120 / 22%), rgb(0 0 0 / 55%));
+  --edge: linear-gradient(175deg, light-dark(rgb(255 255 255 / 100%), rgb(230 240 255 / 42%)), light-dark(rgb(255 255 255 / 30%), rgb(230 240 255 / 8%)) 22%, light-dark(rgb(255 255 255 / 10%), rgb(230 240 255 / 4%)) 70%, light-dark(rgb(255 255 255 / 55%), rgb(230 240 255 / 16%)));
+  --glass-glint: radial-gradient(120% 60% at 20% 0%, light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 5%)), transparent 60%);
+  --bow-flat: light-dark(#2d6fd2, #3d86e8);
+  --bow-flat-hover: light-dark(#3a7de0, #4b93f0);
+  --wash: light-dark(rgb(255 255 255 / 66%), rgb(255 255 255 / 12%));
+  --segment-track: light-dark(rgb(110 125 150 / 14%), rgb(255 255 255 / 8%));
+  --segment-thumb: light-dark(#ffffff, rgb(255 255 255 / 18%));
+  --segment-shadow: 0 0 0 .5px light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)), 0 1px 3px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 40%));
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .app-shell, .app-shell[data-theme] { --glass-glint: none; }
+}
+/* Increased contrast keeps the earlier selection fills, which the contrast checks were tuned for. */
+@media (prefers-contrast: more) {
+  .app-shell, .app-shell[data-theme] { --wash: transparent; --segment-thumb: var(--capsule-fill); }
+}
+
+/* 1. Navigation glass. The edge is painted by the ::after hairline only. */
+.app-shell .sidebar { margin: 10px 0 10px 10px; border: 0; border-radius: 22px; background: var(--glass-glint), var(--pane-fill); box-shadow: var(--nav-shadow); }
+.app-shell .composer { border: 0; border-radius: 22px; background: var(--glass-glint), var(--capsule-fill); box-shadow: var(--nav-shadow); }
+.app-shell .composer:focus-within { box-shadow: var(--nav-shadow), 0 0 0 3px light-dark(rgb(45 111 210 / 18%), rgb(61 134 232 / 26%)); }
+.app-shell :is(.sidebar, .composer)::after { inset: 0; padding: 1px; }
+
+/* 2. Content: calm sheets with a hairline. */
+.app-shell :is(.panel, .stat-card, .memory-card, .hero-card, .settings-panel, .chat-work-panel, .prompt-list button, .attention-empty, .media-empty, .extension-empty, .quick-setup-options article, .provider-form .provider-step),
+.app-shell .reply-bubbles .reply-bubble {
+  border: 0; border-radius: 16px; background: var(--content-fill); box-shadow: var(--content-shadow); backdrop-filter: none;
+}
+@media (min-width: 761px) {
+  .app-shell .settings-tabs { border: 0; background: var(--content-fill); box-shadow: var(--content-shadow); }
+}
+.app-shell .prompt-list button:hover:not(:disabled) { background: var(--content-fill); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bow) 45%, transparent), 0 2px 8px light-dark(rgb(25 60 120 / 10%), rgb(0 0 0 / 35%)); }
+
+/* 3. Flat capsules. */
+:where(.app-shell) button:where(:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, .new-chat-button, [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], [aria-pressed], .danger):not(:disabled)) {
+  border-radius: 99px; background: var(--bow-flat); box-shadow: inset 0 .5px 0 rgb(255 255 255 / 28%), 0 1px 2px light-dark(rgb(20 60 140 / 22%), rgb(0 0 0 / 35%));
+}
+:where(.app-shell) button:where(:not(.secondary, .text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .chat-tool-button, .channel-toggle, .conversation-manage-link, .new-chat-button, [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], [aria-pressed], .danger):not(:disabled)):hover { background: var(--bow-flat-hover); }
+.app-shell .new-chat-button { height: 36px; background: var(--bow-flat); box-shadow: inset 0 .5px 0 rgb(255 255 255 / 30%), 0 2px 6px light-dark(rgb(20 60 140 / 22%), rgb(0 0 0 / 35%)); }
+.app-shell .new-chat-button:hover:not(:disabled) { background: var(--bow-flat-hover); }
+.app-shell button.secondary, .app-shell .chat-tool-button:hover:not(:disabled) {
+  background: light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 10%)); box-shadow: 0 0 0 .5px var(--hairline-line), 0 1px 2px light-dark(rgb(15 30 60 / 6%), rgb(0 0 0 / 30%));
+}
+.app-shell button.secondary:hover:not(:disabled) { background: light-dark(#ffffff, rgb(255 255 255 / 16%)); }
+.app-shell :is(.check-row, .switch-row, .plugin-toggle) input[type=checkbox]:checked { background: var(--bow-flat); }
+.glass-setting input[type=range]::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, var(--bow-flat) var(--range-progress, 0%), var(--range-track) var(--range-progress, 0%) 100%); }
+.glass-setting input[type=range]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 .5px rgb(0 0 0 / 10%), 0 2px 5px rgb(0 0 0 / 22%); }
+
+/* 4. Selection is a wash. */
+.app-shell .nav-item.active,
+.app-shell .settings-tabs [role=tab][aria-selected=true],
+.app-shell .attention-filters button[aria-pressed=true]:not(:disabled) {
+  color: var(--strong); background: var(--wash); box-shadow: 0 0 0 .5px light-dark(rgb(15 30 60 / 5%), rgb(255 255 255 / 6%));
+}
+.app-shell .nav-item.active svg, .app-shell .settings-tabs [role=tab][aria-selected=true] { color: var(--bow); }
+.app-shell .settings-tabs [role=tab][aria-selected=true] { color: var(--strong); }
+.app-shell .attention-filters button:not(:disabled) { background: light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 8%)); box-shadow: 0 0 0 .5px var(--hairline-line); }
+
+/* Inputs: a clean well. */
+.app-shell input:not([type=checkbox], [type=range], [type=radio]), .app-shell select { border: 0; border-radius: 10px; background: light-dark(rgb(255 255 255 / 92%), rgb(0 0 0 / 22%)); box-shadow: inset 0 0 0 .5px light-dark(rgb(15 30 60 / 14%), rgb(255 255 255 / 14%)), 0 .5px 1px light-dark(rgb(15 30 60 / 6%), rgb(0 0 0 / 30%)); }
+.app-shell .composer textarea { box-shadow: none; }
+
+/* Your messages: a soft sky bubble, no gloss. */
+.app-shell .message.user .message-body { background: color-mix(in srgb, light-dark(#d9ebff, #23466f) calc(100% - var(--glass-level) * .25), transparent); box-shadow: 0 0 0 .5px light-dark(rgb(45 111 210 / 12%), rgb(255 255 255 / 8%)); }
+
+/* Window fit: settings keep their list beside the page down to 760 px wide, and
+   the chat footer never touches the bottom edge. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .app-shell .settings-layout { grid-template-columns: 176px minmax(0, 1fr); gap: 14px; }
+  .app-shell .settings-tabs { position: sticky; top: 0; display: grid; flex-wrap: nowrap; max-height: calc(100dvh - 140px); overflow-y: auto; padding: 6px; border-radius: 16px; }
+  .app-shell .settings-tab-group { display: grid; gap: 1px; }
+  .app-shell .settings-tab-group + .settings-tab-group { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--hairline); }
+  .app-shell .settings-tabs [role=tab] { height: 30px; padding: 0 7px; border-radius: 8px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app-shell .settings-panel { padding: 18px 20px; }
+}
+@media (max-width: 760px) {
+  .app-shell .settings-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .app-shell .settings-tabs::-webkit-scrollbar { display: none; }
+}
+.app-shell .composer-region { padding-bottom: 12px; }

@@ -259,6 +259,94 @@ it('makes at most one catch-up attempt across concurrent ticks and restart, incl
   expect(f.complete).toHaveBeenCalledOnce(); // missed dates are never replayed as a burst
 });
 
+it('retries a timed-out diary once the next local night without taking the new day’s slot', async () => {
+  const f = await fixture();
+  f.complete.mockRejectedValueOnce(new Error('provider.timeout'));
+  const input = { ...f.input, timezone: 'Asia/Shanghai', now: Date.parse('2026-11-15T03:01:00+08:00') };
+  expect(await f.journal.tick(input)).toBe('failed');
+  const retry = f.journal.failures(input.timezone)[0]!;
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  const next = { ...input, now: Date.parse('2026-11-16T03:00:00+08:00') };
+  expect(await reopened.tick({ ...next, now: next.now - 1 })).toBe('stale');
+  expect(await reopened.tick({ ...next, available: () => false })).toBe('unavailable');
+  expect(f.complete).toHaveBeenCalledOnce();
+  f.state.chatMessages.push({ ...f.message, id: randomUUID(), createdAt: '2026-11-15T03:00:00Z' });
+  f.complete.mockImplementationOnce(async () => {
+    expect(reopened.status(next.now, next.timezone).errorCode).toBe('diary.timeout');
+    return { text: '补写', summary: '补写' };
+  });
+  expect(await Promise.all([reopened.tick(next), reopened.tick(next)])).toEqual(['written', 'busy']);
+  expect(reopened.list().map(entry => entry.date)).toEqual([date]);
+  expect(reopened.status(next.now, next.timezone).errorCode).toBeNull();
+  expect(await reopened.tick(next, retry)).toBe('stale');
+  expect(await reopened.tick(next)).toBe('written');
+  expect(reopened.list().map(entry => entry.date)).toEqual(['2026-11-15', date]);
+  expect(await reopened.tick(next)).toBe('stale');
+  expect(f.complete).toHaveBeenCalledTimes(3);
+});
+
+it('reloads the timed-out Minecraft day at midnight, even with no new events or chats', async () => {
+  const f = await fixture(); f.state.chatMessages = [];
+  f.complete.mockRejectedValueOnce(new Error('diary.timeout'));
+  const minecraft = vi.fn(async (day: string) => day === date ? minecraftHighlights() : undefined);
+  const input = { ...f.input, minecraft, now: Date.parse('2026-11-15T00:01:00Z') };
+  expect(await f.journal.tick(input)).toBe('failed');
+  const next = { ...input, now: Date.parse('2026-11-16T00:00:00Z') };
+  expect(await f.journal.tick(next)).toBe('written');
+  expect(minecraft).toHaveBeenLastCalledWith(date);
+  expect(f.journal.list()[0]).toMatchObject({ date, minecraft: { firstGameDay: 31 } });
+  expect(await f.journal.tick(next)).toBe('no-material');
+  expect(minecraft).toHaveBeenLastCalledWith('2026-11-15');
+  expect(f.complete).toHaveBeenCalledTimes(2);
+});
+
+it('bounds repeat timeouts across restart and ages out the warning while retaining manual recovery', async () => {
+  const f = await fixture();
+  f.complete.mockRejectedValueOnce(new Error('provider.timeout')).mockRejectedValueOnce(new Error('provider.timeout'));
+  expect(await f.journal.tick(f.input)).toBe('failed');
+  const next = { ...f.input, now: f.input.now + 86_400_000 };
+  expect(await f.journal.tick(next)).toBe('failed');
+  const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
+  f.state.chatMessages.push({ ...f.message, id: randomUUID(), createdAt: '2026-11-15T03:00:00Z' });
+  expect(await reopened.tick(next)).toBe('written');
+  expect(await reopened.tick(next)).toBe('stale');
+  const failure = { date, revision: 2, code: 'diary.timeout' };
+  expect(reopened.failures('UTC')).toEqual([failure]);
+  expect(reopened.status(next.now, 'UTC').errorCode).toBe('diary.timeout');
+  const old = { ...next, now: next.now + 86_400_000 };
+  expect(reopened.status(old.now, 'UTC').errorCode).toBeNull();
+  expect(reopened.failures('UTC')).toEqual([failure]);
+  expect(f.complete).toHaveBeenCalledTimes(3);
+  expect(await reopened.tick(old, failure)).toBe('written');
+  expect(reopened.failures('UTC')).toEqual([]);
+});
+
+it('drops a stale timeout from health even if the next night was missed, without replaying the backlog', async () => {
+  const f = await fixture();
+  f.complete.mockRejectedValueOnce(new Error('provider.timeout'));
+  await f.journal.tick(f.input);
+  const later = { ...f.input, now: f.input.now + 3 * 86_400_000 };
+  expect(await f.journal.tick(later)).toBe('no-material');
+  expect(f.journal.status(later.now, 'UTC').errorCode).toBeNull();
+  expect(f.journal.failures('UTC')).toEqual([{ date, revision: 1, code: 'diary.timeout' }]);
+  expect(f.complete).toHaveBeenCalledOnce();
+});
+
+it('rechecks permission before automatic recovery and never replays withdrawn material', async () => {
+  const f = await fixture();
+  f.complete.mockRejectedValueOnce(new Error('provider.timeout'));
+  await f.journal.tick(f.input);
+  const next = { ...f.input, now: f.input.now + 86_400_000 };
+  await f.journal.configure({ ...f.journal.preferences(), diaryEnabled: false });
+  expect(await f.journal.tick(next)).toBe('unavailable');
+  await f.journal.configure({ ...f.journal.preferences(), diaryEnabled: true });
+  f.session.historyPrivacy = 'local-only';
+  expect(await f.journal.tick(next)).toBe('no-material');
+  expect(f.journal.failures('UTC')).toEqual([{ date, revision: 2, code: 'diary.noMaterial' }]);
+  expect(f.journal.status(next.now, 'UTC').errorCode).toBeNull();
+  expect(f.complete).toHaveBeenCalledOnce();
+});
+
 it('recovers only the failed date on an explicit, current request; edits and deletions cannot be replayed', async () => {
   const f = await fixture();
   f.complete.mockRejectedValueOnce(new Error('provider.timeout'));

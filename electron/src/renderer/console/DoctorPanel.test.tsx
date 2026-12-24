@@ -27,6 +27,19 @@ it('shows the diagnosis, database stage and pass rate, invoking only the manual 
   await waitFor(() => expect(button).toBeDisabled());
 });
 
+it('labels unverified outcomes as closed without claiming recovery', async () => {
+  const cases = ['qq.uncertain', 'qq.resolvedUnknown', 'diary.timeout'].map(code => ({
+    key: code, feature: code.split('.')[0]!, code, detail: '1', event: code === 'qq.resolvedUnknown', severity: 'warning' as const,
+    openedAt: at, lastSeenAt: at, resolvedAt: at, seen: 2, reported: 'desktop' as const, reportedAt: at, recoveryReported: false,
+  }));
+  const api: AttentionAPI = { snapshot: vi.fn(), acknowledge: vi.fn(), doctor: async () => ({ ...status(), cases }) };
+  render(<DoctorPanel api={api} locale="zh-CN" />);
+  await screen.findByText('qq.uncertain');
+  expect(screen.getAllByText('已关闭')).toHaveLength(3);
+  expect(screen.queryByText(/已恢复|恢复于/u)).not.toBeInTheDocument();
+  expect(screen.getByText(/1 条.*仍无法确认.*不会自动重发/u)).toBeVisible();
+});
+
 it('shows a Moments failure stage and the retained screenshot as a local path', async () => {
   const path = '/synthetic/listener/moments-failures/20261121T123456123456Z-paste.png';
   const api: AttentionAPI = { snapshot: vi.fn(), acknowledge: vi.fn(), doctor: async () => ({ ...status(),

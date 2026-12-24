@@ -134,3 +134,59 @@ body,
   .setup-card, .speech-bubble { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
   .drag-handle i { opacity: 1; background: CanvasText; }
 }
+
+/* Arrival at launch (about 2.6 s, once per app start): a small gold star falls to where she stands, the light
+   blooms and ripples out with sparks in her colours (sky, pink, gold, white), and she steps out of it with a
+   little spring. Nothing here takes the pointer. Reduced motion skips it for the usual fade. */
+.arrival { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; --arrival-y: 55%; --arrival-sky: #9fd3ff; --arrival-pink: #ffb3cb; --arrival-gold: #ffd27a; }
+.arrival > * { position: absolute; left: 50%; top: var(--arrival-y); }
+.arrival-meteor { width: 0; height: 0; rotate: -57deg; animation: arrival-fall 640ms cubic-bezier(.55, 0, .9, .45) both; }
+.arrival-trail { position: absolute; left: 0; top: -2.5px; width: 230px; height: 5px; border-radius: 99px; transform-origin: 0 50%;
+  background: linear-gradient(90deg, rgb(255 246 214 / 95%), rgb(255 210 122 / 55%) 25%, rgb(159 211 255 / 25%) 60%, transparent);
+  filter: drop-shadow(0 0 6px rgb(255 214 140 / 80%)); animation: arrival-trail 640ms ease-out both; }
+.arrival-star { position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; fill: var(--arrival-gold);
+  filter: drop-shadow(0 0 6px #fff4cf) drop-shadow(0 0 14px rgb(255 200 110 / 90%)); animation: arrival-spin 640ms linear both; }
+.arrival-bloom { width: 260px; height: 260px; margin: -130px 0 0 -130px; border-radius: 50%; opacity: 0;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 95%), rgb(214 237 255 / 75%) 34%, rgb(159 211 255 / 38%) 58%, rgb(255 179 203 / 16%) 78%, transparent);
+  animation: arrival-bloom 760ms 600ms cubic-bezier(.2, .8, .3, 1) both; }
+.arrival-ring { width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%; opacity: 0;
+  border: 2px solid rgb(255 255 255 / 90%); box-shadow: 0 0 14px rgb(159 211 255 / 85%), inset 0 0 12px rgb(159 211 255 / 60%);
+  animation: arrival-ring 900ms 620ms cubic-bezier(.15, .7, .3, 1) both; }
+.arrival-ring-late { border-color: rgb(255 214 230 / 80%); box-shadow: 0 0 12px rgb(255 179 203 / 70%); animation-delay: 780ms; animation-duration: 1000ms; }
+.arrival-spark { width: var(--size); height: var(--size); margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2); border-radius: 50%; opacity: 0;
+  background: var(--tone); box-shadow: 0 0 8px var(--tone); animation: arrival-spark 1050ms calc(620ms + var(--delay)) cubic-bezier(.12, .75, .3, 1) both; }
+.arrival-spark.is-star { border-radius: 0; box-shadow: none; filter: drop-shadow(0 0 4px var(--tone));
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); }
+.tone-sky { --tone: var(--arrival-sky); } .tone-pink { --tone: var(--arrival-pink); } .tone-gold { --tone: var(--arrival-gold); } .tone-white { --tone: #fff; }
+.arrival-twinkle { width: var(--size); height: var(--size); margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2); translate: var(--x) var(--y); opacity: 0; background: #fff;
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); filter: drop-shadow(0 0 5px var(--arrival-sky));
+  animation: arrival-twinkle 900ms var(--delay) ease-in-out both; }
+.live2d-canvas.is-arriving { transform-origin: 50% var(--arrival-y, 60%); animation: companion-arrive 1000ms 640ms cubic-bezier(.2, .9, .25, 1.12) both; }
+
+@keyframes arrival-fall {
+  from { translate: 190px -320px; opacity: 0; }
+  12% { opacity: 1; }
+  92% { opacity: 1; }
+  to { translate: 0 0; opacity: 0; }
+}
+@keyframes arrival-trail { from { scale: .2 1; } 70% { scale: 1 1; } to { scale: .35 1; opacity: .2; } }
+@keyframes arrival-spin { to { rotate: 200deg; scale: 1.25; } }
+@keyframes arrival-bloom { from { opacity: 0; scale: .08; } 22% { opacity: 1; } to { opacity: 0; scale: 1.6; } }
+@keyframes arrival-ring { from { opacity: 0; scale: .15; } 12% { opacity: 1; } to { opacity: 0; scale: 2.5; } }
+@keyframes arrival-spark {
+  from { opacity: 0; translate: 0 0; scale: .3; rotate: 0deg; }
+  14% { opacity: 1; scale: 1.1; }
+  70% { opacity: .9; }
+  to { opacity: 0; translate: var(--dx) var(--dy); scale: .35; rotate: var(--turn); }
+}
+@keyframes arrival-twinkle { from { opacity: 0; scale: 0; rotate: 0deg; } 45% { opacity: 1; scale: 1; } to { opacity: 0; scale: .2; rotate: 90deg; } }
+@keyframes companion-arrive {
+  from { opacity: 0; scale: .82; filter: blur(14px) brightness(2.2) saturate(.6); }
+  55% { opacity: 1; scale: 1.035; filter: blur(0) brightness(1.25) saturate(1); }
+  80% { scale: .995; filter: none; }
+  to { opacity: 1; scale: 1; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrival { display: none; }
+  .live2d-canvas.is-arriving { animation: none; }
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { AttentionAPI } from '../../shared/attention';
-import { DOCTOR_REPAIR_ACTIONS, DOCTOR_SELF_TEST_STAGES, DOCTOR_SELF_TEST_STAGE_LABELS, describeDoctorCase, type DoctorCase, type DoctorStatus } from '../../shared/doctor';
+import { DOCTOR_REPAIR_ACTIONS, DOCTOR_SELF_TEST_STAGES, DOCTOR_SELF_TEST_STAGE_LABELS, closesWithoutRecovery, describeDoctorCase, type DoctorCase, type DoctorStatus } from '../../shared/doctor';
 import { wechatSendDiagnostics } from '../../shared/wechat-send-diagnostics';
 import './attention-center.css';
 import { ModelBindingIssues } from './ModelBindingIssues';
@@ -17,7 +17,7 @@ const copy = {
     enabled: 'Doctor on', check: 'Check now', loading: 'Loading…', readFailed: 'Could not read the doctor. Try again.',
     lastCheck: 'Last check: ', never: 'not yet', open: (n: number) => n ? `${n} open` : 'Nothing open', alerts: (n: number, limit: number) => `QQ reports today: ${n}/${limit}`,
     empty: 'No problems recorded yet.', openState: 'Open', resolved: 'Recovered', since: 'Noticed ', until: ' · recovered ',
-    acknowledged: 'Acknowledged', acknowledgedAt: ' · acknowledged ',
+    acknowledged: 'Acknowledged', acknowledgedAt: ' · acknowledged ', closed: 'Closed', closedAt: ' · closed ',
     reported: { qq: 'Told you on QQ', desktop: 'Desktop notification', held: 'Held for the morning', failed: 'Could not tell you' } satisfies Record<NonNullable<DoctorCase['reported']>, string>,
     waiting: 'Waiting for the next check before reporting',
   },
@@ -30,7 +30,7 @@ const copy = {
     enabled: '医生开启', check: '立即检查', loading: '正在读取…', readFailed: '读取医生状态失败，请重试。',
     lastCheck: '上次检查：', never: '还没有', open: (n: number) => n ? `${n} 个问题未恢复` : '没有未恢复的问题', alerts: (n: number, limit: number) => `今天 QQ 已报告 ${n}/${limit} 次`,
     empty: '还没有记录到问题。', openState: '未恢复', resolved: '已恢复', since: '发现于 ', until: ' · 恢复于 ',
-    acknowledged: '已知道', acknowledgedAt: ' · 确认于 ',
+    acknowledged: '已知道', acknowledgedAt: ' · 确认于 ', closed: '已关闭', closedAt: ' · 关闭于 ',
     reported: { qq: '已在 QQ 告诉你', desktop: '已发桌面通知', held: '深夜记录，早上汇总', failed: '没能通知到你' } satisfies Record<NonNullable<DoctorCase['reported']>, string>,
     waiting: '等下一次检查确认后再报告',
   },
@@ -58,18 +58,25 @@ export const DoctorPanel = ({ api, locale }: { api: AttentionAPI; locale: string
   const latest = status?.selfTests.at(-1), providerTest = status?.providerTests.at(-1);
   const outage = status?.appOutage;
   const epoch = (at: number) => time(new Date(at * 1000).toISOString());
-  const card = (entry: DoctorCase): JSX.Element => <article key={`${entry.key}@${entry.openedAt}`} className="attention-card" data-state={entry.resolvedAt ? 'ok' : 'failing'}>
-    <div className="attention-card-heading"><span className={`status-pill ${entry.acknowledged ? '' : entry.resolvedAt ? 'succeeded' : 'failed'}`}>{entry.acknowledged ? text.acknowledged : entry.resolvedAt ? text.resolved : text.openState}</span></div>
-    <p>{describeDoctorCase(entry)}</p>
-    {status?.runbooks[entry.code] && <details><summary>{lang === 'zh-CN' ? '常见原因与建议' : 'Possible causes and next steps'}</summary>
-      <ul>{status.runbooks[entry.code]!.causes.map(cause => <li key={cause}>{cause}</li>)}</ul>
-      <ul>{status.runbooks[entry.code]!.actions.map(action => <li key={action}>{action}</li>)}</ul>
-    </details>}
-    <p className="attention-note">{text.since}{time(entry.openedAt)}{entry.resolvedAt && <>{entry.acknowledged ? text.acknowledgedAt : text.until}{time(entry.resolvedAt)}</>}
-      {!entry.acknowledged && <> · {entry.reported ? text.reported[entry.reported] : text.waiting}</>} · <code>{entry.code}</code></p>
-    {entry.feature !== 'wechat-moments' && entry.detail && (DOCTOR_SELF_TEST_STAGES as readonly string[]).includes(entry.detail) && <p className="attention-note">
-      {lang === 'zh-CN' ? '阶段：' : 'Stage: '}{lang === 'zh-CN' ? DOCTOR_SELF_TEST_STAGE_LABELS[entry.detail as typeof DOCTOR_SELF_TEST_STAGES[number]] : entry.detail}</p>}
-  </article>;
+  const card = (entry: DoctorCase): JSX.Element => {
+    const closed = entry.resolvedAt !== null && closesWithoutRecovery(entry.code);
+    const label = entry.acknowledged ? text.acknowledged : closed ? text.closed : entry.resolvedAt ? text.resolved : text.openState;
+    const until = entry.acknowledged ? text.acknowledgedAt : closed ? text.closedAt : text.until;
+    const waiting = !entry.reported || entry.reported === 'held';
+    const showReport = !entry.acknowledged && (!closed || entry.event || !waiting);
+    return <article key={`${entry.key}@${entry.openedAt}`} className="attention-card" data-state={entry.resolvedAt ? 'ok' : 'failing'}>
+      <div className="attention-card-heading"><span className={`status-pill ${entry.acknowledged || closed ? '' : entry.resolvedAt ? 'succeeded' : 'failed'}`}>{label}</span></div>
+      <p>{describeDoctorCase(entry)}</p>
+      {status?.runbooks[entry.code] && <details><summary>{lang === 'zh-CN' ? '常见原因与建议' : 'Possible causes and next steps'}</summary>
+        <ul>{status.runbooks[entry.code]!.causes.map(cause => <li key={cause}>{cause}</li>)}</ul>
+        <ul>{status.runbooks[entry.code]!.actions.map(action => <li key={action}>{action}</li>)}</ul>
+      </details>}
+      <p className="attention-note">{text.since}{time(entry.openedAt)}{entry.resolvedAt && <>{until}{time(entry.resolvedAt)}</>}
+        {showReport && <> · {entry.reported ? text.reported[entry.reported] : text.waiting}</>} · <code>{entry.code}</code></p>
+      {entry.feature !== 'wechat-moments' && entry.detail && (DOCTOR_SELF_TEST_STAGES as readonly string[]).includes(entry.detail) && <p className="attention-note">
+        {lang === 'zh-CN' ? '阶段：' : 'Stage: '}{lang === 'zh-CN' ? DOCTOR_SELF_TEST_STAGE_LABELS[entry.detail as typeof DOCTOR_SELF_TEST_STAGES[number]] : entry.detail}</p>}
+    </article>;
+  };
   return <section className="attention-center health-panel doctor-panel">
     <header className="page-header"><div><h1>{text.title}</h1><p>{text.intro}</p></div>
       <button type="button" disabled={busy || !status?.enabled} onClick={() => void run(() => api.checkDoctor!())}>{text.check}</button></header>

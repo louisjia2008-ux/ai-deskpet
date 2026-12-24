@@ -201,7 +201,8 @@ export function applyQqReminder(
         .map((item) => {
           const label = Array.from(reminderLabel(item));
           const short = label.length > 16 ? label.slice(0, 16).join('') + '…' : label.join('');
-          const status = item.errorCode === 'qq.reminderExpired' ? '过期未发' : labels[item.status];
+          const status = item.errorCode === 'qq.resolvedUnknown' ? labels.unknown
+            : item.errorCode === 'qq.reminderExpired' ? '过期未发' : labels[item.status];
           return (
             item.id.slice(0, 8) +
             ' · ' +
@@ -226,9 +227,9 @@ export function applyQqReminder(
       matches.map(item => listTime(item.reminderDueAt!, now) + '　/cancel-reminder ' + item.id.slice(0, 8)).join('\n'));
     const item = matches[0]!;
     if (item.status === 'sent') return acknowledge('刚才那条已经发过啦。');
-    if (item.status === 'discarded') return acknowledge('那条已经不在待发提醒里了。');
-    if (item.status === 'unknown' || item.status === 'sending')
+    if (item.status === 'unknown' || item.status === 'sending' || item.errorCode === 'qq.resolvedUnknown')
       return acknowledge('那条已经交给 QQ 了，可能已经发出。');
+    if (item.status === 'discarded') return acknowledge('那条已经不在待发提醒里了。');
     item.status = 'discarded';
     item.errorCode = 'qq.reminderCancelled';
     for (const receipt of state.outbox) {

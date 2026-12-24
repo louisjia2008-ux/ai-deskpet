@@ -1,5 +1,5 @@
 import type { HealthItem, HealthSnapshot } from '../../shared/attention';
-import { DOCTOR_FEATURES, describeDoctorCase, doctorClock, safeDoctorCode, safeDoctorDetail, safeDoctorFeature, type DoctorCase } from '../../shared/doctor';
+import { DOCTOR_FEATURES, closesWithoutRecovery, describeDoctorCase, doctorClock, safeDoctorCode, safeDoctorDetail, safeDoctorFeature, type DoctorCase } from '../../shared/doctor';
 import type { WeChatChannelState } from '../../shared/wechat-channel';
 import { doctorStaticAdvice, groupDoctorProblems } from './doctor-runbook';
 
@@ -100,6 +100,10 @@ export const reconcileDoctor = (cases: readonly DoctorCase[], findings: readonly
   });
   for (const finding of current.values()) next.push({ ...finding, openedAt: at, lastSeenAt: at, resolvedAt: null, seen: 1,
     reported: null, reportedAt: null, recoveryReported: false });
+  return retainDoctorCases(next);
+};
+
+export const retainDoctorCases = (next: DoctorCase[]): DoctorCase[] => {
   // Keep every open case and the newest closed ones.
   const closed = next.filter(entry => entry.resolvedAt !== null).sort((a, b) => b.openedAt.localeCompare(a.openedAt));
   const keep = new Set(closed.slice(0, Math.max(0, MAX_CASES - next.filter(entry => entry.resolvedAt === null).length)));
@@ -133,9 +137,10 @@ export const planDoctorReport = (cases: readonly DoctorCase[], quiet: boolean): 
     const urgent = fresh.filter(urgentDisk);
     return { problems: urgent, recovered: [], held: fresh.filter(entry => !urgent.includes(entry)), digest: false };
   }
-  const held = cases.filter(entry => entry.reported === 'held' && !entry.acknowledged);
+  const held = cases.filter(entry => entry.reported === 'held' && !entry.acknowledged
+    && (entry.resolvedAt === null || !closesWithoutRecovery(entry.code)));
   return { problems: rootCauseContext([...held, ...fresh], cases), held: [], digest: held.length > 0,
-    recovered: cases.filter(entry => entry.resolvedAt !== null && !entry.event && !entry.recoveryReported && !entry.acknowledged
+    recovered: cases.filter(entry => entry.resolvedAt !== null && !entry.event && !closesWithoutRecovery(entry.code) && !entry.recoveryReported && !entry.acknowledged
       && (entry.reported === 'qq' || entry.reported === 'desktop')) };
 };
 
