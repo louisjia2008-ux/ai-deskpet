@@ -417,7 +417,9 @@ describe('Live2D overlay lifecycle', () => {
   });
 
   it('opens a box to type in, sends it to her and shows the answer in place while it is coming', async () => {
-    const api = install(); render(<OverlayApp />); await ready();
+    const api = install();
+    Object.assign(api, { speech: { status: vi.fn(async () => ({ enabled: true, mode: 'hold', autoSend: false })), cancel: vi.fn(async () => undefined), transcribe: vi.fn(), onChanged: () => vi.fn() } });
+    render(<OverlayApp />); await ready();
     expect(screen.queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Talk to her' }));
     expect(api.character.setComposer).toHaveBeenCalledWith(true);
@@ -448,7 +450,10 @@ describe('Live2D overlay lifecycle', () => {
     expect(screen.getByRole('status')).toHaveClass('is-settled');
     // One microphone is enough: the box has it while it is open.
     expect(document.querySelectorAll('.microphone-button')).toHaveLength(1);
-    fireEvent.change(box, { target: { value: '' } });
+    act(() => composer(false));
+    expect(screen.getByRole('status').querySelectorAll('.microphone-button')).toHaveLength(1);
+    act(() => composer(true));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
   });
 
   it('gives the words back when an answer fails, and puts away only an empty box', async () => {
