@@ -145,7 +145,12 @@ export const OverlayApp = (): JSX.Element => {
       pendingReaction.current = reaction;
       drainReaction();
     });
-    const stopComposer = window.deskpet.character.onComposer(setComposing);
+    const stopComposer = window.deskpet.character.onComposer(open => {
+      setComposing(open);
+      // Handing the keyboard back leaves the first control, her drag bar, focused with a ring around it.
+      const active = document.activeElement;
+      if (!open && active instanceof window.HTMLElement) active.blur();
+    });
     const stopTalk = window.deskpet.character.onTalk(next => {
       if (next === null) setSettledRevision(latestState.current?.bubbleRevision ?? null);
       setTalk(next);
@@ -338,7 +343,7 @@ export const OverlayApp = (): JSX.Element => {
         if (delta !== undefined) { event.preventDefault(); moveWindow(window.screenX + delta[0], window.screenY + delta[1]); }
       }}><i /></button>
       {talk !== null ? <TalkBubble zh={locale === 'zh-CN'} talk={talk} model={modelLoaded ? modelBox : null} />
-        : state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} settled={settledRevision !== null && settledRevision === state.bubbleRevision} onDismiss={releaseBubble} />}
+        : state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} settled={settledRevision !== null && settledRevision === state.bubbleRevision} typing={composing} onDismiss={releaseBubble} />}
       <canvas key={modelKey ?? 'empty'} ref={canvas} onPointerDown={beginModelDrag} data-hops={hops} onAnimationEnd={() => setHops(0)} className={`${ready ? 'live2d-canvas visible' : 'live2d-canvas'}${hops > 0 ? ' is-hopping' : ''}${arriving ? ' is-arriving' : ''}`} style={arriving && modelBox ? { transformOrigin: `50% ${Math.round(modelBox.top + modelBox.height * 0.46)}px` } : undefined} aria-label={state?.modelName ?? t('nav.companion')} />
       {composing ? <Composer zh={locale === 'zh-CN'} busy={talk !== null} onClose={closeComposer} />
         : ready && !loadError ? <button type="button" className="talk-button" onClick={() => void window.deskpet.character.setComposer(true)}><ChatCircle size={15} weight="fill" aria-hidden="true" />{locale === 'zh-CN' ? '说句话' : 'Talk to her'}</button> : null}

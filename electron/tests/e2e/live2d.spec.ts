@@ -61,6 +61,11 @@ test('loads real Kitty assets, repeats its motion, scales without reload and res
     await consolePage.evaluate(async () => { await window.deskpet.character.importCore(); await window.deskpet.character.importModel(); });
     await ready();
     await consolePage.locator('nav').getByRole('button', { name: /Chat|聊天/, exact: true }).click();
+    // The live preview is docked beside the chat only in a wide window; a narrow one keeps it closed.
+    await expect.poll(async () => {
+      await application!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('/main_window/'))?.setContentSize(1180, 780));
+      return consolePage.evaluate(() => window.innerWidth);
+    }).toBe(1180);
     await expect(consolePage.locator('.character-stage')).toHaveAttribute('data-preview-state', 'live');
     await expect(consolePage.getByRole('img', { name: /Live2D$/ })).toBeVisible();
     const firstFrame = await consolePage.locator('.live-preview-image').getAttribute('src');

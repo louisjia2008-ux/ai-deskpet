@@ -20,7 +20,9 @@ export const bubblePlacement = (box: ModelBox | null | undefined): { above: bool
 // Drafts survive a replaced or closed bubble in this overlay. Never write a transcript to disk until sent.
 const voiceDrafts = new Map<string, string>();
 
-export const SpeechBubble = ({ zh = false, text, revision, expiresAt, closeLabel, sessionId, replyLabel, model, settled = false, onDismiss }: {
+export const SpeechBubble = ({ zh = false, text, revision, expiresAt, closeLabel, sessionId, replyLabel, model, settled = false, typing = false, onDismiss }: {
+  /** The box at her feet is open and has its own microphone. */
+  typing?: boolean;
   /** The words were already on screen while she was saying them, so the bubble does not enter again. */
   settled?: boolean; zh?: boolean; text: string; revision: number; expiresAt: string | null | undefined; closeLabel: string; sessionId?: string | null | undefined; replyLabel?: string; model?: ModelBox | null; onDismiss(): void;
 }): JSX.Element | null => {
@@ -117,14 +119,14 @@ export const SpeechBubble = ({ zh = false, text, revision, expiresAt, closeLabel
     onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); extend(); } }}>
     <div className="speech-bubble-text">{text}</div>
     <div className="bubble-voice-actions">
-      <MicrophoneButton zh={zh} disabled={sending || leaving} onBusyChange={setRecording} onResult={(text, autoSend) => {
+      {typing && !recording && !draft ? null : <MicrophoneButton zh={zh} disabled={sending || leaving} onBusyChange={setRecording} onResult={(text, autoSend) => {
         if (!text.trim()) return;
         setError('');
         const previous = voiceDrafts.get(draftKey) ?? '';
         const next = previous.trim() ? `${previous}\n${text}` : text;
         setTranscript(next);
         if (!previous.trim() && autoSend) void send(next);
-      }} />
+      }} />}
     {sessionId && <button type="button" className="speech-bubble-reply" disabled={opening} onClick={() => {
       setOpening(true);
       void window.deskpet.chat.openSession(sessionId).then(() => dismiss()).catch(() => setOpening(false));

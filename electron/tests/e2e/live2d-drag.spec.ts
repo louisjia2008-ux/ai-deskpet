@@ -166,6 +166,8 @@ test('opaque Live2D body pointer drag moves the native overlay and restores posi
     await expect(f.overlay().locator('main')).toHaveAttribute('data-load-state', 'ready');
     await expect.poll(async () => (await f.state()).pendingImportId).toBeNull();
     await f.overlay().evaluate(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))));
+    // Her arrival fades her in; there is nothing to grab until it is over.
+    await expect(f.overlay().locator('.arrival')).toHaveCount(0);
     const rendered = await f.overlay().screenshot({ omitBackground: true, scale: 'css' });
     const point = await f.overlay().evaluate(async (png): Promise<Point> => {
       const image = new window.Image(); image.src = `data:image/png;base64,${png}`; await image.decode();

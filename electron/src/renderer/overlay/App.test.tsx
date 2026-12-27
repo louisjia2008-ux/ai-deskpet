@@ -446,6 +446,8 @@ describe('Live2D overlay lifecycle', () => {
     await act(async () => { answered?.('replied'); });
     expect(screen.getByRole('status')).toHaveTextContent('很好呀');
     expect(screen.getByRole('status')).toHaveClass('is-settled');
+    // One microphone is enough: the box has it while it is open.
+    expect(document.querySelectorAll('.microphone-button')).toHaveLength(1);
     fireEvent.change(box, { target: { value: '' } });
   });
 
