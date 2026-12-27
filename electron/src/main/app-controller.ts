@@ -163,6 +163,7 @@ import type { MinecraftModelReason } from './minecraft/offline-model-budget';
 import { isMinecraftCancelCommand, minecraftCancellationSummary, minecraftGameInstruction, minecraftGameReplyLines } from './minecraft/companion-commands';
 import { decodeMinecraftTask, minecraftNativeTaskParameters, registerMinecraftCompanionTools } from './tools/minecraft-companion-tools';
 import { CharacterService } from './character-service';
+import { DesktopTalk } from './desktop-talk';
 import { OverlayPositionCoordinator } from './overlay-position';
 import { ChatService, DomainRepository, MemoryService, RelationshipService, TaskService } from './domain';
 import { prepareChatContext } from './domain/chat-context';
@@ -410,6 +411,8 @@ export class AppController {
   #speechInputSender: number | null = null;
   #overlayVoiceSessionId: string | null = null;
   #bubbleReply: { runId: string; message?: ChatMessage } | null = null;
+  #talk: DesktopTalk | null = null;
+  #composerOpen = false;
   #speechInputTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #repository: DomainRepository;
   readonly #chatWork: ChatWorkService;
@@ -652,7 +655,7 @@ export class AppController {
     this.#chatInteractions = new ChatInteractionService(this.#chat, this.#permissions, [...PERMISSION_DESCRIPTORS,
       { capabilityId: 'mcp.publicRead', titleCode: 'permission.mcpPublicRead', detailCode: 'permission.mcpPublicRead.detail', risk: 'medium' },
       { capabilityId: 'mcp.connector', titleCode: 'permission.mcpConnector', detailCode: 'permission.mcpConnector.detail', risk: 'high' }],
-      (event) => { this.windows.send('console', 'chat:event', event); this.#announceMinecraftApproval(event); });
+      (event) => { this.windows.send('console', 'chat:event', event); this.#talk?.observe(event); this.#announceMinecraftApproval(event); });
     this.#utility = new ProviderUtilityClient();
     this.#usage = new UsageLedger(this.#repository, Date.now, (providerId, model, endpoint) => {
       const provider = this.#repository.snapshot().providers.find(item => item.id === providerId);
@@ -1419,7 +1422,21 @@ export class AppController {
 
   #registerHotkey(accelerator: string): void {
     globalShortcut.unregisterAll();
-    this.#hotkeyRegistered = globalShortcut.register(accelerator, () => this.windows.showConsole());
+    this.#hotkeyRegistered = globalShortcut.register(accelerator, () => { void this.#toggleComposer(); });
+  }
+
+  /** The shortcut opens a place to type to her where she stands. While she is not on screen it opens the console. */
+  async #toggleComposer(): Promise<void> {
+    const overlay = this.windows.overlayWindow(), character = await this.#character.getState().catch(() => null);
+    if (!overlay?.isVisible() || character?.coreState !== 'ready' || character.modelState !== 'ready') { this.windows.showConsole(); return; }
+    this.#setComposer(!this.#composerOpen || !overlay.isFocused());
+  }
+
+  #setComposer(open: boolean): void {
+    if (open && !this.windows.focusOverlay()) return;
+    this.#composerOpen = open;
+    if (!open) this.windows.releaseOverlay();
+    this.windows.send('overlay', 'character:composer', open);
   }
 
   #emitApp(): void { this.windows.broadcast('app:changed', this.#appState()); }
@@ -2850,6 +2867,9 @@ export class AppController {
     });
     this.#ipc.register('character:set-expression', consoleOnly, async ({ expression }) => { await this.#character.setExpression(expression); await this.#emitCharacter(); });
     this.#ipc.register('character:reply-to-bubble', ['overlay'], ({ revision, content }) => this.#replyToBubble(revision, content));
+    this.#ipc.register('character:say', ['overlay'], ({ content }) => this.#sayOnDesktop(content));
+    this.#ipc.register('character:stop-talking', ['overlay'], () => { if (this.#talk && this.#bubbleReply) this.#cancelChatRun(this.#bubbleReply.runId); });
+    this.#ipc.register('character:set-composer', ['overlay'], ({ open }) => { this.#setComposer(open); });
     this.#ipc.register('character:set-bubble', both, async ({ text }) => { this.#character.setBubble(text); await this.#emitCharacter(); });
     // Local only: a tap never calls a model, so it is free and works offline.
     this.#ipc.register('character:tap', ['overlay'], async () => {
@@ -3068,7 +3088,7 @@ export class AppController {
       if (this.#closing) throw new Error('chat.interrupted');
       this.#chatInteractions.resolveApproval(input);
     });
-    this.#ipc.register('chat:cancel', consoleOnly, ({ runId }) => { this.#chatCron.cancelRun(runId); this.#chatInteractions.cancel(runId); this.#agent.cancel(runId); });
+    this.#ipc.register('chat:cancel', consoleOnly, ({ runId }) => { this.#cancelChatRun(runId); });
     this.#ipc.register('chat:forget-memory', consoleOnly, async ({ messageId, memoryId }) => {
       if (this.#closing) throw new Error('memory.forgetFailed');
       const message = this.#repository.snapshot().chatMessages.find((item) => item.id === messageId);
@@ -4521,6 +4541,8 @@ export class AppController {
     }
   }
 
+  #cancelChatRun(runId: string): void { this.#chatCron.cancelRun(runId); this.#chatInteractions.cancel(runId); this.#agent.cancel(runId); }
+
   #emitFinishedChat(runId: string, message: ChatMessage): void {
     if (this.#bubbleReply?.runId === runId && message.role === 'assistant') this.#bubbleReply.message = message;
     this.windows.send('console', 'chat:event', { type: 'finished', runId, message } satisfies ChatEvent);
@@ -4533,14 +4555,7 @@ export class AppController {
     const reply: { runId: string; message?: ChatMessage } = { runId: randomUUID() };
     this.#bubbleReply = reply;
     try {
-      let sessionId = target;
-      if (!sessionId) {
-        const prior = this.#repository.snapshot().chatSessions.find(item => item.id === this.#overlayVoiceSessionId
-          && !item.archivedAt && !item.deletedAt && !item.channelBindingId && !item.analysisSource);
-        sessionId = prior?.id ?? (await this.#changeChatSessions(this.#chat.createSession(
-          this.#resolvedLocale() === 'zh-CN' ? '桌面语音' : 'Desktop voice', 'normal'))).id;
-        this.#overlayVoiceSessionId = sessionId;
-      }
+      const sessionId = target || await this.#overlaySession('桌面语音', 'Desktop voice');
       if (this.#character.bubbleTarget(revision) !== target) throw new Error('chat.sessionUnavailable');
       await this.#startOwnerDesktopChat(sessionId, content, undefined, undefined, reply.runId);
       await this.#chatRuns.get(reply.runId)?.catch(() => undefined);
@@ -4551,6 +4566,34 @@ export class AppController {
       }
       return 'replied';
     } finally { this.#bubbleReply = null; }
+  }
+
+  /** The conversation the owner is already having with her on the desktop, by voice or by typing. */
+  async #overlaySession(zh: string, en: string): Promise<string> {
+    const prior = this.#repository.read('chatSessions').find(item => item.id === this.#overlayVoiceSessionId
+      && !item.archivedAt && !item.deletedAt && !item.channelBindingId && !item.analysisSource);
+    return this.#overlayVoiceSessionId = prior?.id
+      ?? (await this.#changeChatSessions(this.#chat.createSession(this.#resolvedLocale() === 'zh-CN' ? zh : en, 'normal'))).id;
+  }
+
+  /** Typed on the desktop: it answers the line she is showing, or carries on their desktop conversation. */
+  async #sayOnDesktop(content: string): Promise<'replied' | 'stopped' | 'failed'> {
+    if (this.#bubbleReply) throw new Error('chat.turnBusy');
+    const reply: { runId: string; message?: ChatMessage } = { runId: randomUUID() };
+    this.#bubbleReply = reply;
+    try {
+      const shown = (await this.#character.getState()).bubbleSessionId;
+      const sessionId = shown && this.#chat.listSessions().some(item => item.id === shown) ? shown : await this.#overlaySession('桌面对话', 'Desktop chat');
+      this.#talk = new DesktopTalk(reply.runId, sessionId, talk => this.windows.send('overlay', 'character:talk', talk));
+      await this.#startOwnerDesktopChat(sessionId, content, undefined, undefined, reply.runId);
+      await this.#chatRuns.get(reply.runId)?.catch(() => undefined);
+      const text = reply.message?.content.trim();
+      if (text && reply.message?.status !== 'failed') {
+        this.#character.setBubble(reply.message!.content, new Date(), sessionId);
+        await this.#emitCharacter();
+      }
+      return reply.message?.status === 'cancelled' ? 'stopped' : text && reply.message?.status === 'complete' ? 'replied' : 'failed';
+    } finally { this.#bubbleReply = null; this.#talk?.end(); this.#talk = null; }
   }
 
   async #startOwnerDesktopChat(sessionId: string, content: string, providerId?: string, model?: string, runId: string = randomUUID()): Promise<{ runId: string }> {
@@ -4992,14 +5035,18 @@ export class AppController {
       if (key === lastProgress) return;
       lastProgress = key;
       this.#chatInteractions.progress(runId, value);
-      this.windows.send('console', 'chat:event', { type: 'progress', runId, messageId: assistant.id, progress: value } satisfies ChatEvent);
+      const event = { type: 'progress', runId, messageId: assistant.id, progress: value } satisfies ChatEvent;
+      this.windows.send('console', 'chat:event', event);
+      this.#talk?.observe(event);
     };
     const appendText = (text: string) => {
       this.#assertReaChat(runId);
       if (text.length > 0) progress({ phase: 'responding' });
       writer.append(text);
       reactions.append(text);
-      this.windows.send('console', 'chat:event', { type: 'delta', runId, messageId: assistant.id, text } satisfies ChatEvent);
+      const event = { type: 'delta', runId, messageId: assistant.id, text } satisfies ChatEvent;
+      this.windows.send('console', 'chat:event', event);
+      this.#talk?.observe(event);
     };
     let toolRound = 0;
     let usedModel = false;

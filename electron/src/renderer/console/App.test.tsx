@@ -80,7 +80,7 @@ const api = (locale: ResolvedLocale): DeskPetApi => ({
   character: {
     modelLoadFailed: vi.fn(), tap: vi.fn(),
     getState: vi.fn(async () => character), getPreview: vi.fn(async () => null), onPointer: () => () => undefined, onReaction: () => () => undefined, importCore: vi.fn(), importModel: vi.fn(), cancelImport: vi.fn(), acknowledgeModelLoaded: vi.fn(),
-    setScale: vi.fn(), setPosition: vi.fn(), playAction: vi.fn(), setExpression: vi.fn(), setBubble: vi.fn(), replyToBubble: vi.fn(), dismissBubble: vi.fn(), setInteractive: vi.fn(), onChanged: on, onImportProgress: on,
+    setScale: vi.fn(), setPosition: vi.fn(), playAction: vi.fn(), setExpression: vi.fn(), setBubble: vi.fn(), replyToBubble: vi.fn(), say: vi.fn(), stopTalking: vi.fn(), setComposer: vi.fn(), onComposer: () => () => undefined, onTalk: () => () => undefined, dismissBubble: vi.fn(), setInteractive: vi.fn(), onChanged: on, onImportProgress: on,
     getVoice: vi.fn(async () => ({ enabled: false, runtimeDir: null, state: 'off' as const, problem: 'folder' as const })), setVoiceEnabled: vi.fn(), chooseVoiceFolder: vi.fn(), testVoice: vi.fn(), stopVoice: vi.fn(), onVoice: () => () => undefined,
   },
   chat: {

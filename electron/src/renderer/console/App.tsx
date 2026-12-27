@@ -1282,7 +1282,7 @@ const GeneralSettings = ({ snapshot, t, refresh }: { snapshot: Snapshot; t: Tran
       <option value="system">{t('settings.system')}</option><option value="light">{t('settings.light')}</option><option value="dark">{t('settings.dark')}</option>
     </select></div>
   <GlassSetting percent={snapshot.app.glassTransparency} t={t} />
-  <div className="setting-row"><label htmlFor="hotkey">{t('settings.hotkey')}</label><div className="setting-control">
+  <div className="setting-row"><div className="setting-label"><label htmlFor="hotkey">{t('settings.hotkey')}</label><small>{t('settings.hotkeyDetail')}</small></div><div className="setting-control">
     <HotkeyRecorder value={snapshot.app.hotkey} zh={snapshot.app.resolvedLocale === 'zh-CN'} onChange={async (next) => { await window.deskpet.app.setHotkey(next); await refresh(); }} />
     <span className={`status-pill ${snapshot.app.hotkeyRegistered ? 'succeeded' : 'failed'}`}>{snapshot.app.hotkeyRegistered ? t('capability.state.available') : t('capability.state.unavailable')}</span>
   </div></div>

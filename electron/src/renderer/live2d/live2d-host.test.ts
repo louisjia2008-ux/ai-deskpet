@@ -4,7 +4,7 @@ const fixture = vi.hoisted(() => ({
   apps: [] as Array<{
     stage: { addChild: ReturnType<typeof vi.fn> };
     renderer: { width: number; height: number; resolution: number; render: ReturnType<typeof vi.fn>; plugins: { extract: { pixels: ReturnType<typeof vi.fn> } } };
-    ticker: { add: ReturnType<typeof vi.fn>; deltaMS: number };
+    ticker: { add: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; deltaMS: number };
     resize: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>;
   }>,
   from: vi.fn(),
@@ -16,7 +16,7 @@ vi.mock('pixi.js', () => ({
   Application: class {
     stage = { addChild: vi.fn() };
     renderer = { width: 420, height: 620, resolution: 1, render: vi.fn(), plugins: { extract: { pixels: vi.fn(() => new Uint8Array([0, 0, 0, 255])) } } };
-    ticker = { add: vi.fn(), deltaMS: 16 };
+    ticker = { add: vi.fn(), update: vi.fn(), deltaMS: 16 };
     resize = vi.fn();
     destroy = vi.fn();
     constructor() { fixture.apps.push(this); }
@@ -279,5 +279,50 @@ describe('Live2D host', () => {
     expect(model.internalModel.settings.url).toBe('deskpet://managed/models/model/avatar.model3.json');
     expect(() => host.setSourceUrl('https://example.com/avatar.model3.json')).toThrow('validated managed');
     await host.destroy();
+  });
+
+  it('draws an idle companion 30 times a second on a fast display, 60 while she is touched, and nothing after release', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    try {
+      // A 120 Hz display: every request is answered at the next 8.33 ms refresh.
+      let handle = 0; const waiting = new Map<number, number>();
+      vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => {
+        const id = ++handle, now = window.performance.now(), refresh = (Math.floor(now / (1000 / 120)) + 1) * (1000 / 120);
+        waiting.set(id, window.setTimeout(() => { waiting.delete(id); draw(refresh); }, refresh - now) as unknown as number);
+        return id;
+      });
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(waiting.get(id)));
+      fixture.from.mockResolvedValue(modelFixture());
+      const host = new Live2DHost(canvasFixture()); await host.load(core, source);
+      const { ticker } = fixture.apps[0]!;
+      const frames = async (ms: number): Promise<number> => { ticker.update.mockClear(); await vi.advanceTimersByTimeAsync(ms); return ticker.update.mock.calls.length; };
+      const calm = await frames(2_000);
+      expect(calm).toBeGreaterThanOrEqual(56); expect(calm).toBeLessThanOrEqual(61);
+      host.touch('head', 100);
+      const lively = await frames(1_000);
+      expect(lively).toBeGreaterThanOrEqual(56); expect(lively).toBeLessThanOrEqual(61);
+      await host.destroy();
+      expect(await frames(1_000)).toBe(0);
+    } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
+  });
+
+  it('answers a hover question from the frame just drawn, without drawing her again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    try {
+      fixture.from.mockResolvedValue(modelFixture());
+      const host = new Live2DHost(canvasFixture()); await host.load(core, source);
+      const { renderer } = fixture.apps[0]!; const stale = vi.fn(), report = vi.fn();
+      host.probe({ x: 110, y: 220 }, stale);
+      host.probe({ x: 111, y: 220 }, report);
+      expect(report).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(report).toHaveBeenCalledExactlyOnceWith(true); expect(stale).not.toHaveBeenCalled();
+      expect(renderer.render).not.toHaveBeenCalled(); expect(renderer.plugins.extract.pixels).toHaveBeenCalledOnce();
+      // Outside the view there is nothing to wait for; a withdrawn question is never answered.
+      host.probe({ x: -500, y: 0 }, report); expect(report).toHaveBeenLastCalledWith(false);
+      host.probe({ x: 110, y: 220 }, stale); host.probe(null);
+      await vi.advanceTimersByTimeAsync(100); expect(stale).not.toHaveBeenCalled();
+      await host.destroy();
+    } finally { vi.useRealTimers(); }
   });
 });

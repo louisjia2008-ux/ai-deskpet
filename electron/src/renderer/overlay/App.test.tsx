@@ -1,15 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CharacterReaction, CharacterState, CompanionPointer, DeskPetApi } from '../../shared';
+import type { CharacterReaction, CharacterState, CompanionPointer, CompanionTalk, DeskPetApi } from '../../shared';
 
 const fixture = vi.hoisted(() => ({
-  hosts: [] as Array<{ touchRegion: ReturnType<typeof vi.fn>; touch: ReturnType<typeof vi.fn>; load: ReturnType<typeof vi.fn>; setScale: ReturnType<typeof vi.fn>; setSourceUrl: ReturnType<typeof vi.fn>; playSemanticAction: ReturnType<typeof vi.fn>; setExpression: ReturnType<typeof vi.fn>; fit: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; containsPoint: ReturnType<typeof vi.fn>; followPointer: ReturnType<typeof vi.fn>; react: ReturnType<typeof vi.fn>; clearReaction: ReturnType<typeof vi.fn>; capturePreview: ReturnType<typeof vi.fn> }>,
+  hosts: [] as Array<{ touchRegion: ReturnType<typeof vi.fn>; touch: ReturnType<typeof vi.fn>; load: ReturnType<typeof vi.fn>; setScale: ReturnType<typeof vi.fn>; setSourceUrl: ReturnType<typeof vi.fn>; playSemanticAction: ReturnType<typeof vi.fn>; setExpression: ReturnType<typeof vi.fn>; fit: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; containsPoint: ReturnType<typeof vi.fn>; probe: ReturnType<typeof vi.fn>; followPointer: ReturnType<typeof vi.fn>; react: ReturnType<typeof vi.fn>; clearReaction: ReturnType<typeof vi.fn>; capturePreview: ReturnType<typeof vi.fn> }>,
   load: vi.fn(async (): Promise<void> => undefined),
 }));
 vi.mock('../live2d', () => ({ Live2DHost: class {
   load = fixture.load; touchRegion = vi.fn(() => 'body'); touch = vi.fn();
   setScale = vi.fn(); setSourceUrl = vi.fn(); fit = vi.fn(); destroy = vi.fn(async () => undefined);
-  playSemanticAction = vi.fn(async () => true); setExpression = vi.fn(async () => true); containsPoint = vi.fn(() => false);
+  playSemanticAction = vi.fn(async () => true); setExpression = vi.fn(async () => true); containsPoint = vi.fn<(x: number, y: number) => boolean>(() => false);
+  probe = vi.fn((point: { x: number; y: number } | null, report?: (inside: boolean) => void) => { if (point) report?.(this.containsPoint(point.x, point.y)); });
   followPointer = vi.fn(); react = vi.fn(async () => true); clearReaction = vi.fn(); setVoice = vi.fn(); capturePreview = vi.fn(() => 'data:image/png;base64,model-only');
   constructor() { fixture.hosts.push(this); }
 } }));
@@ -23,6 +24,8 @@ const character: CharacterState = {
 let emit: (state: CharacterState) => void;
 let pointer: (point: CompanionPointer) => void;
 let reaction: (value: CharacterReaction) => void;
+let composer: (open: boolean) => void;
+let talk: (value: CompanionTalk | null) => void;
 const install = (initial = character) => {
   const api = {
     app: { getState: vi.fn(async () => ({ resolvedLocale: 'en' })), onChanged: () => () => undefined, showConsole: vi.fn() },
@@ -32,6 +35,10 @@ const install = (initial = character) => {
       onPointer: (listener: typeof pointer) => { pointer = listener; return vi.fn(); },
       onReaction: (listener: typeof reaction) => { reaction = listener; return vi.fn(); },
       onVoice: () => vi.fn(),
+      onComposer: (listener: typeof composer) => { composer = listener; return vi.fn(); },
+      onTalk: (listener: typeof talk) => { talk = listener; return vi.fn(); },
+      setComposer: vi.fn(async () => undefined), stopTalking: vi.fn(async () => undefined),
+      say: vi.fn<(content: string) => Promise<'replied' | 'stopped' | 'failed'>>(async () => 'replied'),
       acknowledgeModelLoaded: vi.fn(async () => character), setInteractive: vi.fn(async () => undefined),
       modelLoadFailed: vi.fn(async () => { emit(character); return character; }),
       setPosition: vi.fn(async () => character), dismissBubble: vi.fn(async () => character),
@@ -407,5 +414,69 @@ describe('Live2D overlay lifecycle', () => {
     fireEvent.mouseMove(canvas, { clientX: 100, clientY: 200 });
     fireEvent.mouseMove(canvas, { clientX: 5, clientY: 5 });
     expect(api.character.setInteractive.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('opens a box to type in, sends it to her and shows the answer in place while it is coming', async () => {
+    const api = install(); render(<OverlayApp />); await ready();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Talk to her' }));
+    expect(api.character.setComposer).toHaveBeenCalledWith(true);
+    act(() => composer(true));
+    const box = screen.getByRole('textbox');
+    expect(box).toHaveFocus();
+    let answered: ((value: 'replied') => void) | undefined;
+    api.character.say.mockReturnValueOnce(new Promise(resolve => { answered = resolve; }));
+    fireEvent.change(box, { target: { value: '  今天怎么样  ' } });
+    // The Enter that picks characters in an input method is not a send.
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    expect(api.character.say).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(api.character.say).toHaveBeenCalledExactlyOnceWith('今天怎么样');
+    expect(box).toHaveValue('');
+    act(() => talk({ sessionId: 's', stage: 'thinking', text: '' }));
+    expect(screen.getByLabelText('She is thinking')).toBeInTheDocument();
+    // The next line can be written while she answers, but not sent over her.
+    fireEvent.change(box, { target: { value: '下一句' } }); fireEvent.keyDown(box, { key: 'Enter' });
+    expect(api.character.say).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(api.character.stopTalking).toHaveBeenCalledOnce();
+    act(() => talk({ sessionId: 's', stage: 'answering', text: '很好' }));
+    expect(screen.getByRole('status')).toHaveTextContent('很好');
+    act(() => { emit({ ...character, bubble: '很好呀', bubbleRevision: 4, bubbleSessionId: 's' }); talk(null); });
+    await act(async () => { answered?.('replied'); });
+    expect(screen.getByRole('status')).toHaveTextContent('很好呀');
+    expect(screen.getByRole('status')).toHaveClass('is-settled');
+    fireEvent.change(box, { target: { value: '' } });
+  });
+
+  it('gives the words back when an answer fails, and puts away only an empty box', async () => {
+    const api = install(); render(<OverlayApp />); await ready();
+    act(() => composer(true));
+    const box = screen.getByRole('textbox');
+    api.character.say.mockResolvedValueOnce('failed');
+    fireEvent.change(box, { target: { value: '在吗' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    expect(box).toHaveValue('在吗');
+    expect(screen.getByRole('alert')).toHaveTextContent('Your words are still here');
+    fireEvent.blur(window);
+    expect(api.character.setComposer).not.toHaveBeenCalled();
+    // What was typed is still there the next time it opens.
+    act(() => composer(false)); act(() => composer(true));
+    expect(screen.getByRole('textbox')).toHaveValue('在吗');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+    fireEvent.blur(window);
+    expect(api.character.setComposer).toHaveBeenCalledExactlyOnceWith(false);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(api.character.setComposer).toHaveBeenCalledTimes(2);
+  });
+
+  it('says when a step is waiting for permission and leads to it', async () => {
+    const api = install(); const openSession = vi.fn(async () => undefined);
+    Object.assign(api, { chat: { openSession } });
+    render(<OverlayApp />); await ready();
+    act(() => talk({ sessionId: 'here', stage: 'approval', text: '' }));
+    expect(screen.getByRole('status')).toHaveTextContent('needs your permission');
+    fireEvent.click(screen.getByRole('button', { name: 'Take a look' }));
+    expect(openSession).toHaveBeenCalledWith('here');
   });
 });

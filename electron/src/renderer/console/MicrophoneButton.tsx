@@ -17,7 +17,7 @@ export function pcm16(chunks: readonly Float32Array[], rate: number): string {
   return window.btoa(binary);
 }
 
-export const MicrophoneButton = ({ zh, disabled, onResult, onBusyChange }: { zh: boolean; disabled: boolean; onBusyChange?(busy: boolean): void; onResult(text: string, autoSend: boolean): void }): JSX.Element | null => {
+export const MicrophoneButton = ({ zh, disabled, compact = false, onResult, onBusyChange }: { zh: boolean; disabled: boolean; compact?: boolean; onBusyChange?(busy: boolean): void; onResult(text: string, autoSend: boolean): void }): JSX.Element | null => {
   const api = window.deskpet.speech;
   const [settings, setSettings] = useState<SpeechInputSettings>({ mode: 'hold', autoSend: false });
   const [state, setState] = useState('idle'), [error, setError] = useState('');
@@ -91,7 +91,7 @@ export const MicrophoneButton = ({ zh, disabled, onResult, onBusyChange }: { zh:
   };
   if (!api) return null;
   const label = state === 'recording' ? (zh ? '结束录音（最长60秒）' : 'Finish recording (60s max)') : state === 'recognising' ? (zh ? '本地识别中…' : 'Transcribing locally…') : settings.mode === 'hold' ? (zh ? '按住说话' : 'Hold to talk') : (zh ? '说话' : 'Talk');
-  return <span className="microphone-control"><button type="button" className={state === 'recording' ? 'microphone-button recording' : 'secondary microphone-button'} disabled={disabled || state === 'recognising'} aria-label={label} aria-pressed={state === 'recording'}
+  return <span className="microphone-control"><button type="button" className={state === 'recording' ? 'microphone-button recording' : 'secondary microphone-button'} disabled={disabled || state === 'recognising'} aria-label={label} title={compact ? label : undefined} aria-pressed={state === 'recording'}
     onPointerDown={e => {
       if (e.button !== 0 || !e.isPrimary || settings.mode !== 'hold' || busy.current) return;
       pressed.current = { id: e.pointerId, bounds: e.currentTarget.getBoundingClientRect() };
@@ -111,7 +111,7 @@ export const MicrophoneButton = ({ zh, disabled, onResult, onBusyChange }: { zh:
     }}
     onClick={() => { if (settings.mode === 'toggle') { if (busy.current) void stop(); else void start(); } }}
     onKeyDown={e => { if (e.key === 'Escape' && busy.current) { e.preventDefault(); discard(); return; } if (settings.mode === 'hold' && [' ', 'Enter'].includes(e.key) && !e.repeat) { e.preventDefault(); void start(); } }}
-    onKeyUp={e => { if (settings.mode === 'hold' && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); void stop(); } }}><Microphone size={15} weight={state === 'recording' ? 'fill' : 'regular'} />{label}</button>
+    onKeyUp={e => { if (settings.mode === 'hold' && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); void stop(); } }}><Microphone size={15} weight={state === 'recording' ? 'fill' : 'regular'} />{compact ? null : label}</button>
     {(state === 'recording' || state === 'recognising') && <button type="button" className="secondary" onClick={discard}>
       {state === 'recording' ? (zh ? '取消录音' : 'Cancel recording') : (zh ? '取消识别' : 'Cancel transcription')}</button>}
     {error && <span role="alert">{error}</span>}</span>;

@@ -13,6 +13,13 @@ export interface CompanionPointer {
   y: number;
 }
 
+/** Her answer to something typed on the desktop, while it is still coming. */
+export interface CompanionTalk {
+  sessionId: string;
+  stage: 'thinking' | 'working' | 'approval' | 'answering';
+  text: string;
+}
+
 // Local presentation hints, independent of the chat provider and its tool support.
 export const reactionHint = (text: string): CharacterMood | null => {
   if (/难过|伤心|难受|沮丧|心疼|失落|委屈|孤单|哭|\b(?:sad|sorry|upset|lonely)\b/i.test(text)) return 'sad';

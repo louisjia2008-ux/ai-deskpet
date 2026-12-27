@@ -56,6 +56,23 @@ describe('authoritative Electron memory commit recovery', () => {
     await reopened.transaction(() => undefined);
     expect(save).not.toHaveBeenCalled();
   });
+  it('keeps a snapshot at its own moment even when a collection is first read after later commits', async () => {
+    const f = await fixture(); await f.turn('before');
+    const early = f.repo.snapshot(), count = early.chatMessages.length;
+    const late = f.repo.snapshot();
+    await f.turn('after');
+    expect(late.chatMessages).toHaveLength(count);
+    expect(f.repo.snapshot().chatMessages).toHaveLength(count + 2);
+    // What a caller changes stays in its copy, is what it reads back, and never reaches the authority.
+    early.chatMessages[0]!.content = 'changed'; early.chatSessions = [];
+    expect(early.chatMessages[0]!.content).toBe('changed');
+    expect(early.chatMessages).toBe(early.chatMessages);
+    expect(structuredClone(early)).toMatchObject({ chatSessions: [] });
+    expect(Object.keys(early)).toEqual(Object.keys(f.repo.snapshot()));
+    expect({ ...f.repo.snapshot() }).toEqual(structuredClone(f.repo.snapshot()));
+    expect(f.repo.snapshot().chatMessages[0]!.content).toBe('before');
+    expect(f.repo.snapshot().chatSessions).toHaveLength(1);
+  });
   it('does not write no-op transactions, including serialized contenders, and isolates narrow reads', async () => {
     const f = await fixture();
     const bytes = await readFile(f.path);

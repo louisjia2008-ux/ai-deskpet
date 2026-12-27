@@ -135,6 +135,39 @@ body,
   .drag-handle i { opacity: 1; background: CanvasText; }
 }
 
+/* Her answer grows in place while she is saying it, and stays where it is when it is done. */
+.speech-bubble.is-settled { animation: none; }
+.speech-bubble.is-talking { padding-right: 15px; }
+.talk-dots { display: inline-flex; gap: 5px; padding: 4px 2px; }
+.talk-dots i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: motion-wait var(--motion-loop) ease-in-out infinite; }
+.talk-dots i:nth-child(2) { animation-delay: 160ms; } .talk-dots i:nth-child(3) { animation-delay: 320ms; }
+
+/* A place to type to her, at her feet. The button that opens it shows only while the pointer is on her, like the drag bar. */
+.desk-composer, .talk-button { position: absolute; z-index: 5; left: 50%; bottom: 12px; box-sizing: border-box; color: var(--sky-text); border: 1px solid transparent;
+  background: linear-gradient(var(--sky-fill), var(--sky-fill)) padding-box, var(--sky-edge) border-box; backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--sky-rim), 0 8px 22px light-dark(rgb(30 80 150 / 18%), rgb(0 0 0 / 40%)); font: inherit; font-size: 13px; -webkit-app-region: no-drag; }
+.desk-composer { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4px 6px; width: min(340px, calc(100% - 32px)); padding: 6px 6px 6px 15px; border-radius: 22px; translate: -50% 0;
+  animation: composer-in var(--motion-enter) var(--motion-ease-out) backwards; }
+@keyframes composer-in { from { opacity: 0; translate: -50% var(--motion-distance-content); } }
+.desk-composer textarea { box-sizing: border-box; width: 100%; max-height: 112px; margin: 0; padding: 6px 0; border: 0; outline: 0; resize: none; field-sizing: content; color: inherit; background: transparent; font: inherit; line-height: 1.5; user-select: text; }
+.desk-composer textarea::placeholder { color: var(--sky-sub); opacity: 1; }
+.desk-composer:focus-within { box-shadow: var(--sky-rim), 0 0 0 2px light-dark(rgb(37 99 184 / 45%), rgb(120 180 255 / 55%)), 0 8px 22px light-dark(rgb(30 80 150 / 18%), rgb(0 0 0 / 40%)); }
+.desk-composer-actions, .desk-composer .microphone-control { display: flex; align-items: center; gap: 4px; }
+.desk-composer-actions button { display: inline-grid; place-items: center; min-width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 99px; color: inherit; background: transparent; font: inherit; cursor: pointer; touch-action: none; transition: background-color var(--motion-fast), scale var(--motion-press); }
+.desk-composer-actions button:not(:disabled):active { scale: .94; }
+.desk-composer-actions .microphone-button:hover { background: light-dark(rgb(37 99 184 / 10%), rgb(160 200 255 / 14%)); }
+.desk-composer-actions .microphone-button.recording { color: #fff; background: #c8405a; }
+.desk-composer-actions .microphone-button + .secondary { padding: 0 10px; background: light-dark(rgb(37 99 184 / 10%), rgb(160 200 255 / 14%)); }
+.desk-composer-actions .desk-composer-send { color: #fff; background: linear-gradient(180deg, light-dark(#4b8fdb, #4a90dc), light-dark(#2563b8, #2f6fc0)); }
+.desk-composer-actions .desk-composer-send:disabled { color: var(--sky-sub); background: light-dark(rgb(37 99 184 / 10%), rgb(160 200 255 / 14%)); cursor: default; }
+.desk-composer > p, .desk-composer [role=alert] { grid-column: 1 / -1; margin: 0 9px 5px 0; color: light-dark(#9a2c40, #ffb9c3); font-size: 12px; }
+.desk-composer > p button { padding: 0; border: 0; color: inherit; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
+.desk-composer button:focus-visible, .talk-button:focus-visible { outline: 2px solid light-dark(#2563b8, #9cc8ff); outline-offset: 2px; }
+.talk-button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 99px; cursor: pointer; translate: -50% var(--motion-distance-near); opacity: 0; pointer-events: none;
+  transition: opacity var(--motion-change) var(--motion-ease-out), translate var(--motion-change) var(--motion-ease-out); }
+.overlay-root.is-near:not(.is-dragging) .talk-button, .talk-button:focus-visible { opacity: 1; translate: -50% 0; pointer-events: auto; }
+@media (forced-colors: active) { .desk-composer, .talk-button { background: Canvas; color: CanvasText; border-color: CanvasText; } }
+
 /* Arrival at launch (about 2.6 s, once per app start): a small gold star falls to where she stands, the light
    blooms and ripples out with sparks in her colours (sky, pink, gold, white), and she steps out of it with a
    little spring. Nothing here takes the pointer. Reduced motion skips it for the usual fade. */

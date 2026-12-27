@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX, MouseEvent, PointerEvent } from 'react';
 
-import type { AppState, CharacterReaction, CharacterState, CompanionPointer } from '../../shared';
+import { ChatCircle } from '@phosphor-icons/react';
+import type { AppState, CharacterReaction, CharacterState, CompanionPointer, CompanionTalk } from '../../shared';
 import { DEFAULT_GLASS_TRANSPARENCY, messages } from '../../shared';
 import { glassStyle } from '../glass';
 import { Live2DHost } from '../live2d';
 import type { ModelBox } from '../live2d';
 import { Arrival, ARRIVAL_MS } from './Arrival';
+import { Composer } from './Composer';
 import { SpeechBubble } from './SpeechBubble';
+import { TalkBubble } from './TalkBubble';
 import { VoicePlayer } from './voice-player';
 
 const MOVE_KEYS: Record<string, readonly [number, number]> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
@@ -42,6 +45,10 @@ export const OverlayApp = (): JSX.Element => {
   const [playedActions, setPlayedActions] = useState(0);
   const [dragging, setDragging] = useState(false);
   // She arrives with a little show once per app start, the first time her model is on screen.
+  const [composing, setComposing] = useState(false);
+  const [talk, setTalk] = useState<CompanionTalk | null>(null);
+  // The bubble that followed what she was just saying.
+  const [settledRevision, setSettledRevision] = useState<number | null>(null);
   const arrivalPlayed = useRef(false);
   const [arriving, setArriving] = useState(false);
   const coreUrl = state?.coreUrl ?? null;
@@ -71,12 +78,15 @@ export const OverlayApp = (): JSX.Element => {
     return !!capture && capture.element.isConnected && capture.element.hasPointerCapture(capture.pointerId);
   };
   const updateInteraction = useCallback((x: number, y: number): void => {
+    // A question about an earlier point must not answer for this one.
+    host.current?.probe(null);
     if (drag.current !== null || isCapturingControl()) { setInteractive(true); return; }
     const element = document.elementFromPoint(x, y);
-    const control = element !== null && element.closest('.drag-handle, .setup-card, .speech-bubble') !== null;
+    const control = element !== null && element.closest('.drag-handle, .setup-card, .speech-bubble, .desk-composer, .talk-button') !== null;
     const character = latestState.current;
     const modelVisible = loaded.current && character?.coreState === 'ready' && (character.modelState === 'ready' || character.modelState === 'loading');
-    setInteractive(control || (modelVisible && (host.current?.containsPoint(x, y) ?? false)));
+    if (control || !modelVisible) { setInteractive(control); return; }
+    host.current?.probe({ x, y }, inside => { if (drag.current === null && !isCapturingControl()) setInteractive(inside); });
   }, [setInteractive]);
 
   useEffect(() => finishDrag, [finishDrag, coreUrl, modelKey]);
@@ -135,6 +145,11 @@ export const OverlayApp = (): JSX.Element => {
       pendingReaction.current = reaction;
       drainReaction();
     });
+    const stopComposer = window.deskpet.character.onComposer(setComposing);
+    const stopTalk = window.deskpet.character.onTalk(next => {
+      if (next === null) setSettledRevision(latestState.current?.bubbleRevision ?? null);
+      setTalk(next);
+    });
     const idle = window.setInterval(() => {
       // Unprompted moods are decoration; reduced motion keeps her still until something real happens.
       if (!loaded.current || document.hidden || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true || Math.random() < 0.5) return;
@@ -144,7 +159,7 @@ export const OverlayApp = (): JSX.Element => {
     const player = new VoicePlayer();
     voice.current = player;
     const stopVoice = window.deskpet.character.onVoice((chunk) => player.receive(chunk));
-    return () => { initialApp = initialCharacter = false; stopCharacter(); stopApp(); stopPointer(); stopReaction(); stopVoice(); player.dispose(); voice.current = null; window.clearInterval(idle); };
+    return () => { initialApp = initialCharacter = false; stopCharacter(); stopApp(); stopPointer(); stopReaction(); stopComposer(); stopTalk(); stopVoice(); player.dispose(); voice.current = null; window.clearInterval(idle); };
   }, [receiveState, drainReaction, updateInteraction]);
 
   useEffect(() => {
@@ -209,6 +224,7 @@ export const OverlayApp = (): JSX.Element => {
     if (loaded.current && state?.expression !== undefined) void host.current?.setExpression(state.expression).catch(() => false);
   }, [state?.expression]);
 
+  const closeComposer = useCallback((): void => { void window.deskpet.character.setComposer(false); }, []);
   const releaseBubble = useCallback(() => { if (drag.current === null) setInteractive(false); }, [setInteractive]);
   const moveWindow = (x: number, y: number): void => {
     pendingPosition.current = { x, y };
@@ -269,6 +285,7 @@ export const OverlayApp = (): JSX.Element => {
     // Electron forwards mousemove while the native window ignores mouse input.
     if (event.type === 'mouseleave') {
       stroke.current = null;
+      host.current?.probe(null);
       setInteractive(false);
       return;
     }
@@ -320,8 +337,11 @@ export const OverlayApp = (): JSX.Element => {
         const delta = MOVE_KEYS[event.key];
         if (delta !== undefined) { event.preventDefault(); moveWindow(window.screenX + delta[0], window.screenY + delta[1]); }
       }}><i /></button>
-      {state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} onDismiss={releaseBubble} />}
+      {talk !== null ? <TalkBubble zh={locale === 'zh-CN'} talk={talk} model={modelLoaded ? modelBox : null} />
+        : state?.bubble === null || state?.bubble === undefined ? null : <SpeechBubble key={state.bubbleRevision ?? state.bubble} text={state.bubble} revision={state.bubbleRevision ?? 0} expiresAt={state.bubbleExpiresAt} zh={locale === 'zh-CN'} closeLabel={t('companion.closeBubble')} sessionId={state.bubbleSessionId} replyLabel={t('proactive.reply')} model={modelLoaded ? modelBox : null} settled={settledRevision !== null && settledRevision === state.bubbleRevision} onDismiss={releaseBubble} />}
       <canvas key={modelKey ?? 'empty'} ref={canvas} onPointerDown={beginModelDrag} data-hops={hops} onAnimationEnd={() => setHops(0)} className={`${ready ? 'live2d-canvas visible' : 'live2d-canvas'}${hops > 0 ? ' is-hopping' : ''}${arriving ? ' is-arriving' : ''}`} style={arriving && modelBox ? { transformOrigin: `50% ${Math.round(modelBox.top + modelBox.height * 0.46)}px` } : undefined} aria-label={state?.modelName ?? t('nav.companion')} />
+      {composing ? <Composer zh={locale === 'zh-CN'} busy={talk !== null} onClose={closeComposer} />
+        : ready && !loadError ? <button type="button" className="talk-button" onClick={() => void window.deskpet.character.setComposer(true)}><ChatCircle size={15} weight="fill" aria-hidden="true" />{locale === 'zh-CN' ? '说句话' : 'Talk to her'}</button> : null}
       {arriving ? <Arrival box={modelBox} /> : null}
       {state !== null && (!ready || loadError) ? <button type="button" className="setup-card" onClick={() => void window.deskpet.app.showConsole()}><span aria-hidden="true">✦</span><strong>{loadError ? t('setup.overlayLoadFailed') : t('setup.notSet')}</strong><small>{t('setup.openSettings')}</small></button> : null}
     </main>

@@ -144,6 +144,21 @@ export class WindowManager {
     if (process.platform !== 'linux') this.#overlay?.setIgnoreMouseEvents(!interactive, { forward: !interactive });
   }
 
+  /** Typing to her needs the keyboard. On macOS she is a panel, so the app the owner was using stays in front. */
+  focusOverlay(): boolean {
+    const overlay = this.#overlay;
+    if (overlay === null || overlay.isDestroyed() || !overlay.isVisible()) return false;
+    overlay.focus();
+    overlay.webContents.focus();
+    return true;
+  }
+
+  /** Hands the keyboard back. Nothing to do when the owner already clicked somewhere else. */
+  releaseOverlay(): void {
+    const overlay = this.#overlay;
+    if (overlay !== null && !overlay.isDestroyed() && overlay.isFocused()) overlay.blur();
+  }
+
   moveOverlayTo(x: number, y: number): CharacterState['position'] {
     const overlay = this.#overlay;
     if (overlay === null || overlay.isDestroyed()) return null;

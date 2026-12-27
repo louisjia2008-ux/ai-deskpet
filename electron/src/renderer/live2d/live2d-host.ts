@@ -49,6 +49,11 @@ const validateModelUrl = (source: string): void => {
   }
 };
 
+// She stays on screen all day. Her idle drift is slow enough for 30 frames a second on any display;
+// anything the owner is touching or listening to gets 60.
+const CALM_FPS = 30;
+const LIVELY_FPS = 60;
+
 /** Where the fitted model is drawn, in CSS pixels from the top of the view. */
 export type ModelBox = { top: number; height: number; viewHeight: number };
 
@@ -73,6 +78,11 @@ export class Live2DHost {
   get #reducedMotion(): boolean { return this.#reducedMotionQuery?.matches === true; }
   #reaction: { name: string; expression: FacialExpression; elapsed: number; remainingMs: number | null } | null = null;
   #lastReactionAt = -Infinity;
+  #livelyUntil = 0;
+  #lastFrameAt = -Infinity;
+  #frameTimer = 0;
+  #frameRequest = 0;
+  #probe: { x: number; y: number; report(inside: boolean): void } | null = null;
 
   constructor(canvas: HTMLCanvasElement, private readonly onLayout?: (box: ModelBox) => void) {
     this.#canvas = canvas;
@@ -86,7 +96,8 @@ export class Live2DHost {
     if (generation !== this.#generation) return;
     const { Live2DModel } = await import('pixi-live2d-display/cubism4');
     if (generation !== this.#generation) return;
-    const app = new Application({ view: this.#canvas, resizeTo: this.#canvas.parentElement ?? window, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: window.devicePixelRatio });
+    // Frames are paced below; the built-in ticker would redraw on every display refresh.
+    const app = new Application({ view: this.#canvas, autoStart: false, resizeTo: this.#canvas.parentElement ?? window, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: window.devicePixelRatio });
     this.#app = app;
     try {
       // Own the update loop so it stops with this host, including cancelled loads.
@@ -125,7 +136,8 @@ export class Live2DHost {
         this.#animateLife(internal);
         this.#animateTouch(internal);
         const focus = internal.focusController;
-        if (focus !== undefined) this.#canvas.dataset.gaze = `${focus.x.toFixed(3)},${focus.y.toFixed(3)}`;
+        const gaze = focus === undefined ? undefined : `${focus.x.toFixed(3)},${focus.y.toFixed(3)}`;
+        if (gaze !== undefined && this.#canvas.dataset.gaze !== gaze) this.#canvas.dataset.gaze = gaze;
       });
       app.ticker.add(() => {
         this.#lifeMs += app.ticker.deltaMS;
@@ -147,11 +159,42 @@ export class Live2DHost {
         }
       });
       this.fit();
+      this.#nextFrame();
     } catch (error) {
       if (generation === this.#generation) this.#release();
       throw error;
     }
   }
+
+  /** Draw smoothly for a while: something the owner did or hears is moving her. */
+  #stir(ms: number): void { this.#livelyUntil = Math.max(this.#livelyUntil, window.performance.now() + ms); }
+
+  get #frameInterval(): number {
+    const lively = window.performance.now() < this.#livelyUntil || this.#touch !== null || (this.#voice?.() ?? null) !== null;
+    return 1_000 / (lively ? LIVELY_FPS : CALM_FPS);
+  }
+
+  #nextFrame(): void {
+    // Sleep through the refreshes in between, then line up with the display again.
+    this.#frameTimer = window.setTimeout(() => { this.#frameRequest = window.requestAnimationFrame(this.#frame); }, Math.max(0, this.#frameInterval - 14));
+  }
+
+  readonly #frame = (now: number): void => {
+    const app = this.#app;
+    if (app === null || this.#model === null) return;
+    if (now - this.#lastFrameAt < this.#frameInterval - 4) { this.#frameRequest = window.requestAnimationFrame(this.#frame); return; }
+    this.#lastFrameAt = now;
+    app.ticker.update(now);
+    const probe = this.#probe;
+    this.#probe = null;
+    // The frame just drawn is still in the buffer here, so a hover test costs no second drawing.
+    if (probe !== null) {
+      const inside = this.#opaqueAt(probe.x, probe.y);
+      if (inside) this.#stir(400);
+      probe.report(inside);
+    }
+    this.#nextFrame();
+  };
 
   #measureBounds(model: Live2DModelInstance): Rectangle {
     const internal = modelInternals(model);
@@ -225,6 +268,7 @@ export class Live2DHost {
     const start = this.#actions.then(async () => {
       if (this.#model !== model || generation !== this.#generation) return false;
       manager.stopAllMotions();
+      this.#stir(4_000);
       return manager.startRandomMotion(candidate.group, 3);
     });
     this.#actions = start.catch(() => false);
@@ -295,6 +339,7 @@ export class Live2DHost {
     const rect = this.#canvas.getBoundingClientRect();
     this.#touch = { region, start: this.#lifeMs, direction: clientX < rect.left + rect.width / 2 ? -1 : 1 };
     this.#lastReactionAt = window.performance.now();
+    this.#stir(1_400);
     this.#canvas.dataset.touch = region;
   }
 
@@ -367,6 +412,7 @@ export class Live2DHost {
     const expression = await manager.loadExpression(names.indexOf(name));
     if (expression === undefined || model !== this.#model || generation !== this.#generation || request !== this.#reactionRequest) return false;
     this.#reaction = { name, expression, elapsed: 0, remainingMs: speaking ? null : 6_000 };
+    if (!idle) this.#stir(1_000);
     this.#lastReactionAt = window.performance.now();
     this.#canvas.dataset.reaction = name;
     return true;
@@ -384,21 +430,38 @@ export class Live2DHost {
     if (internal?.settings !== undefined) internal.settings.url = source;
   }
 
-  containsPoint(x: number, y: number): boolean {
-    if (this.#model === null || this.#app === null) return false;
+  /** The canvas pixel under a CSS point, or null outside the view. */
+  #pixelAt(x: number, y: number): { x: number; y: number } | null {
+    if (this.#model === null || this.#app === null) return null;
     const rect = this.#canvas.getBoundingClientRect();
-    const renderer = this.#app.renderer as Renderer;
-    const width = renderer.width;
-    const height = renderer.height;
+    const { width, height } = this.#app.renderer;
     const pixelX = Math.floor((x - rect.left) * width / rect.width);
     const pixelY = Math.floor((y - rect.top) * height / rect.height);
-    if (pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) return false;
-    // Sample the rendered alpha, including texture transparency and Cubism masks.
-    // Refresh the framebuffer because WebGL may discard it after presentation.
-    renderer.render(this.#app.stage);
-    const resolution = renderer.resolution;
-    const pixel = renderer.plugins.extract.pixels(undefined, new Rectangle(pixelX / resolution, (height - pixelY - 1) / resolution, 1 / resolution, 1 / resolution));
-    return (pixel[3] ?? 0) >= 16;
+    return pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height ? null : { x: pixelX, y: pixelY };
+  }
+
+  /** Reads the rendered alpha, including texture transparency and Cubism masks. Valid only right after drawing. */
+  #opaqueAt(x: number, y: number): boolean {
+    const pixel = this.#pixelAt(x, y);
+    if (pixel === null || this.#app === null) return false;
+    const renderer = this.#app.renderer as Renderer, resolution = renderer.resolution;
+    const colour = renderer.plugins.extract.pixels(undefined, new Rectangle(pixel.x / resolution, (renderer.height - pixel.y - 1) / resolution, 1 / resolution, 1 / resolution));
+    return (colour[3] ?? 0) >= 16;
+  }
+
+  /** An answer now, for a press. It draws her once more, because WebGL may discard the last frame after showing it. */
+  containsPoint(x: number, y: number): boolean {
+    if (this.#pixelAt(x, y) === null || this.#app === null) return false;
+    (this.#app.renderer as Renderer).render(this.#app.stage);
+    return this.#opaqueAt(x, y);
+  }
+
+  /** Is she under the pointer? Answered with the next frame; only the latest question counts, and null withdraws it. */
+  probe(point: { x: number; y: number } | null, report: (inside: boolean) => void = () => undefined): void {
+    this.#probe = null;
+    if (point === null) return;
+    if (this.#pixelAt(point.x, point.y) === null) report(false);
+    else this.#probe = { ...point, report };
   }
 
   async destroy(): Promise<void> {
@@ -407,6 +470,11 @@ export class Live2DHost {
   }
 
   #release(): void {
+    window.clearTimeout(this.#frameTimer);
+    window.cancelAnimationFrame(this.#frameRequest);
+    this.#lastFrameAt = -Infinity;
+    this.#livelyUntil = 0;
+    this.#probe = null;
     this.#reactionRequest += 1;
     this.#reaction = null;
     this.#lastReactionAt = -Infinity;

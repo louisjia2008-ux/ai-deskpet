@@ -41,7 +41,17 @@ export class DomainRepository {
     return this.#state;
   }
 
-  snapshot(): PersistentState { return structuredClone(this.#current()); }
+  /** A private copy of this moment's state. A commit replaces the authority and never edits it, so each collection
+   * can wait to be copied until someone reads it: most callers want one small field, several times a second. */
+  snapshot(): PersistentState {
+    const state = this.#current(), copy = {} as PersistentState;
+    for (const key of Object.keys(state) as Array<keyof PersistentState>) {
+      const settle = (value: unknown): void => { Object.defineProperty(copy, key, { value, writable: true, enumerable: true, configurable: true }); };
+      Object.defineProperty(copy, key, { enumerable: true, configurable: true, set: settle,
+        get: () => { const value = structuredClone(state[key]); settle(value); return value; } });
+    }
+    return copy;
+  }
 
   /** Clone only the requested collection/value, never expose mutable authority. */
   read<K extends keyof PersistentState>(key: K): PersistentState[K] { return structuredClone(this.#current()[key]); }
@@ -86,7 +96,7 @@ export class DomainRepository {
           this.#state = recovered;
           this.#commitUncertain = false;
         }
-        const current = this.snapshot();
+        const current = structuredClone(this.#current());
         const output = await mutation(current);
         syncConsolidations(current);
         if (this.#store.hasPersistedValue && isDeepStrictEqual(current, this.#state)) { resolveResult?.(output); return; }

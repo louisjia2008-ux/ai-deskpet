@@ -20,8 +20,9 @@ export const bubblePlacement = (box: ModelBox | null | undefined): { above: bool
 // Drafts survive a replaced or closed bubble in this overlay. Never write a transcript to disk until sent.
 const voiceDrafts = new Map<string, string>();
 
-export const SpeechBubble = ({ zh = false, text, revision, expiresAt, closeLabel, sessionId, replyLabel, model, onDismiss }: {
-  zh?: boolean; text: string; revision: number; expiresAt: string | null | undefined; closeLabel: string; sessionId?: string | null | undefined; replyLabel?: string; model?: ModelBox | null; onDismiss(): void;
+export const SpeechBubble = ({ zh = false, text, revision, expiresAt, closeLabel, sessionId, replyLabel, model, settled = false, onDismiss }: {
+  /** The words were already on screen while she was saying them, so the bubble does not enter again. */
+  settled?: boolean; zh?: boolean; text: string; revision: number; expiresAt: string | null | undefined; closeLabel: string; sessionId?: string | null | undefined; replyLabel?: string; model?: ModelBox | null; onDismiss(): void;
 }): JSX.Element | null => {
   // Reading it (pointer over it, or keyboard focus inside) holds the bubble; leaving gives a few more seconds.
   const [hovered, setHovered] = useState(false);
@@ -110,7 +111,7 @@ export const SpeechBubble = ({ zh = false, text, revision, expiresAt, closeLabel
   const expanded = !!draft || sending || !!error;
   const above = placement?.above && (!expanded || (model?.top ?? 0) >= 280);
   const position = above ? placement.style : placement?.above && model ? { top: Math.max(36, model.top + model.height * .32) } : placement?.style;
-  return <div ref={element} className={`speech-bubble${above ? ' is-above' : ''}${leaving ? ' is-leaving' : fading ? ' is-fading' : ''}`} style={position}
+  return <div ref={element} className={`speech-bubble${above ? ' is-above' : ''}${settled ? ' is-settled' : ''}${leaving ? ' is-leaving' : fading ? ' is-fading' : ''}`} style={position}
     role={leaving ? undefined : 'status'} aria-hidden={leaving || undefined} inert={leaving}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => { setHovered(false); extend(); }}
     onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); extend(); } }}>

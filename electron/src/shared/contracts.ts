@@ -31,7 +31,7 @@ import type { MinecraftCompanionConfig, MinecraftCompanionSnapshot, MinecraftCom
 import type { MinecraftDedicatedIdentity, MinecraftDedicatedSettings, MinecraftDedicatedSnapshot } from './minecraft-dedicated';
 import type { MinecraftWorldAPI } from './minecraft-world';
 import type { CompanionRecentAPI } from './companion-recent';
-import type { CharacterReaction, CompanionPointer } from './character-reactions';
+import type { CharacterReaction, CompanionPointer, CompanionTalk } from './character-reactions';
 import type { VoiceChunk, VoiceStatus } from './voice';
 import type { SpeechInputAPI } from './speech-input';
 import type { CompanionJournalAPI } from './companion-journal';
@@ -711,6 +711,12 @@ export interface DeskPetApi {
     playAction(action: string): Promise<void>;
     setExpression(expression: string | null): Promise<void>;
     replyToBubble(revision: number, content: string): Promise<'replied' | 'failed'>;
+    /** Typed to her on the desktop. The answer arrives through onTalk and ends as her speech bubble. */
+    say(content: string): Promise<'replied' | 'stopped' | 'failed'>;
+    stopTalking(): Promise<void>;
+    setComposer(open: boolean): Promise<void>;
+    onComposer(listener: (open: boolean) => void): Unsubscribe;
+    onTalk(listener: (talk: CompanionTalk | null) => void): Unsubscribe;
     setBubble(text: string | null): Promise<void>;
     tap(): Promise<void>;
     dismissBubble(revision: number): Promise<void>;
