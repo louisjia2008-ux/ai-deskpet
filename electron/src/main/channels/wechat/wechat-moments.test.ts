@@ -112,11 +112,18 @@ describe('WeChat Moments', () => {
     expect(await restarted.answer('重试这条朋友圈', async () => 'before-preview')).toBeNull();
     expect(await restarted.answer('发吧', later)).toContain('原来的可见范围');
     expect(f.host.post).toHaveBeenCalledTimes(2);
+    // The failure notice has one wording; a second failure repeats it in full.
+    expect(await restarted.answer('重试这条朋友圈', later)).toContain('仅自己可见');
+    await vi.waitFor(() => expect(f.host.notify).toHaveBeenCalledTimes(2));
+    const notices = f.host.notify.mock.calls.map(call => call[0]);
+    expect(notices[1]).toBe(notices[0]);
+    expect(notices[1]).toMatch(/设置可见范围.+重试这条朋友圈/u);
+    expect(notices[1]).not.toContain('undefined');
     f.host.post.mockResolvedValue({ status: 'posted' });
     expect(await restarted.answer('重试这条朋友圈', later)).toContain('仅自己可见');
     await vi.waitFor(() => expect(f.stored()!.draft!.status).toBe('posted'));
-    expect(f.host.post).toHaveBeenCalledTimes(3);
-    expect(f.host.post.mock.calls[2]).toEqual(f.host.post.mock.calls[0]);
+    expect(f.host.post).toHaveBeenCalledTimes(5);
+    expect(f.host.post.mock.calls[4]).toEqual(f.host.post.mock.calls[0]);
     expect(f.stored()!.posted).toEqual([expect.objectContaining({ id: first.id })]);
     expect(f.host.draw).toHaveBeenCalledOnce();
   });

@@ -324,33 +324,57 @@ class VisibilityTest(unittest.TestCase):
                 self.assertIsNone(locate([header, title, {**subtitle, "y": 431}, *footer]))
         self.assertFalse(moments.label_matches("AII", moments.LABELS["all"]))
 
+    @staticmethod
+    def composer(path, *values, arrow=True):
+        """The scope row as WeChat draws it: label, value near the right edge, arrow, then the dimmed feed."""
+        frame = Image.new("RGB", (430, 200), "#aeaeae")
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((35, 20, 394, 179), fill="#fafafa")
+        for x, width in values:
+            for stroke in range(x, x + width, 5):  # Letters, a few pixels apart.
+                draw.rectangle((stroke, 114, min(stroke + 2, x + width - 1), 126), fill="#181818")
+        if arrow:
+            draw.line((345, 115, 352, 121, 345, 127), fill="#888888", width=1)
+        draw.rectangle((400, 112, 420, 128), fill="#181818")  # The feed behind the composer.
+        frame.save(path)
+        return (0, 0, *frame.size)
+
     def test_only_the_composer_can_confirm_the_approved_scope(self):
+        visible = line("Visible To", x=89, y=110)
         with TemporaryDirectory() as temp:
             path = Path(temp) / "composer.png"
-            frame = Image.new("RGB", (430, 200), "#aeaeae")
-            ImageDraw.Draw(frame).rectangle((35, 20, 394, 179), fill="#fafafa")
-            frame.save(path)
-            visible = line("Visible To", x=89, y=110)
-            feed = line("All", x=395, y=113)
-            public = line("All", x=310, y=107)
-            private = line("Private", x=309, y=107)
-            for choice, labels, expected in (
-                ("all", [public, feed], True),
-                ("private", [private, feed], True),
-                ("all", [private, feed], False),
-                ("all", [feed], False),
-                ("all", [public, private, feed], False),
+            region = self.composer(path, (311, 17))
+            for read, choice, expected in (
+                (["All"], "all", True), (["AlI"], "all", True), (["AII"], "all", True), (["A|I"], "all", True),
+                (["All"], "private", False), (["AlI"], "private", False),
+                (["Private"], "private", True), (["Private"], "all", False),
+                (["Not All"], "all", False), (["AI"], "all", False), (["All, Amy"], "all", False),
+                (["All", "Private"], "all", False), ([], "all", False),
             ):
-                with self.subTest(choice=choice, labels=labels):
-                    self.assertEqual(
-                        moments.visibility_matches({}, path, (0, 0, *frame.size), [visible, *labels], choice), expected)
+                with self.subTest(read=read, choice=choice), \
+                        patch.object(ui, "recognize", return_value=[line(text) for text in read]):
+                    self.assertEqual(moments.visibility_matches({"ocr": "fake-ocr"}, path, region, [visible], choice), expected)
+            for anchors in ([], [visible, visible]):
+                with self.subTest(anchors=len(anchors)), patch.object(ui, "recognize", side_effect=AssertionError):
+                    self.assertFalse(moments.visibility_matches({"ocr": "fake-ocr"}, path, region, anchors, "all"))
 
-            unreadable = line("A|I", x=310, y=107)
-            for rescanned, expected in ((["All"], True), (["Private"], False), (["Not All"], False),
-                                        (["All", "Private"], False), ([], False)):
-                with self.subTest(rescanned=rescanned), patch.object(ui, "recognize", return_value=[line(t) for t in rescanned]):
-                    self.assertEqual(moments.visibility_matches({"ocr": "fake-ocr"}, path, (0, 0, *frame.size),
-                                                               [visible, unreadable, feed], "all"), expected)
+    def test_the_scope_is_read_without_the_arrow_or_the_feed(self):
+        # Dec 28: Vision joined the value and its arrow into "All＞", so an approved post was held back twice.
+        visible = line("Visible To", x=89, y=110)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "composer.png"
+            for values, arrow, width in (
+                ([(311, 17)], True, 17),
+                ([(280, 48)], True, 48),
+                ([(311, 17)], False, 17),
+                ([(149, 2), (311, 17)], True, 17),  # The label's box ended inside its last letter.
+                ([(240, 30), (311, 17)], True, None),  # Two values: never a guess.
+                ([], True, None),
+            ):
+                with self.subTest(values=values, arrow=arrow):
+                    value = moments.scope_value(path, self.composer(path, *values, arrow=arrow), visible)
+                    self.assertEqual(value and value.width - 20, width)
+            self.assertIsNone(moments.scope_value(path, (0, 0, 380, 200), visible))  # No composer edge in sight.
 
 
 class LeftoverWindowTest(unittest.TestCase):
@@ -501,12 +525,17 @@ class FakeComposer:
         font = ImageFont.truetype(str(font_path), size=18) if font_path.exists() else ImageFont.load_default()
         draw.text((left + 19, top + 25), self.warning if warning else "Moment composer", fill="black", font=font)
         draw.text((left + 19, top + 96), "OK" if warning else "Visibility", fill="black", font=font)
+        if self.active == self.moments:
+            draw.rectangle((410, 474, 457, 486), fill="black")  # "Private" on the scope row,
+            draw.line((475, 475, 482, 481, 475, 487), fill="gray", width=1)  # and its arrow.
         frame.save(path)
         self.frames.append(path.read_bytes())
         self.events.append("snapshot")
         return [800, 600]
 
     def recognize(self, _ocr, path):
+        if Path(path).name == "visibility.png":
+            return [line("Private")]
         with Image.open(path) as crop:
             self.crops.append((crop.size, crop.getpixel((0, 0))))
         if self.active == self.popup:

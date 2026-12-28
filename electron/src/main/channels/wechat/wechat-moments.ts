@@ -132,7 +132,8 @@ export class WeChatMoments {
 
   #phrase(state: WeChatMomentsState, kind: keyof typeof phrases): string {
     const choices = phrases[kind], previous = state.lastPhrases[kind];
-    const available = choices.map((_, index) => index).filter(index => index !== previous);
+    // A kind with a single phrase repeats it; there is nothing to vary.
+    const available = choices.map((_, index) => index).filter(index => choices.length === 1 || index !== previous);
     const index = available[Math.floor(Math.random() * available.length)]!;
     state.lastPhrases[kind] = index;
     return choices[index]!;

@@ -21,7 +21,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 
 import vm_console as ui
 from wechat_messages import key
@@ -40,6 +40,8 @@ GUEST_DIR = "$HOME/.local/state/deskpet-wechat/moments"
 SIDEBAR_MOMENTS = (31, 258)
 MOMENTS_CAMERA = (67, 25)
 MOMENTS_CLOSE = (407, 25)
+# Between letters of a scope at most 6 px are blank; 17 px separate it from the row's 8 px arrow.
+SCOPE_GAP = 11
 LABELS = {
     "placeholder": ("Say something", "这一刻的想法"),
     "visible": ("Visible To", "谁可以看"),
@@ -463,44 +465,70 @@ def confirm_visibility(settings, path, region, choice):
     raise ui.TestError("朋友圈的可见范围窗口没有关上。")
 
 
+def scope_value(path, region, visible):
+    """The composer's current scope as a clean image of that one value, or None.
+
+    The value is told apart from the row's arrow by the gap between them, never by OCR:
+    Vision reads them as one word ("All＞") often enough to block an approved post.
+    """
+    start = visible["x"] + visible["width"]
+    scan_y = visible["y"] + visible["height"] + 3
+    left, top, width, height = region
+    with Image.open(path, formats=("PNG",)) as source:
+        end = min(left + width, source.width)
+        if not (max(0, left) <= start < end and max(0, top) <= visible["y"]
+                and scan_y < min(top + height, source.height)):
+            return None
+        row = source.crop((start, visible["y"], end, scan_y + 1)).convert("RGB")
+    # The inline composer overlays a dimmed feed within the same X11 window.
+    # Follow the blank strip just below the label to the edge of the composer.
+    blank = row.height - 1
+    background = row.getpixel((0, blank))
+    boundary = next((x for x in range(1, row.width) if row.getpixel((x, blank)) != background), None)
+    if boundary is None:
+        return None
+    row = row.crop((0, 0, boundary, visible["height"]))
+    ink = ImageChops.difference(row, Image.new("RGB", row.size, background)).convert("L").point(lambda value: 255 * (value > 24))
+    groups = []
+    for x in range(ink.width):
+        if ink.crop((x, 0, x + 1, ink.height)).getbbox() is None:
+            continue
+        if groups and x - groups[-1][1] <= SCOPE_GAP:
+            groups[-1][1] = x
+        else:
+            groups.append([x, x])
+    if groups and groups[0][0] <= 3:
+        groups.pop(0)  # The label's own last letter, when its box was read a little short.
+    if groups and groups[-1][1] - groups[-1][0] < SCOPE_GAP:
+        groups.pop()  # The arrow at the end of the row.
+    if len(groups) != 1:
+        return None
+    first, last = groups[0]
+    margin = 10
+    value = Image.new("RGB", (last - first + 1 + 2 * margin, row.height + 2 * margin), background)
+    value.paste(row.crop((first, 0, last + 1, row.height)), (margin, margin))
+    return value
+
+
 def visibility_matches(settings, path, region, lines, choice):
     anchors = [line for line in lines if label_matches(line["text"], LABELS["visible"])]
     if len(anchors) != 1:
         return False
-    visible = anchors[0]
-    start = visible["x"] + visible["width"]
-    scan_y = visible["y"] + visible["height"] + 3
-    left, top, width, height = region
-    with Image.open(path, formats=("PNG",)) as frame:
-        end = min(left + width, frame.width)
-        if not (max(0, left) <= start < end and max(0, top) <= scan_y < min(top + height, frame.height)):
-            return False
-        # The inline composer overlays a dimmed feed within the same X11 window.
-        # Follow the blank strip just below the label to the edge of the composer.
-        strip = frame.crop((start, scan_y, end, scan_y + 1)).convert("RGB")
-    background = strip.getpixel((0, 0))
-    boundary = next((start + x for x in range(1, strip.width) if strip.getpixel((x, 0)) != background), None)
-    if boundary is None:
+    value = scope_value(path, region, anchors[0])
+    if value is None:
         return False
-    shown = [line for line in lines if abs(line["y"] - visible["y"]) < 12
-             and start < line["x"] and line["x"] + line["width"] <= boundary]
-    if len(shown) != 1:
-        return False
-    candidate = shown[0]
-    observed = key(candidate["text"])
-    if observed in (*LABELS["all"], *LABELS["private"]):
-        return observed in LABELS[choice]
-    # Vision can read the small "All" as "A|I" at desktop scale. Read the
-    # same control at a larger size and still require the exact approved label.
-    x, y = candidate["x"], candidate["y"]
-    box = (max(start, x - 5), max(top, y - 5), min(boundary, x + candidate["width"] + 5),
-           min(top + height, y + candidate["height"] + 5))
     enlarged = path.with_name("visibility.png")
-    with Image.open(path, formats=("PNG",)) as frame:
-        crop = frame.crop(box)
-        crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS).save(enlarged)
-    rescanned = ui.recognize(settings["ocr"], enlarged)
-    return len(rescanned) == 1 and key(rescanned[0]["text"]) in LABELS[choice]
+    for scale in (5, 3):
+        value.resize((value.width * scale, value.height * scale), Image.Resampling.LANCZOS).save(enlarged)
+        shown = ui.recognize(settings["ocr"], enlarged)
+        if not shown:
+            continue
+        if len(shown) != 1:
+            return False
+        observed = key(shown[0]["text"])
+        # WeChat's font draws the l and the I alike, so the whole word may come back as AII or AlI.
+        return observed in LABELS[choice] or (choice == "all" and re.fullmatch(r"A[lI|]{2}", observed) is not None)
+    return False
 
 
 def composer_text(x, y):
