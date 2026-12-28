@@ -547,6 +547,14 @@ const lightNearRuntime = {
   mainSHA256: '73e57760d837236b79088ecf643ad4cc19c31f51ef5847b042998773c368231e',
   asarSHA256: '1423b15215e7bdd1e38468169965a6a2b79bc414a466dcafae235b1af766d95e',
 };
+// Owner-approved 2026-12-28 build (claude/free-switching-20261228): conversations stay free while she replies, batch
+// tidying, three requests at a time per cloud service, over the installed calendar, mail and browser build.
+// No WeChat resource change and no new grants.
+const freeSwitchingRuntime = {
+  sourceSHA256: '9d6a7faad037badab6092f72298f73b265ce9766447714b5f2571023e3863bd2',
+  mainSHA256: '789bc86a104903cbcc51ba393558c2df5d2582396d882bba7e20e3000c0ca0ab',
+  asarSHA256: '0f44d1c0dd038ec35fe7037b10b9458f6e76405febd2fbce8d57850f84e34c3c',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -755,6 +763,7 @@ const reviewedRuntimeManifest = [
   { runtime: mcLifeRuntime, previous: wechatWindowSizeRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: uiPolishRuntime, previous: mcLifeRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: lightNearRuntime, previous: uiPolishRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: freeSwitchingRuntime, previous: lightNearRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
