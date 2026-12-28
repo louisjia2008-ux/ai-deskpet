@@ -29,6 +29,8 @@ test('type to her on the desktop, watch the answer arrive, stop one and keep it 
     app = await electron.launch({ args: [join(process.cwd(), '.webpack', process.arch, 'main/index.js')],
       env: { ...process.env, NODE_ENV: 'test', DESKPET_E2E_USER_DATA: profile } });
     await expect.poll(() => app!.windows().filter(page => /\/(main|overlay)_window\//u.test(page.url())).length).toBe(2);
+    // She is not drawn behind a locked screen; the Mac running this test may lock halfway through.
+    await app.evaluate(({ powerMonitor }) => { powerMonitor.removeAllListeners('lock-screen'); });
     const page = app.windows().find(item => item.url().includes('/main_window/'))!;
     const overlay = app.windows().find(item => item.url().includes('/overlay_window/'))!;
     const errors: string[] = [];

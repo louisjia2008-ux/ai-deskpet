@@ -62,7 +62,7 @@ export const DataSettings = ({ directory, t }: { directory: string; t: Translato
       <div className="button-row"><button type="button" disabled={busy || password.length < 12 || password !== confirmation} onClick={() => void create()}>{t('backup.create')}</button></div>
     </section>
     <details className="settings-more"><summary>{zh ? '从备份恢复' : 'Restore from a backup'}</summary><section className="stack-form" aria-label={zh ? '从备份恢复' : 'Restore from a backup'}>
-      <label>{zh ? '恢复码，或这个备份的密码' : 'Recovery code, or this backup’s password'}<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={restorePassword} onChange={(event) => setRestorePassword(event.target.value)} /></label>
+      <label>{t('backup.unlock')}<input type="password" autoComplete="off" maxLength={256} disabled={busy} value={restorePassword} onChange={(event) => setRestorePassword(event.target.value)} /></label>
       <small>{zh ? '下一步选择备份文件。恢复会替换当前数据，重启前可以取消。' : 'Next you choose the backup file. Restoring replaces current data; you can cancel before restarting.'}</small>
       <div className="button-row"><button type="button" className="secondary" disabled={busy || restorePassword.length < 12} onClick={() => void restore()}>{t('backup.restore')}</button></div>
     </section></details>

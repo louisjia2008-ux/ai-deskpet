@@ -74,7 +74,8 @@ test('the doctor tab shows its switch and checks, and a run that was killed is r
     const status = await page.evaluate(() => window.deskpet.attention.checkDoctor!());
     expect(status.autoRepair).toBe(false);
     expect(status.cases).toEqual([expect.objectContaining({ code: 'app.uncleanExit', event: true, resolvedAt: null })]);
-    expect(['desktop', 'held']).toContain(status.cases[0]!.reported);
+    // Shown on this page only: she is running again, so there is nothing for the owner to do.
+    expect(status.cases[0]!.reported).toBeNull();
     await page.locator('nav').getByRole('button', { name: '动态', exact: true }).click();
     await page.getByRole('tab', { name: /^运行状态/ }).click();
     await expect(page.locator('.doctor-panel article.attention-card').filter({ hasText: '没有正常退出' })).toBeVisible();

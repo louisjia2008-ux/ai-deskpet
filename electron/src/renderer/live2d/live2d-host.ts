@@ -467,6 +467,8 @@ export class Live2DHost {
   /** An answer now, for a press. It draws her once more, because WebGL may discard the last frame after showing it. */
   containsPoint(x: number, y: number): boolean {
     if (this.#pixelAt(x, y) === null || this.#app === null) return false;
+    // Nobody can press her behind a locked screen, so the notice that it was unlocked got lost.
+    if (this.#audience === 'gone') this.setAudience('here');
     (this.#app.renderer as Renderer).render(this.#app.stage);
     return this.#opaqueAt(x, y);
   }

@@ -153,7 +153,7 @@ test('keeps corrupted profiles in recovery across launches, rejects a wrong back
     const files = await readdir(profile); const quarantine = files.find((name) => name.startsWith('profile.enc.json.corrupt-'))!; expect(quarantine).toBeTruthy();
     await quit(); await launch(true);
     expect(await readFile(join(profile, quarantine), 'utf8')).toBe('{corrupt fixture');
-    const password = page!.getByLabel(/Backup password|备份密码/, { exact: true });
+    const password = page!.getByLabel(/^(Recovery code|恢复码)/);
     await password.fill('wrong-fixture-password'); await page!.getByRole('button', { name: /Restore backup|恢复备份/, exact: true }).click();
     await expect(page!.getByRole('alert')).toBeVisible();
     await password.fill('fixture-backup-password'); await page!.getByRole('button', { name: /Restore backup|恢复备份/, exact: true }).click();

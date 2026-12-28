@@ -37,6 +37,8 @@ const fixture = async (info: TestInfo) => {
     application = await electron.launch({ ...(executable ? { executablePath: executable, args: [`--deskpet-isolated-profile=${root}`] }
       : { args: [entry, `--deskpet-isolated-profile=${root}`] }), env: { ...process.env, NODE_ENV: 'test' } });
     await expect.poll(() => application!.windows().some((page) => page.url().includes('/overlay_window/'))).toBe(true);
+    // She is not drawn behind a locked screen; the Mac running this test may lock halfway through.
+    await application.evaluate(({ powerMonitor }) => { powerMonitor.removeAllListeners('lock-screen'); });
     overlay = application.windows().find((page) => page.url().includes('/overlay_window/'))!;
     await expect(overlay.locator('main.overlay-root')).toBeVisible();
     overlay.on('pageerror', (error) => errors.push(error.message));

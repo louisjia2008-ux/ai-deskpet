@@ -199,7 +199,7 @@ test('quarantines old backup memories through real corrupt-profile recovery and 
     await h.launch(true);
     await expect(h.page().locator('.startup-recovery')).toContainText(/pending review|待复核/);
     await h.screenshot('startup-protection-unavailable');
-    await h.page().getByLabel(/Backup password|备份密码/, { exact: true }).fill(password);
+    await h.page().getByLabel(/^(Recovery code|恢复码)/).fill(password);
     await h.page().getByRole('button', { name: /Restore backup|恢复备份/, exact: true }).click();
     await expect(h.page().getByRole('button', { name: /Restart and restore|重启并恢复/ })).toBeVisible();
     const staged = await h.snapshot('prepared-unknown-protection', true);
@@ -254,7 +254,7 @@ test('preserves readable newer deletion guards through Settings restore and excl
     const deleted = await h.snapshot('newer-correction-and-deletion');
     expect(deleted.memories.some((memory) => memory.id === fact.id)).toBe(false);
     await h.settings(); await h.page().getByText('Restore from a backup', { exact: true }).click();
-    await h.page().getByLabel('This backup’s password', { exact: true }).fill(password);
+    await h.page().getByLabel('Recovery code, or this backup’s password', { exact: true }).fill(password);
     await h.page().getByRole('button', { name: 'Restore backup', exact: true }).click();
     await expect(h.page().getByRole('alertdialog')).toContainText('Readable deletion and correction records'); await h.screenshot('settings-protection-preserved');
     const staged = await h.snapshot('prepared-readable-protection', true);
@@ -293,7 +293,7 @@ test('restoring a backup with a newer deletion never appends the older current c
     await h.launch(); const olderCurrent = await h.snapshot('new-process-older-current-correction');
     expect(olderCurrent.memories.find((memory) => memory.id === fact.id)?.text).toBe(b);
     await h.settings(); await h.page().getByText('Restore from a backup', { exact: true }).click();
-    await h.page().getByLabel('This backup’s password', { exact: true }).fill(password);
+    await h.page().getByLabel('Recovery code, or this backup’s password', { exact: true }).fill(password);
     await h.page().getByRole('button', { name: 'Restore backup', exact: true }).click();
     await expect(h.page().getByRole('alertdialog')).toContainText('Readable deletion and correction records');
     const staged = await h.snapshot('prepared-backup-newer-deletion', true);

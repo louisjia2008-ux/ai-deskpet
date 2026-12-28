@@ -304,6 +304,8 @@ describe('Live2D host', () => {
       host.setAudience('gone'); expect(await frames(5_000)).toBe(0);
       host.setAudience('here'); const back = await frames(2_000);
       expect(back).toBeGreaterThanOrEqual(56); expect(back).toBeLessThanOrEqual(61);
+      host.setAudience('gone'); host.containsPoint(100, 100);
+      expect(await frames(1_000)).toBeGreaterThanOrEqual(28);
       // A pointer resting on her asks again every second. Only one that moves speeds her up.
       const rest = async (x: number) => { host.probe({ x, y: 100 }, () => undefined); return frames(1_000); };
       expect(await rest(100)).toBeGreaterThan(38); expect(await rest(100)).toBeLessThanOrEqual(31); expect(await rest(101)).toBeGreaterThan(38);

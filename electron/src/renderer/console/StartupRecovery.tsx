@@ -21,7 +21,7 @@ export const StartupRecovery = ({ state }: { state: StartupRecoveryState }): JSX
     {prepared ? <div role="status"><p>{t('backup.restartHint')}</p><button type="button" onClick={() => void window.deskpet.backup.restart()}>{t('backup.restart')}</button></div> : <>
       <label>{t('recovery.snapshot')}<select value={selected} disabled={busy || state.snapshots.length === 0} onChange={(event) => setSelected(event.target.value)}>{state.snapshots.map((snapshot) => <option key={snapshot.id} value={snapshot.id}>{snapshot.label}</option>)}</select></label>
       <button type="button" disabled={busy || !selected} onClick={() => void restore(true)}>{t('recovery.restoreSnapshot')}</button>
-      <label>{t('backup.password')}<input type="password" autoComplete="off" minLength={12} maxLength={256} disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+      <label>{t('backup.unlock')}<input type="password" autoComplete="off" minLength={12} maxLength={256} disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
       <button type="button" className="secondary" disabled={busy || password.length < 12} onClick={() => void restore(false)}>{t('backup.restore')}</button>
       {busy && <p role="status">{t('backup.working')}</p>}
     </>}

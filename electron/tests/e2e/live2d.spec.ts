@@ -34,6 +34,8 @@ test('loads real Kitty assets, repeats its motion, scales without reload and res
   const launch = async (): Promise<void> => {
     application = await electron.launch({ args: [join(process.cwd(), '.webpack', process.arch, 'main', 'index.js')], env: { ...process.env, NODE_ENV: 'test', DESKPET_E2E_USER_DATA: profile } });
     await expect.poll(() => application?.windows().some((page) => page.url().includes('/overlay_window/'))).toBe(true);
+    // She is not drawn behind a locked screen; the Mac running this test may lock halfway through.
+    await application.evaluate(({ powerMonitor }) => { powerMonitor.removeAllListeners('lock-screen'); });
     const pages = application.windows();
     const selectedConsole = pages.find((page) => page.url().includes('/main_window/'));
     const selectedOverlay = pages.find((page) => page.url().includes('/overlay_window/'));
