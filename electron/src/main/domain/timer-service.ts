@@ -63,7 +63,7 @@ export class TimerService {
   }
 
   async enableSystem(id: string): Promise<boolean> {
-    if (!this.system || !this.list().some(timer => timer.id === id && timer.status === 'pending')) return false;
+    if (!this.system || !this.list().some(timer => timer.id === id && timer.status === 'pending' && !timer.wechat)) return false;
     // A permissions dialog must not hold up other timers or cancellation.
     if (!await this.system.authorize(id)) return false;
     return this.#serialize(async () => {
@@ -112,7 +112,7 @@ export class TimerService {
   tick(now = new Date()): Promise<number> {
     return this.#serialize(async () => {
       let completed = 0;
-      for (const timer of this.list().filter((item) => item.status === 'pending' && Date.parse(item.dueAt) <= now.getTime())) {
+      for (const timer of this.list().filter((item) => !item.wechat && item.status === 'pending' && Date.parse(item.dueAt) <= now.getTime())) {
         // Persist after successful handoff; a failed notification stays pending.
         // OS delivery and a file commit cannot form one atomic transaction.
         let delivery = timer.delivery ?? 'app';

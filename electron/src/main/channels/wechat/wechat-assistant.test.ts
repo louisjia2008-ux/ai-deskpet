@@ -113,7 +113,11 @@ describe('WeChat channel ceiling', () => {
   it('permits research, task records, recurring tasks and approved vault tools in the owner chat', () => {
     for (const tool of WECHAT_TOOLS) expect(channelPermitsTool(channel, tool)).toBe(true);
     for (const tool of ['workspace.read', 'workspace.write', 'shell.run', 'history.read', 'skills.read', 'notification.send',
-      'system.summary', 'timer.create', 'mcp.c_12345678_tool', 'vm.shell']) expect(channelPermitsTool(channel, tool)).toBe(false);
+      'system.summary', 'timer.create', 'mcp.c_12345678_tool', 'vm.shell', 'mail.list', 'mail.read', 'browser.open']) expect(channelPermitsTool(channel, tool)).toBe(false);
+    // The desktop has its own timers, and a button to take an event back.
+    for (const tool of ['reminder.create', 'reminder.list', 'reminder.cancel', 'calendar.undo']) {
+      expect(channelPermitsTool(channel, tool)).toBe(true); expect(channelPermitsTool({ origin: 'desktop' }, tool)).toBe(false);
+    }
     for (const capability of ['workspace.write', 'notes.read', 'notes.write']) {
       expect(WECHAT_CRON_CAPABILITIES).not.toContain(capability);
     }
@@ -136,7 +140,8 @@ describe('WeChat group mode', () => {
     const open: ChannelContext = { ...base, group: { id: 'a'.repeat(32), web: true } };
     for (const tool of ['time.current', 'math.calculate']) expect([channelPermitsTool(closed, tool), channelPermitsTool(open, tool)]).toEqual([true, true]);
     for (const tool of ['web.search', 'web.read']) expect([channelPermitsTool(closed, tool), channelPermitsTool(open, tool)]).toEqual([false, true]);
-    for (const tool of ['cron.create', 'cron.list', 'task.update', 'moments.propose', 'workspace.read', 'notes.read', 'shell.run'])
+    for (const tool of ['cron.create', 'cron.list', 'task.update', 'moments.propose', 'workspace.read', 'notes.read', 'shell.run',
+      'calendar.list', 'calendar.add', 'calendar.undo', 'reminder.create', 'reminder.list'])
       expect(channelPermitsTool(open, tool)).toBe(false);
     expect(WECHAT_GROUP_WEB_CALL_LIMIT).toBe(3);
     expect(parseChannelContext(JSON.parse(JSON.stringify(open)))).toEqual(open);

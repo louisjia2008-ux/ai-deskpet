@@ -431,6 +431,8 @@ export const persistentStateSchema = z
       delivery: z.enum(['system', 'app', 'unconfirmed']).optional(),
       systemCancelPending: z.literal(true).optional(),
       status: z.enum(['pending', 'completed', 'cancelled']), completedAt: timestamp.nullable(),
+      wechat: z.object({ binding: z.string().regex(/^[a-f0-9]{64}$/u), attempts: z.number().int().nonnegative(), nextAttemptAt: timestamp.nullable(),
+        rang: z.literal(true).optional(), outcome: z.enum(['sent', 'uncertain', 'failed']).optional() }).strict().optional(),
     }).strict()).default([]),
     providers: z.array(providerSchema),
     persistentPermissionGrants: z.array(permissionGrantSchema),

@@ -189,8 +189,8 @@ export class ProfileBackupService {
       state.timers = state.timers.map(timer => {
         const current = onDevice.get(timer.id);
         onDevice.delete(timer.id);
-        if (current && (current.delivery || timer.delivery)) return current;
-        if (timer.delivery === 'system' || timer.delivery === 'unconfirmed') {
+        if (current && (current.delivery || timer.delivery || timer.wechat)) return current;
+        if (timer.delivery === 'system' || timer.delivery === 'unconfirmed' || timer.wechat) {
           if (timer.status === 'pending') timer.status = 'cancelled';
           delete timer.systemCancelPending;
         }

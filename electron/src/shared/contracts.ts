@@ -487,6 +487,8 @@ export interface ChatTimer {
   createdAt: string;
   status: 'pending' | 'completed' | 'cancelled';
   completedAt: string | null;
+  /** Set for a reminder asked for in the owner's WeChat chat, which is where it is sent. */
+  wechat?: { binding: string; attempts: number; nextAttemptAt: string | null; rang?: true | undefined; outcome?: 'sent' | 'uncertain' | 'failed' | undefined } | undefined;
 }
 
 export interface ScheduleDefinition {

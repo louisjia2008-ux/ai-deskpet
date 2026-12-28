@@ -30,8 +30,8 @@ export const TimerList = ({ t, mac = false }: { t(key: string): string; mac?: bo
     {denied && <p role="status">{t('timer.notEnabled')}</p>}
     <ul className="simple-list">{timers.slice().reverse().slice(0, 100).map((timer) => <li key={timer.id} aria-label={timer.label || t('timer.title')}>
       <div><strong>{timer.label || t('timer.title')}</strong><small>{formatTimerDeadline(timer.dueAt)} · {t(timer.systemCancelPending ? 'timer.cancelPending' : `timer.${timer.status}`)}</small>
-        {timer.status !== 'cancelled' && <small>{t(`timer.${timer.delivery ?? 'app'}`)}</small>}</div>
-      {timer.status === 'pending' && timer.delivery !== 'system' && mac && window.deskpet.timers.enableSystem &&
+        {timer.status !== 'cancelled' && <small>{t(timer.wechat ? timer.wechat.outcome && timer.wechat.outcome !== 'sent' ? 'timer.wechatFailed' : 'timer.wechat' : `timer.${timer.delivery ?? 'app'}`)}</small>}</div>
+      {timer.status === 'pending' && !timer.wechat && timer.delivery !== 'system' && mac && window.deskpet.timers.enableSystem &&
         <button type="button" className="secondary" disabled={busy} onClick={() => void enable(timer.id)}>{t('timer.enableSystem')}</button>}
       {(timer.status === 'pending' || timer.systemCancelPending) && <button type="button" className="secondary" disabled={busy} onClick={() => void cancel(timer.id)}>{t('common.cancel')}</button>}
     </li>)}</ul>

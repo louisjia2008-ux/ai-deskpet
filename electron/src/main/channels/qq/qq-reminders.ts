@@ -141,7 +141,11 @@ export function qqReminderDeliveryText(item: QqOutboxItem, now: Date): string {
     }
     return item.content;
   }
-  const due = new Date(item.reminderDueAt), label = reminderLabel(item);
+  return spokenReminder(reminderLabel(item), new Date(item.reminderDueAt), now);
+}
+
+/** What she says when a reminder goes out, on any chat app. */
+export function spokenReminder(label: string, due: Date, now: Date): string {
   if (now.getTime() - due.getTime() >= 60_000) {
     return '这条提醒来晚了，你原本让我' + clockPhrase(due, now) + '提醒你' + labelInSpeech(label) + '。';
   }
