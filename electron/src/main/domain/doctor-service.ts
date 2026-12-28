@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { HealthSnapshot } from '../../shared/attention';
-import { DOCTOR_REPAIR_ACTIONS, DOCTOR_REPAIR_LOG_LIMIT, describeDoctorCase, doctorStateSchema, doctorSelfTestResultSchema, doctorVmHealthSchema, doctorProviderTestResultSchema, doctorDiagnosisSchema, type DoctorCase, type DoctorRepair, type DoctorRepairId, type DoctorProviderTestResult, type DoctorSelfTestResult, type DoctorState, type DoctorStatus, type DoctorVmHealth } from '../../shared/doctor';
+import { doctorMomentRehearsalResultSchema, type DoctorMomentRehearsalResult, DOCTOR_REPAIR_ACTIONS, DOCTOR_REPAIR_LOG_LIMIT, describeDoctorCase, doctorStateSchema, doctorSelfTestResultSchema, doctorVmHealthSchema, doctorProviderTestResultSchema, doctorDiagnosisSchema, type DoctorCase, type DoctorRepair, type DoctorRepairId, type DoctorProviderTestResult, type DoctorSelfTestResult, type DoctorState, type DoctorStatus, type DoctorVmHealth } from '../../shared/doctor';
 import type { WeChatChannelState } from '../../shared/wechat-channel';
 import { AtomicJsonStore } from '../persistence/atomic-json-store';
 import {
@@ -10,6 +10,7 @@ import { afterDoctorMorning, applySelfTest, doctorDay, observeSelfTestDay, selfT
 import { applyVmHealth, formatVmHealth, vmHealthDue, vmHealthFindings } from './doctor-vm';
 import { doctorDeadline, doctorDiagnosisInput, type DoctorDiagnosisInput } from './doctor-diagnosis';
 import { doctorRunbook } from './doctor-runbook';
+import { applyRehearsal, beginRehearsal, healthAfterRehearsal, rehearsalDue, rehearsalFindings } from './doctor-moment-rehearsal';
 import { providerTestFindings } from './doctor-provider-test';
 import { canAttemptRepair, DOCTOR_REPAIR_RULES, finishRepair, type DoctorRepairActions } from './doctor-repairs';
 
@@ -26,6 +27,8 @@ export interface DoctorServiceDeps {
   now?(): Date;
   timeZone?: string;
   wechatSelfTest?(input: { id: string; text: string }): Promise<DoctorSelfTestResult>;
+  /** Walks through posting a Moment and stops before Post. */
+  momentRehearsal?: { wanted(): Promise<boolean>; run(): Promise<DoctorMomentRehearsalResult> };
   vmHealth?(): Promise<DoctorVmHealth>;
   diagnose?(input: DoctorDiagnosisInput, localOnly: boolean, signal: AbortSignal): Promise<{ text: string; source: 'cloud' | 'local' } | null>;
   providerTest?(signal: AbortSignal): Promise<DoctorProviderTestResult | null>;
@@ -100,7 +103,7 @@ export class DoctorService {
       selfTestPassRate: selfTestPassRate(this.#state.selfTests, this.#now(), this.deps.timeZone, this.#state.selfTestDays),
       manualSelfTestsToday: this.#state.selfTestSchedule.manualDay === this.#day() ? this.#state.selfTestSchedule.manualCount : 0,
       vm: structuredClone(this.#state.vm), diagnosis: this.#state.diagnosis ? { ...this.#state.diagnosis } : null,
-      runbooks: Object.fromEntries(cases.map(entry => [entry.code, structuredClone(doctorRunbook(entry.code))])), providerTests: structuredClone(this.#state.providerTests) };
+      runbooks: Object.fromEntries(cases.map(entry => [entry.code, structuredClone(doctorRunbook(entry.code))])), providerTests: structuredClone(this.#state.providerTests), momentRehearsal: structuredClone(this.#state.momentRehearsal) };
   }
 
   async setEnabled(enabled: boolean): Promise<DoctorStatus> {
@@ -233,6 +236,19 @@ export class DoctorService {
     this.deps.changed();
   }
 
+  async #rehearseMoment(): Promise<void> {
+    const rehearsal = this.deps.momentRehearsal;
+    if (!rehearsal || !this.deps.available() || !rehearsalDue(this.#state.momentRehearsal, this.#now(), this.deps.timeZone)
+      || !await rehearsal.wanted().catch(() => false)) return;
+    this.#state = { ...this.#state, momentRehearsal: beginRehearsal(this.#state.momentRehearsal, this.#now(), this.deps.timeZone) };
+    await this.#store.save(this.#state);
+    let result: DoctorMomentRehearsalResult;
+    try { result = doctorMomentRehearsalResultSchema.parse(await rehearsal.run()); } catch { result = { status: 'failed' }; }
+    this.#state = { ...this.#state, momentRehearsal: applyRehearsal(this.#state.momentRehearsal, result, this.#now()) };
+    await this.#store.save(this.#state);
+    this.deps.changed();
+  }
+
   async #sampleVm(): Promise<void> {
     if (!this.deps.vmHealth || !this.#ready || !this.deps.available() || !vmHealthDue(this.#state.vm, this.#now())) return;
     const now = this.#now();
@@ -307,7 +323,7 @@ export class DoctorService {
   #findings(health: HealthSnapshot, wechat: WeChatChannelState | null, disk: number | null) {
     const minecraft: DoctorFinding[] = this.deps.repairs?.minecraft?.observed?.() ?
       [{ key: 'minecraft:minecraft.gaveUp', feature: 'minecraft', code: 'minecraft.gaveUp', severity: 'error', event: false, detail: null }] : [];
-    return [...doctorFindings(health, { diskFreeBytes: disk, uncleanExitOf: this.#uncleanExitOf, wechat }), ...minecraft,
+    return [...rehearsalFindings(this.#state.momentRehearsal), ...doctorFindings(healthAfterRehearsal(health, this.#state.momentRehearsal), { diskFreeBytes: disk, uncleanExitOf: this.#uncleanExitOf, wechat }), ...minecraft,
       ...selfTestFindings(this.#state.selfTestSchedule, this.#now(), this.deps.timeZone), ...vmHealthFindings(this.#state.vm), ...providerTestFindings(this.#state.providerTests)];
   }
 
@@ -330,6 +346,9 @@ export class DoctorService {
     }
     if (wechat?.configured && !paused && this.deps.wechatSelfTest && !vmHealthFindings(this.#state.vm).some(entry => entry.code === 'wechat.vmDiskCritical')
       && selfTestDue(this.#state.selfTestSchedule, this.#now(), this.deps.timeZone)) await this.#runSelfTest('auto');
+    // Only once sending itself is known to work today.
+    if (wechat?.configured && !paused && this.#state.selfTestSchedule.complete && this.#state.selfTestSchedule.failures === 0 && this.#state.selfTestSchedule.day === this.#day())
+      await this.#rehearseMoment();
     if (!vmHealthFindings(this.#state.vm).some(entry => entry.code === 'wechat.vmDiskCritical')) await this.#probeProvider();
     const now = this.#now();
     const findings = this.#findings(health, wechat, disk);
@@ -348,24 +367,22 @@ export class DoctorService {
       if (shown) cases = cases.map(entry => same(entry, expiry) ? { ...entry, reported: 'desktop' } : entry);
       else this.deps.changed();
     }
+    const at = now.toISOString();
+    // A repair that worked, or that will be tried again, is not worth a message. The page keeps the record.
+    const settled = this.#state.repairs.filter(repair => repair.result !== 'running' && repair.reportedAt === null && !repair.circuitUntil);
+    if (settled.length) await this.#saveRepairs(this.#state.repairs.map(repair => settled.includes(repair) ? { ...repair, reportedAt: at } : repair));
     const unreportedRepairs = this.#state.repairs.filter(repair => repair.result !== 'running' && repair.reportedAt === null);
     const dueRepairs = quiet ? [] : unreportedRepairs;
     const covered = (entry: DoctorCase) => unreportedRepairs.some(repair =>
       DOCTOR_REPAIR_RULES[repair.id].codes.includes(entry.code) && (entry.resolvedAt === null || entry.resolvedAt === now.toISOString()));
     const reportable = cases.filter(entry => !acknowledged.has(entry.key) && !covered(entry));
-    const plan = planDoctorReport(reportable, quiet);
-    const at = now.toISOString();
-    cases = cases.map(entry => plan.held.some(held => same(held, entry)) ? { ...entry, reported: 'held' as const, reportedAt: at } : entry);
+    const plan = planDoctorReport(reportable, quiet, now);
     let alerts = this.#state.alerts.day === this.#day() ? this.#state.alerts : { day: this.#day(), count: 0 };
     const diagnosis = plan.problems.some(entry => entry.severity === 'error') ? await this.#diagnose(reportable, disk) : null;
-    const repairLines = dueRepairs.map(repair => {
-      const action = DOCTOR_REPAIR_ACTIONS[repair.id]['zh-CN'];
-      const result = repair.result === 'recovered' ? '已恢复' : repair.circuitUntil ? '修不好，需要你看看。24 小时后再检查' : '尚未恢复';
-      return `· ${action}，${result}。`;
-    });
+    const repairLines = dueRepairs.map(repair => `· ${DOCTOR_REPAIR_ACTIONS[repair.id]['zh-CN']}，修不好，需要你看看。24 小时后再检查。`);
     const repairReport = repairLines.length
       ? [dueRepairs.some(repair => repair.heldForMorning) ? '【医生】夜间自动修复记录' : '【医生】自动修复记录', ...repairLines].join('\n') : null;
-    const text = [formatDoctorReport(plan, this.deps.timeZone, diagnosis), repairReport].filter(Boolean).join('\n');
+    const text = [formatDoctorReport(plan, now, this.deps.timeZone, diagnosis), repairReport].filter(Boolean).join('\n');
     if (text && this.deps.available()) {
       // Reserve the notification so an ambiguous QQ send is never replayed on the next check.
       if (dueRepairs.length) await this.#saveRepairs(this.#state.repairs.map(repair => dueRepairs.includes(repair) ? { ...repair, reportedAt: at } : repair));

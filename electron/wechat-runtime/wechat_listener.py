@@ -2771,7 +2771,7 @@ def main():
         recovery.add_argument("--group", default=LEGACY_GROUP)
     for action in ("run", "status", "pause", "resume", "plist", "channel-status", "reply-models", "recover-window", "db-enroll",
                    "open-viewer", "cloud-authorize", "cloud-bindings", "transcript-read", "transcript-ack", "owner-deliver",
-                   "moments-post", "moments-post-receipt", "moments-preview", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
+                   "moments-post", "moments-post-receipt", "moments-preview", "moments-rehearse", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
                    "followup-group-select", "followup-group-read", "self-test", "vm-health", "app-outage-status", "restart-listener",
                    "official-list", "official-read", "friends-moments-read", "list-reply-friends", "reply-friend-roster"):
         actions.add_parser(action)
@@ -2877,6 +2877,10 @@ def main():
             control_error(error.code)
         except (ui.TestError, OSError, ValueError, TypeError, KeyError, sqlite3.Error):
             control_error("moments_source_unavailable")
+        return
+    if args.action == "moments-rehearse":
+        from wechat_moments import rehearse_moment
+        print(json.dumps(rehearse_moment(ui.config(), runtime, args.state)))
         return
     if args.action in ("moments-post", "moments-preview"):
         from wechat_moments import moments_control, preview_control

@@ -21,7 +21,7 @@ it('enforces disk thresholds, log growth, rotation and two unreachable samples',
   expect(vmHealthDue(low, new Date(+now + 29 * 60_000))).toBe(false);
   expect(vmHealthDue(low, new Date(+now + 30 * 60_000))).toBe(true);
   const critical = vmHealthFindings(applyVmHealth(empty, { ...good, freeBytes: GB }, now));
-  expect(planDoctorReport(reconcileDoctor([], critical, now), true).problems[0]?.code).toBe('wechat.vmDiskCritical');
+  expect(planDoctorReport(reconcileDoctor([], critical, now), true, now).problems[0]?.code).toBe('wechat.vmDiskCritical');
   const yesterday = applyVmHealth(empty, { ...good, authLogBytes: 10 * MB }, new Date(+now - 86_400_000));
   expect(vmHealthFindings(applyVmHealth(yesterday, { ...good, authLogBytes: 311 * MB }, now))[0]?.code).toBe('wechat.vmLogGrowth');
   expect(vmHealthFindings(applyVmHealth(yesterday, good, now))).toEqual([]); // rotated, not negative growth

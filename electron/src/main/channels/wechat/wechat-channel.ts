@@ -14,7 +14,7 @@ import type { MomentAnswerContext, MomentPostOutcome, MomentPreviewOutcome } fro
 import { WECHAT_MOMENT_STAGES, isWeChatMomentStage } from '../../../shared/wechat-moment-stages';
 import type { WeChatDigestKind } from './wechat-context';
 import { wechatFollowupEvidenceReadSchema } from './wechat-followup-evidence';
-import { appOutageSchema, doctorSelfTestResultSchema, doctorVmHealthSchema, type AppOutage, type DoctorSelfTestResult, type DoctorVmHealth } from '../../../shared/doctor';
+import { type DoctorMomentRehearsalResult, appOutageSchema, doctorMomentRehearsalResultSchema, doctorSelfTestResultSchema, doctorVmHealthSchema, type AppOutage, type DoctorSelfTestResult, type DoctorVmHealth } from '../../../shared/doctor';
 import { wechatSendReasonSchema, type WeChatSendReason } from '../../../shared/wechat-send-diagnostics';
 
 const unavailable: WeChatChannelState = {
@@ -216,6 +216,12 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialA
   async selfTest(input: { id: string; text: string }): Promise<DoctorSelfTestResult> {
     await this.requirePrivateRoot();
     return doctorSelfTestResultSchema.parse(await this.run(['self-test'], input, 4096, 240_000));
+  }
+
+  /** Fills in a harmless Moments draft and discards it before Post. */
+  async rehearseMoment(): Promise<DoctorMomentRehearsalResult> {
+    await this.requirePrivateRoot();
+    return doctorMomentRehearsalResultSchema.parse(await this.run(['moments-rehearse'], undefined, 4096, 240_000));
   }
 
   async vmHealth(): Promise<DoctorVmHealth> {

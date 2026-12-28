@@ -164,7 +164,7 @@ const copy = {
       'asr.runtime': '离线语音文件夹缺失或不完整。', 'asr.worker': '本机语音识别停了。',
       'asr.protocol': '语音识别出错了，没有得到结果。', 'asr.timeout': '本地识别超时。',
       'diary.failed': '日记写入失败，请检查当前云端模型和隐私设置。', 'diary.schedulerFailed': '日记调度状态保存失败。',
-      'diary.timeout': '等待模型写日记超时，可以在日记页手动补写。',
+      'diary.timeout': '等待模型写日记超时，会自动重写，也可以在日记页手动补写。',
       'diary.noCloud': '日记需要当前选中的云端模型服务。',
       'diary.contextChanged': '对话或角色设置已变更，日记停止写入。',
       'diary.interrupted': '日记写入中断。', 'diary.disabled': '生成期间关闭了日记。',

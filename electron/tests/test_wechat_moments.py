@@ -285,6 +285,86 @@ class PostTest(unittest.TestCase):
         }), flush=True)
 
 
+class RehearsalTest(unittest.TestCase):
+    """The daily walk through the real posting steps. It may do anything except post."""
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state = self.root / "listener.db"
+        self.events = []
+
+    def rehearse(self, *, busy=False, paused=False, scope_ok=lambda choice: True, closes=True, lock=None):
+        import wechat_db_intake
+        import wechat_listener
+        import wechat_self_test
+
+        window = ("7", 0, 0, 600, 700)
+        closing = iter([True, closes])
+        with ExitStack() as stack:
+            def mock(target, name, **options):
+                return stack.enter_context(patch.object(target, name, **options))
+            mock(ui, "vm_operation", side_effect=lock or (lambda **_: nullcontext()))
+            mock(moments, "is_paused", return_value=paused)
+            mock(wechat_listener, "owner_record", return_value={})
+            mock(wechat_listener, "private_binding_key", return_value="owner")
+            mock(wechat_db_intake.DbIntake, "pins", return_value={"owner": object()})
+            mock(wechat_self_test, "owner_busy", return_value=busy)
+            mock(ui, "open_target", side_effect=lambda *_: self.events.append("chat"))
+            mock(ui, "guest", side_effect=lambda command, *_: self.events.append(command) or b"/home/agent")
+            mock(ui, "paste", side_effect=lambda text: self.events.append(f"paste {text}"))
+            mock(ui, "clear_clipboard")
+            mock(ui, "snapshot", side_effect=OSError("fixture has no screen"))
+            mock(moments, "wait_window", return_value=window)
+            mock(moments, "window_named", return_value=window)
+            mock(moments, "wait_file_picker_closed")
+            mock(moments, "composer_text", return_value=moments.REHEARSAL_TEXT)
+            mock(moments, "lines_in", return_value=[])
+            mock(moments, "require_label", side_effect=lambda _s, _p, _r, kind, **_o: {**line(kind), "kind": kind})
+            mock(moments, "confirm_visibility", side_effect=lambda _s, _p, _r, choice: self.events.append(f"scope {choice}"))
+            mock(moments, "visibility_matches", side_effect=lambda _s, _p, _r, _l, choice: scope_ok(choice))
+            mock(moments, "click_line", side_effect=lambda label: self.events.append(f"click {label['kind']}"))
+            mock(moments, "close_moments", side_effect=lambda *_: self.events.append("close") or next(closing))
+            mock(moments, "confirmed", side_effect=AssertionError("a rehearsal posts nothing"))
+            mock(moments.time, "sleep")
+            clock = iter(range(1000))
+            mock(moments.time, "monotonic", side_effect=lambda: next(clock))
+            return moments.rehearse_moment({"window": (0, 0, 800, 600), "ocr": "fixture"}, self.root, self.state)
+
+    def test_checks_both_scopes_ends_on_private_and_never_clicks_post(self):
+        self.assertEqual(self.rehearse(), {"status": "passed"})
+        self.assertEqual([event for event in self.events if event.startswith("scope")], ["scope all", "scope private"])
+        self.assertNotIn("click post", self.events)
+        self.assertEqual((self.events[0], self.events.count("close"), self.events[-1]), ("close", 2, "chat"))
+        self.assertTrue(self.events[-2].startswith("rm -f"))
+        with sqlite3.connect(self.state) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            self.assertFalse("wechat_moment_posts" in tables and db.execute("SELECT count(*) FROM wechat_moment_posts").fetchone()[0])
+
+    def test_names_the_step_that_changed_and_still_discards_the_draft(self):
+        result = self.rehearse(scope_ok=lambda choice: choice != "all")
+        self.assertEqual((result["status"], result["stage"]), ("failed", "visibility"))
+        self.assertEqual(self.events.count("close"), 2)
+        self.assertNotIn("click post", self.events)
+
+    def test_a_draft_left_over_the_chat_is_a_failure(self):
+        self.assertEqual(self.rehearse(closes=False), {"status": "failed", "stage": "window_changed"})
+
+    def test_yields_to_the_owner_a_pause_and_other_work(self):
+        def locked(**_options):
+            raise ui.OperationBusy("fixture busy")
+        self.assertEqual(self.rehearse(busy=True), {"status": "skipped"})
+        self.assertEqual(self.rehearse(paused=True), {"status": "paused"})
+        self.assertEqual(self.rehearse(lock=locked), {"status": "busy"})
+        self.assertEqual(self.events, [])
+
+    def test_the_picture_is_accepted_by_the_same_reader_as_a_real_one(self):
+        with Image.open(BytesIO(moments.rehearsal_image())) as image:
+            self.assertEqual((image.format, image.size), ("PNG", (240, 240)))
+        self.assertTrue(moments.normalized_image(moments.rehearsal_image()))
+
+
 def line(text, x=30, y=30):
     return {"text": text, "x": x, "y": y, "width": 60, "height": 22}
 

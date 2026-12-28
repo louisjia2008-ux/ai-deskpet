@@ -21,7 +21,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageOps, UnidentifiedImageError
 
 import vm_console as ui
 from wechat_messages import key
@@ -581,7 +581,8 @@ def close_moments(settings, path, rounds=6):
     return window_named("Moments") is None and window_named("Select File") is None
 
 
-def publish(settings, path, request, guest_paths, *, before_post, diagnostics):
+def compose(settings, path, request, guest_paths, scopes, *, diagnostics):
+    """Fill in one draft and check it, up to but not including the click. Returns the Post button."""
     diagnostics.stage = "open_window"
     left, top, _, _ = map(int, settings["window"])
     ui.guest(f"xdotool mousemove {left + SIDEBAR_MOMENTS[0]} {top + SIDEBAR_MOMENTS[1]} click 1")
@@ -612,14 +613,14 @@ def publish(settings, path, request, guest_paths, *, before_post, diagnostics):
     if composer_text(x, y) != request["text"]:
         raise ui.TestError("朋友圈草稿文字与待发布内容不一致。")
     diagnostics.stage = "visibility"
-    choice = "private" if request["visibility"] == "private" else "all"
-    confirm_visibility(settings, path, region, choice)
-    time.sleep(0.2)
-    deadline = time.monotonic() + 3
-    while not visibility_matches(settings, path, region, lines_in(settings, path, region), choice):
-        if time.monotonic() >= deadline:
-            raise ui.TestError("朋友圈可见范围与设置不一致。")
-        time.sleep(0.4)
+    for choice in scopes:
+        confirm_visibility(settings, path, region, choice)
+        time.sleep(0.2)
+        deadline = time.monotonic() + 3
+        while not visibility_matches(settings, path, region, lines_in(settings, path, region), choice):
+            if time.monotonic() >= deadline:
+                raise ui.TestError("朋友圈可见范围与设置不一致。")
+            time.sleep(0.4)
     diagnostics.stage = "text_verify"
     if composer_text(x, y) != request["text"]:
         raise ui.TestError("朋友圈草稿文字在发布前发生了变化。")
@@ -628,6 +629,11 @@ def publish(settings, path, request, guest_paths, *, before_post, diagnostics):
     diagnostics.stage = "window_changed"
     if window_named("Moments") != diagnostics.window:
         raise ui.TestError("朋友圈窗口在发布前发生了变化。")
+    return post
+
+
+def publish(settings, path, request, guest_paths, *, before_post, diagnostics):
+    post = compose(settings, path, request, guest_paths, ("private" if request["visibility"] == "private" else "all",), diagnostics=diagnostics)
     diagnostics.stage = "ledger"
     if before_post() is False:
         raise ui.TestError("未能记录本次朋友圈发布，未发布。")
@@ -747,6 +753,71 @@ def post_moment(settings, runtime, state_path, request):
         return {"status": "paused" if is_paused(runtime) else "busy"}
     except MOMENT_ERRORS:
         return {"status": "uncertain" if attempted else "retry", "stage": "ledger"}
+
+
+REHEARSAL_TEXT = "每日自检，不会发表"
+
+
+def rehearsal_image():
+    image = Image.new("RGB", (240, 240), "#f3f5f4")
+    ImageDraw.Draw(image).ellipse((60, 60, 180, 180), fill="#5b8f8a")
+    encoded = BytesIO()
+    image.save(encoded, format="PNG")
+    return encoded.getvalue()
+
+
+def rehearse_moment(settings, runtime, state_path):
+    """Walk through the owner's posting steps with a harmless draft, stop before Post, and discard it.
+
+    Both scopes are chosen in turn, ending on Private. Nothing here can click Post, so a changed
+    WeChat screen shows up in the morning instead of when the owner wants to share something.
+    """
+    from wechat_db_channel import DatabaseReader
+    from wechat_db_intake import DbIntake
+    from wechat_listener import owner_record, private_binding_key
+    from wechat_self_test import owner_busy
+
+    try:
+        with ui.vm_operation(wait=MOMENTS_LOCK_WAIT), TemporaryDirectory(prefix="deskpet-moment-rehearsal-") as tmp:
+            path = Path(tmp) / "screen.png"
+            diagnostics = MomentDiagnostics(settings, runtime, path, REHEARSAL_TEXT)
+            if is_paused(runtime):
+                return {"status": "paused"}
+            with WeChatState(state_path) as state:
+                pin = DbIntake.pins(state).get(private_binding_key(settings, owner_record(settings, runtime)))
+                # The owner's conversation always goes first.
+                if pin is None or owner_busy(state, pin, DatabaseReader(), time.time()):
+                    return {"status": "skipped"}
+            guest_path = None
+            try:
+                diagnostics.stage = "open_window"
+                close_moments(settings, path)
+                ui.open_target(settings, path, "private")
+                diagnostics.stage = "attach_images"
+                home = ui.guest('printf %s "$HOME"').decode("utf-8")
+                guest_path = f"{home}/.local/state/deskpet-wechat/moments/rehearsal-0.png"
+                ui.guest(f'mkdir -p "{GUEST_DIR}" && chmod 700 "{GUEST_DIR}" && rm -f "{GUEST_DIR}"/*.png')
+                ui.guest(f'cat > "{GUEST_DIR}/rehearsal-0.png"', rehearsal_image())
+                compose(settings, path, {"text": REHEARSAL_TEXT}, [guest_path], ("all", "private"), diagnostics=diagnostics)
+                result = {"status": "passed"}
+            except MOMENT_ERRORS:
+                result = diagnostics.failure(attempted=False, paused=is_paused(runtime))
+                if result["status"] not in ("paused", "restricted"):
+                    result["status"] = "failed"
+            closed = False
+            for clean in (lambda: dismiss_restriction(diagnostics.notice), lambda: close_moments(settings, path),
+                          lambda: ui.guest(f'rm -f "{GUEST_DIR}"/*.png') if guest_path else None,
+                          lambda: ui.open_target(settings, path, "private")):
+                try:
+                    closed = clean() is True or closed
+                except MOMENT_ERRORS:
+                    pass
+            # A draft that cannot be closed would cover the chat, which matters more than the rehearsal.
+            return result if closed or result["status"] != "passed" else {"status": "failed", "stage": "window_changed"}
+    except ui.OperationBusy:
+        return {"status": "paused" if is_paused(runtime) else "busy"}
+    except (*MOMENT_ERRORS, KeyError):
+        return {"status": "failed", "stage": "open_window"}
 
 
 def moments_control(settings, runtime, state_path):

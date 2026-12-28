@@ -1062,6 +1062,8 @@ export class AppController {
       },
       wechatSelfTest: input => { if (!this.#wechatChannel) throw new Error('doctor.unavailable'); return this.#wechatChannel.selfTest(input); },
       vmHealth: () => { if (!this.#wechatChannel) throw new Error('doctor.unavailable'); return this.#wechatChannel.vmHealth(); },
+      momentRehearsal: { wanted: async () => { const settings = await this.#wechatCloud?.assistantSettings(); return !!settings?.enabled && settings.moments; },
+        run: () => { if (!this.#wechatChannel) throw new Error('doctor.unavailable'); return this.#wechatChannel.rehearseMoment(); } },
       diagnose: (input, localOnly, signal) => doctorModel.diagnose(input, localOnly, signal),
       providerTest: signal => doctorModel.probe(signal),
       repairs: doctorRepairActions({ wechat: () => this.#wechatChannel ?? undefined, qq: this.#qq, telegram: this.#telegram,

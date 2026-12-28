@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ModelBindingIssue } from './model-bindings';
 import { describeWeChatSendDiagnostics, wechatSendReasonSchema } from './wechat-send-diagnostics';
-import { isWeChatMomentStage, WECHAT_MOMENT_STAGE_LABELS } from './wechat-moment-stages';
+import { isWeChatMomentStage, WECHAT_MOMENT_STAGES, WECHAT_MOMENT_STAGE_LABELS } from './wechat-moment-stages';
 
 /** One problem the doctor noticed. Codes, counts and times only: never message content, names or who sent anything. */
 export const doctorCaseSchema = z.object({
@@ -96,6 +96,16 @@ export type DoctorProviderTestResult = z.infer<typeof doctorProviderTestResultSc
 export const doctorProviderTestRecordSchema = doctorProviderTestResultSchema.extend({ at: z.iso.datetime(), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u) });
 export type DoctorProviderTestRecord = z.infer<typeof doctorProviderTestRecordSchema>;
 
+/** The daily walk through posting a Moment that stops before Post. */
+export const doctorMomentRehearsalResultSchema = z.object({ status: z.enum(['passed', 'failed', 'restricted', 'busy', 'paused', 'skipped']), stage: z.enum(WECHAT_MOMENT_STAGES).optional() });
+export type DoctorMomentRehearsalResult = z.infer<typeof doctorMomentRehearsalResultSchema>;
+export const doctorMomentRehearsalSchema = z.strictObject({
+  day: z.string().max(10).default(''), attempts: z.number().int().nonnegative().default(0), nextAt: z.iso.datetime().nullable().default(null),
+  complete: z.boolean().default(false), failures: z.number().int().nonnegative().default(0), passedAt: z.iso.datetime().nullable().default(null),
+  last: z.strictObject({ at: z.iso.datetime(), status: z.enum(['passed', 'failed', 'restricted']), stage: z.enum(WECHAT_MOMENT_STAGES).nullable() }).nullable().default(null),
+});
+export type DoctorMomentRehearsal = z.infer<typeof doctorMomentRehearsalSchema>;
+
 export const doctorRepairIdSchema = z.enum(['wechat', 'qq', 'telegram', 'asr', 'knowledge', 'minecraft']);
 export type DoctorRepairId = z.infer<typeof doctorRepairIdSchema>;
 export const DOCTOR_REPAIR_LOG_LIMIT = 100;
@@ -134,6 +144,7 @@ export const doctorStateSchema = z.object({
   diagnoses: z.strictObject({ day: z.string().max(10), count: z.number().int().nonnegative() }).default({ day: '', count: 0 }),
   providerTestDay: z.string().max(10).default(''),
   providerTests: z.array(doctorProviderTestRecordSchema).max(14).default([]),
+  momentRehearsal: doctorMomentRehearsalSchema.default(() => doctorMomentRehearsalSchema.parse({})),
 }).strict();
 export type DoctorState = z.infer<typeof doctorStateSchema>;
 
@@ -160,6 +171,7 @@ export interface DoctorStatus {
   diagnosis: DoctorDiagnosis | null;
   runbooks: Record<string, DoctorRunbookEntry>;
   providerTests: DoctorProviderTestRecord[];
+  momentRehearsal: DoctorMomentRehearsal;
   appOutage?: AppOutage | null;
   modelIssues?: ModelBindingIssue[];
   /** Local Doctor IPC only. Never included in diagnostic reports or model input. */
@@ -203,6 +215,7 @@ export const DOCTOR_CODES: Record<string, string> = {
   'wechat.momentFailed': '朋友圈请求失败。', 'wechat.momentUncertain': '朋友圈可能已经发了，请在手机核对，不要重复发。',
   'wechat.momentRestricted': '微信提示账号有风险，暂时不能发朋友圈，需要在手机微信里处理。草稿已保留。',
   'wechat.momentPublishUnconfirmed': '无法确认朋友圈是否发布，请在手机核对。',
+  'wechat.momentRehearsalFailed': '今天的发布演练没走通，现在让她发朋友圈多半会失败。',
   'qq.offline': 'QQ 连接断开了。', 'qq.deliveryFailed': '有 QQ 消息发送失败。', 'qq.uncertain': '有 QQ 消息不确定是否送达。',
   'qq.resolvedUnknown': 'QQ 消息仍无法确认是否送达，不会自动重发。',
   'telegram.offline': 'Telegram 连接断开了。', 'telegram.uncertain': '有 Telegram 消息不确定是否送达。',
@@ -215,7 +228,7 @@ export const DOCTOR_CODES: Record<string, string> = {
   'knowledge.embeddingModelMissing': '本机 Ollama 缺少知识库选用的嵌入模型。',
   'knowledge.indexRepeatedFailures': '知识库索引连续失败，可在运行状态查看上次错误码。',
   'diary.failed': '日记写入失败。', 'diary.storage': '加密日记读取失败（原文件没有覆盖）。',
-  'diary.timeout': '等待模型写日记超时，可以在日记页手动补写。',
+  'diary.timeout': '等待模型写日记超时，会自动重写，也可以在日记页手动补写。',
   'diary.noCloud': '日记需要当前选中的云端模型服务。',
   'diary.contextChanged': '对话或角色设置已变更，日记停止写入。',
   'diary.interrupted': '日记写入中断。', 'diary.disabled': '生成期间关闭了日记。',

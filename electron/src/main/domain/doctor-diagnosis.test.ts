@@ -33,7 +33,7 @@ describe('doctor runbook, grouping and privacy', () => {
       expect(groupDoctorProblems([{ code: rule.all[0] }])[0]?.title).toBeNull();
     }
     const cases = reconcileDoctor([], ['wechat.stale', 'wechat.vmUnreachable', 'wechat.selfTestFailed', 'provider.quota'].map(finding), now);
-    const text = formatDoctorReport({ problems: cases, recovered: [], digest: false });
+    const text = formatDoctorReport({ problems: cases, recovered: [] }, now);
     expect(text).toContain('发现 2 个问题');
     expect(text).toContain('微信虚拟机可能整体不可用');
     expect(text).toContain('额度');
@@ -49,16 +49,16 @@ describe('doctor runbook, grouping and privacy', () => {
     const findings = doctorFindings(health, { diskFreeBytes: null, uncleanExitOf: null, wechat: null });
     expect(findings).toEqual([expect.objectContaining({ feature: 'wechat-moments', code })]);
     const problems = reconcileDoctor([], findings, now);
-    expect(formatDoctorReport({ problems, recovered: [], digest: false })).toContain(reason);
+    expect(formatDoctorReport({ problems, recovered: [] }, now)).toContain(reason);
   });
 
   it('merges a new symptom with an already reported open root-cause symptom', () => {
     const cases = reconcileDoctor([], ['wechat.stale', 'wechat.vmUnreachable', 'wechat.selfTestFailed'].map(finding), now)
-      .map(entry => ({ ...entry, seen: 2, reported: entry.code === 'wechat.stale' ? 'qq' as const : null }));
-    const plan = planDoctorReport(cases, false);
+      .map(entry => ({ ...entry, seen: 40, ...(entry.code === 'wechat.stale' ? { reported: 'qq' as const, reportedAt: now.toISOString() } : {}) }));
+    const later = new Date(now.getTime() + 31 * 60_000), plan = planDoctorReport(cases, false, later);
     expect(plan.problems).toHaveLength(3);
-    expect(formatDoctorReport(plan)).toContain('发现 1 个问题');
-    expect(formatDoctorReport(plan)).toContain('微信虚拟机可能整体不可用');
+    expect(formatDoctorReport(plan, later)).toContain('发现 1 个问题');
+    expect(formatDoctorReport(plan, later)).toContain('微信虚拟机可能整体不可用');
   });
 
   it('projects only whitelisted fields; poisoned details, messages and paths cannot enter model facts', () => {

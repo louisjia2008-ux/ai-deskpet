@@ -109,7 +109,7 @@ describe('doctor send integration', () => {
     const failed = JSON.parse(await readFile(join(root, 'doctor.json'), 'utf8')).data.selfTests[0];
     expect(failed).not.toHaveProperty('preflightReason');
     now = at('09:29'); await doctor.check(); expect(test).toHaveBeenCalledTimes(1);
-    now = at('09:30'); await doctor.check(); await doctor.check();
+    for (let minute = 0; minute <= 30; minute++) { now = new Date(+at('09:30') + minute * 60_000); await doctor.check(); }
     expect(doctor.status().cases[0]).toMatchObject({ code: 'wechat.selfTestFailed', reported: 'qq' });
     await doctor.checkup(); expect(test).toHaveBeenCalledTimes(2);
     test.mockImplementation(async () => result('passed'));
@@ -140,6 +140,7 @@ describe('doctor send integration', () => {
       for (let n = 0; n < 6; n++) { now = new Date(+dayAt(day) + n * 10 * 60_000); await doctor.check(); }
       await doctor.check();
     }
+    for (let minute = 0; minute <= 30; minute++) { now = new Date(now.getTime() + 60_000); await doctor.check(); }
     expect(test).toHaveBeenCalledTimes(12);
     expect(doctor.status().cases).toEqual([expect.objectContaining({ code: 'wechat.selfTestSkipped', reported: 'qq' })]);
     expect(sendQq).toHaveBeenCalledOnce();

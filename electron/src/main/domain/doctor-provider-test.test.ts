@@ -47,7 +47,7 @@ it('opens a slow-provider case on the second date and recovers after the next fa
       sendQq, notifyDesktop: () => true, providerTest: probe });
     await doctor.initialize(); await doctor.check(); await doctor.check();
     expect(doctor.status().open).toBe(0);
-    now = new Date('2026-11-18T09:00:00Z'); await doctor.check(); await doctor.check();
+    for (let minute = 0; minute <= 30; minute++) { now = new Date(Date.parse('2026-11-18T09:00:00Z') + minute * 60_000); await doctor.check(); }
     expect(doctor.status().cases).toEqual([expect.objectContaining({ code: 'provider.selfTestSlow', reported: 'qq' })]);
     durationMs = 10; now = new Date('2026-11-19T09:00:00Z'); await doctor.check();
     expect(doctor.status().open).toBe(0);
@@ -96,10 +96,10 @@ it('runs at most once per local day after 07:00, persists the day across restart
     await doctor.shutdown();
     const restarted = new DoctorService(deps); await restarted.initialize(); await restarted.check();
     expect(probe).toHaveBeenCalledTimes(1);
-    now = new Date('2026-11-18T07:00:00Z'); await restarted.check(); await restarted.check();
-    expect(restarted.status().cases[0]).toMatchObject({ code: 'provider.selfTestFailed', reported: 'held' });
+    for (let minute = 0; minute < 40; minute++) { now = new Date(Date.parse('2026-11-18T07:00:00Z') + minute * 60_000); await restarted.check(); }
+    expect(restarted.status().cases[0]).toMatchObject({ code: 'provider.selfTestFailed', reported: null });
     await restarted.checkup(); expect(probe).toHaveBeenCalledTimes(2);
-    expect(deps.sendQq).not.toHaveBeenCalled(); // held until the 08:00 digest
+    expect(deps.sendQq).not.toHaveBeenCalled(); // quiet until 08:00
     now = new Date('2026-11-18T08:00:00Z'); await restarted.check();
     expect(deps.sendQq).toHaveBeenCalledOnce();
     await restarted.shutdown();

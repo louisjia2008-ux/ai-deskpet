@@ -18,6 +18,7 @@ const fixed: Record<string, DoctorRunbookEntry> = {
   'wechat.momentListenerPaused': { causes: ['微信监听处于暂停状态'], actions: ['需要继续使用朋友圈时，先在微信渠道设置恢复监听。'] },
   'wechat.momentWindowError': { causes: ['朋友圈发布流程中的一个步骤未完成'], actions: ['在医生页查看失败步骤和本机截图（如有），确认微信窗口状态。'] },
   'wechat.momentRestricted': { causes: ['微信窗口显示了账号风险或朋友圈发表限制提示'], actions: ['在手机微信里处理提示，再在主人私聊回复「再发一次」。'] },
+  'wechat.momentRehearsalFailed': { causes: ['微信界面有变化，桌宠没认出来', '微信窗口上有没关掉的提示'], actions: ['急着发的话先用手机发。这通常要改桌宠的程序，把这条提醒里卡住的步骤告诉帮你修它的人。'] },
   'wechat.selfTestSkipped': { causes: ['回复队列卡住或监听暂停'], actions: ['在运行状态查看微信队列是否有未确认的消息'] },
   'wechat.vmUnreachable': { causes: ['微信虚拟机未运行或连接不可用', '客体只读体检接口不可用'], actions: ['打开微信虚拟机窗口，查看是否仍在运行和登录。'] },
   'wechat.vmDiskLow': vmDisk, 'wechat.vmDiskCritical': vmDisk, 'wechat.vmLogGrowth': vmDisk,

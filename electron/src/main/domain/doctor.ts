@@ -1,7 +1,7 @@
 import type { HealthItem, HealthSnapshot } from '../../shared/attention';
 import { DOCTOR_FEATURES, closesWithoutRecovery, describeDoctorCase, doctorClock, safeDoctorCode, safeDoctorDetail, safeDoctorFeature, type DoctorCase } from '../../shared/doctor';
 import type { WeChatChannelState } from '../../shared/wechat-channel';
-import { doctorStaticAdvice, groupDoctorProblems } from './doctor-runbook';
+import { doctorRunbook, doctorStaticAdvice, groupDoctorProblems } from './doctor-runbook';
 
 /** What one check found. Codes, counts and times only. */
 export interface DoctorFinding {
@@ -86,20 +86,32 @@ export const doctorFindings = (health: HealthSnapshot, extras: DoctorExtras): Do
   return findings;
 };
 
+// These hold several unrelated checks, so a new code there is a new problem rather than the old one in other words.
+const MIXED_FEATURES = new Set(['wechat', 'system', 'provider', 'app', 'minecraft']);
+const scopeOf = (entry: Pick<DoctorCase, 'key' | 'code'>): string => entry.key.split(`:${entry.code}`)[0]!;
+
 /** Open, update and close cases. A problem must still be there at the next check before it is reported, except one-off events. */
 export const reconcileDoctor = (cases: readonly DoctorCase[], findings: readonly DoctorFinding[], now: Date,
   acknowledged: ReadonlySet<string> = new Set()): DoctorCase[] => {
   const at = now.toISOString(), current = new Map(findings.filter(finding => !acknowledged.has(finding.key)).map(finding => [finding.key, finding]));
+  const gone: DoctorCase[] = [];
   const next = cases.map(entry => {
     if (entry.resolvedAt !== null) return entry;
     if (acknowledged.has(entry.key)) return { ...entry, resolvedAt: at, acknowledged: true as const };
     const finding = current.get(entry.key);
-    if (!finding) return { ...entry, resolvedAt: at };
+    if (!finding) { const closed = { ...entry, resolvedAt: at }; gone.push(closed); return closed; }
     current.delete(entry.key);
     return { ...entry, seen: entry.seen + 1, lastSeenAt: at, detail: finding.detail, severity: finding.severity };
   });
-  for (const finding of current.values()) next.push({ ...finding, openedAt: at, lastSeenAt: at, resolvedAt: null, seen: 1,
-    reported: null, reportedAt: null, recoveryReported: false });
+  for (const finding of current.values()) {
+    // A feature that fails at another step has still been broken since the first one.
+    const before = finding.event || MIXED_FEATURES.has(finding.feature) ? undefined
+      : gone.find(entry => !entry.event && !entry.recoveryReported && entry.feature === finding.feature && scopeOf(entry) === scopeOf(finding));
+    if (before) before.recoveryReported = true;
+    next.push({ ...finding, openedAt: before?.openedAt ?? at, lastSeenAt: at, resolvedAt: null, seen: before ? before.seen + 1 : 1,
+      reported: before && doctorPatience(before) === doctorPatience(finding) ? before.reported : null,
+      reportedAt: before && doctorPatience(before) === doctorPatience(finding) ? before.reportedAt : null, recoveryReported: false });
+  }
   return retainDoctorCases(next);
 };
 
@@ -110,17 +122,33 @@ export const retainDoctorCases = (next: DoctorCase[]): DoctorCase[] => {
   return next.filter(entry => entry.resolvedAt === null || keep.has(entry));
 };
 
-export interface DoctorReport {
-  /** New problems, or during the morning digest everything held overnight. */
-  problems: DoctorCase[];
-  recovered: DoctorCase[];
-  /** Problems first noticed during quiet hours, to mark held. */
-  held: DoctorCase[];
-  digest: boolean;
-}
+export interface DoctorReport { problems: DoctorCase[]; recovered: DoctorCase[] }
 
-const urgentDisk = (entry: DoctorCase): boolean => entry.code === 'system.diskCritical' || entry.code === 'wechat.vmDiskCritical';
-const ready = (entry: DoctorCase): boolean => entry.resolvedAt === null && entry.reported === null && (entry.event || entry.seen >= 2 || urgentDisk(entry));
+const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
+const URGENT = new Set(['system.diskCritical', 'wechat.vmDiskCritical']);
+/** Nothing repairs these by itself, so waiting only costs the owner time. */
+const TELL_NOW = new Set([...URGENT, 'provider.authentication', 'provider.quota', 'wechat.dropped', 'wechat.momentRestricted']);
+/** Already seen on two days or tries before it becomes a finding, or it stays broken until someone looks. */
+const TELL_SOON = new Set(['provider.selfTestFailed', 'provider.selfTestSlow', 'wechat.selfTestSkipped', 'wechat.selfTestUncertain', 'minecraft.gaveUp', 'diary.storage', 'wechat.momentRehearsalFailed']);
+/** The owner can do nothing with these. They stay on the 运行状态 page. */
+const PAGE_ONLY = new Set(['app.uncleanExit', 'wechat.skipped', 'qq.uncertain']);
+
+/** How long a problem may last before the owner hears of it, or null for never. Most faults mend themselves within minutes,
+ * and something that runs once a day has only failed twice in a row after a little more than a day. */
+export const doctorPatience = (entry: Pick<DoctorCase, 'code' | 'feature' | 'severity' | 'event'>): number | null =>
+  PAGE_ONLY.has(entry.code) ? null : TELL_NOW.has(entry.code) ? 0
+    : TELL_SOON.has(entry.code) || !entry.event && entry.severity === 'error' && ['wechat', 'qq', 'telegram'].includes(entry.feature) ? 30 * MINUTE : 26 * 60 * MINUTE;
+
+/** Told once, then again after 1, 3 and 7 days and weekly from there. */
+const reminders = (age: number): number => age < DAY ? 0 : age < 3 * DAY ? 1 : age < 7 * DAY ? 2 : 3 + Math.floor((age - 7 * DAY) / (7 * DAY));
+const due = (entry: DoctorCase, now: number): boolean => {
+  const patience = doctorPatience(entry), opened = Date.parse(entry.openedAt);
+  if (entry.resolvedAt !== null || patience === null || now - opened < patience) return false;
+  // A night asleep is not half an hour of trouble: those minutes must have been watched.
+  if (!entry.event && !URGENT.has(entry.code) && entry.seen < (patience === 30 * MINUTE ? 15 : 2)) return false;
+  if (entry.reported === null || entry.reported === 'held' || !entry.reportedAt) return true;
+  return !entry.event && reminders(now - opened) > reminders(Date.parse(entry.reportedAt) - opened);
+};
 
 /** A newly confirmed symptom may belong to a root cause whose older symptom was already reported. */
 const rootCauseContext = (selected: DoctorCase[], cases: readonly DoctorCase[]): DoctorCase[] => {
@@ -130,30 +158,34 @@ const rootCauseContext = (selected: DoctorCase[], cases: readonly DoctorCase[]):
   return [...result];
 };
 
-/** What to tell the owner now. Quiet hours hold everything but a nearly full disk until the morning. */
-export const planDoctorReport = (cases: readonly DoctorCase[], quiet: boolean): DoctorReport => {
-  const fresh = cases.filter(ready);
-  if (quiet) {
-    const urgent = fresh.filter(urgentDisk);
-    return { problems: urgent, recovered: [], held: fresh.filter(entry => !urgent.includes(entry)), digest: false };
-  }
-  const held = cases.filter(entry => entry.reported === 'held' && !entry.acknowledged
-    && (entry.resolvedAt === null || !closesWithoutRecovery(entry.code)));
-  return { problems: rootCauseContext([...held, ...fresh], cases), held: [], digest: held.length > 0,
+/** What to tell the owner now. During quiet hours only a nearly full disk; whatever is still broken in the morning comes then,
+ * and what mended itself overnight is never mentioned. */
+export const planDoctorReport = (cases: readonly DoctorCase[], quiet: boolean, now: Date): DoctorReport => {
+  const ripe = cases.filter(entry => due(entry, now.getTime()));
+  if (quiet) return { problems: ripe.filter(entry => URGENT.has(entry.code)), recovered: [] };
+  return { problems: rootCauseContext(ripe, cases),
     recovered: cases.filter(entry => entry.resolvedAt !== null && !entry.event && !closesWithoutRecovery(entry.code) && !entry.recoveryReported && !entry.acknowledged
       && (entry.reported === 'qq' || entry.reported === 'desktop')) };
 };
 
-export const formatDoctorReport = (report: Pick<DoctorReport, 'problems' | 'recovered' | 'digest'>, timeZone?: string, diagnosis?: string | null): string | null => {
+const brokenFor = (entry: DoctorCase, now: Date, timeZone?: string): string => {
+  const age = now.getTime() - Date.parse(entry.openedAt);
+  return entry.event || age < DAY ? '' : `已经 ${Math.floor(age / DAY)} 天了（${doctorClock(entry.openedAt, timeZone)} 起）。`;
+};
+
+/** Each problem comes with its likely cause and what to do, so the owner need not look anything up. */
+export const formatDoctorReport = (report: DoctorReport, now: Date, timeZone?: string, diagnosis?: string | null): string | null => {
   const lines: string[] = [];
   if (report.problems.length) {
-    const groups = groupDoctorProblems(report.problems);
-    lines.push(report.digest ? `【医生】夜里记录到 ${groups.length} 个问题：` : `【医生】发现 ${groups.length} 个问题：`);
+    const groups = groupDoctorProblems(report.problems), long = report.problems.every(entry => brokenFor(entry, now, timeZone));
+    lines.push(long ? `【医生】有 ${groups.length} 件事坏了一天以上：` : `【医生】发现 ${groups.length} 个问题：`);
     groups.forEach((group, index) => {
       if (group.title) {
         lines.push(`${index + 1}. ${group.title}：`);
-        group.entries.forEach(entry => lines.push(`  - ${describeDoctorCase(entry, timeZone)}${entry.resolvedAt ? '（已恢复）' : ''}`));
-      } else lines.push(`${index + 1}. ${describeDoctorCase(group.entries[0]!, timeZone)}${group.entries[0]!.resolvedAt ? '（已恢复）' : ''}`);
+        group.entries.forEach(entry => lines.push(`  - ${describeDoctorCase(entry, timeZone)}${brokenFor(entry, now, timeZone)}`));
+      } else lines.push(`${index + 1}. ${describeDoctorCase(group.entries[0]!, timeZone)}${brokenFor(group.entries[0]!, now, timeZone)}`);
+      const { causes, actions } = doctorRunbook(group.entries[0]!.code);
+      lines.push(`   可能是：${causes.join('，或')}。`, `   怎么办：${actions[0]!}`);
     });
   }
   if (report.recovered.length) {
@@ -161,7 +193,7 @@ export const formatDoctorReport = (report: Pick<DoctorReport, 'problems' | 'reco
     lines.push(report.problems.length ? `已恢复：${names}。` : `【医生】已恢复：${names}。`);
   }
   if (!lines.length) return null;
-  if (report.problems.length) lines.push(diagnosis ? `医生的看法：${diagnosis}` : doctorStaticAdvice(report.problems), '详情见桌宠「动态 → 医生」。');
+  if (report.problems.length) { if (diagnosis) lines.push(`医生的看法：${diagnosis}`); lines.push('详情见桌宠「动态 → 医生」。'); }
   return lines.join('\n');
 };
 

@@ -3,13 +3,14 @@ import type { JSX } from 'react';
 import type { AttentionAPI } from '../../shared/attention';
 import { DOCTOR_REPAIR_ACTIONS, DOCTOR_SELF_TEST_STAGES, DOCTOR_SELF_TEST_STAGE_LABELS, closesWithoutRecovery, describeDoctorCase, type DoctorCase, type DoctorStatus } from '../../shared/doctor';
 import { wechatSendDiagnostics } from '../../shared/wechat-send-diagnostics';
+import { WECHAT_MOMENT_STAGE_LABELS } from '../../shared/wechat-moment-stages';
 import './attention-center.css';
 import { ModelBindingIssues } from './ModelBindingIssues';
 
 type Locale = 'en' | 'zh-CN';
 const copy = {
   en: {
-    title: 'Doctor', intro: 'The doctor checks her background services and reports problems on QQ or through a desktop notification. Send 「体检」 in your QQ or WeChat private chat for a checkup.',
+    title: 'Doctor', intro: 'The doctor checks her background services every minute. What mends itself is only listed here; what stays broken is reported on QQ or by a desktop notification, with the cause and what to do. Send 「体检」 in your QQ or WeChat private chat for a checkup.',
     repair: 'Automatic repairs', repairHint: 'Restart stalled services, reconnect channels and reindex the knowledge vault.',
     repairHistory: 'Recent repairs', noRepairs: 'No repairs recorded yet.',
     results: { running: 'Checking recovery', recovered: 'Recovered', failed: 'Still failing' },
@@ -19,10 +20,10 @@ const copy = {
     empty: 'No problems recorded yet.', openState: 'Open', resolved: 'Recovered', since: 'Noticed ', until: ' · recovered ',
     acknowledged: 'Acknowledged', acknowledgedAt: ' · acknowledged ', closed: 'Closed', closedAt: ' · closed ',
     reported: { qq: 'Told you on QQ', desktop: 'Desktop notification', held: 'Held for the morning', failed: 'Could not tell you' } satisfies Record<NonNullable<DoctorCase['reported']>, string>,
-    waiting: 'Waiting for the next check before reporting',
+    waiting: 'Not reported yet', quiet: 'Not reported',
   },
   'zh-CN': {
-    title: '医生', intro: '医生会检查后台服务，通过 QQ 或桌面通知报告异常。在 QQ 或微信主人私聊发送「体检」可查看当前状态。',
+    title: '医生', intro: '医生每分钟看一次后台服务。自己好了的只记在这里；一直没好的，会在 QQ 或桌面通知里告诉你原因和怎么办。在 QQ 或微信主人私聊发送「体检」可查看当前状态。',
     repair: '自动修复', repairHint: '重启停住的服务、重连渠道、重新索引知识库。',
     repairHistory: '最近的修复记录', noRepairs: '还没有修复记录。',
     results: { running: '正在验证', recovered: '已恢复', failed: '尚未恢复' },
@@ -32,7 +33,7 @@ const copy = {
     empty: '还没有记录到问题。', openState: '未恢复', resolved: '已恢复', since: '发现于 ', until: ' · 恢复于 ',
     acknowledged: '已知道', acknowledgedAt: ' · 确认于 ', closed: '已关闭', closedAt: ' · 关闭于 ',
     reported: { qq: '已在 QQ 告诉你', desktop: '已发桌面通知', held: '深夜记录，早上汇总', failed: '没能通知到你' } satisfies Record<NonNullable<DoctorCase['reported']>, string>,
-    waiting: '等下一次检查确认后再报告',
+    waiting: '还没打扰你', quiet: '没有打扰你',
   },
 };
 
@@ -72,7 +73,7 @@ export const DoctorPanel = ({ api, locale }: { api: AttentionAPI; locale: string
         <ul>{status.runbooks[entry.code]!.actions.map(action => <li key={action}>{action}</li>)}</ul>
       </details>}
       <p className="attention-note">{text.since}{time(entry.openedAt)}{entry.resolvedAt && <>{until}{time(entry.resolvedAt)}</>}
-        {showReport && <> · {entry.reported ? text.reported[entry.reported] : text.waiting}</>} · <code>{entry.code}</code></p>
+        {showReport && <> · {entry.reported ? text.reported[entry.reported] : entry.resolvedAt ? text.quiet : text.waiting}</>} · <code>{entry.code}</code></p>
       {entry.feature !== 'wechat-moments' && entry.detail && (DOCTOR_SELF_TEST_STAGES as readonly string[]).includes(entry.detail) && <p className="attention-note">
         {lang === 'zh-CN' ? '阶段：' : 'Stage: '}{lang === 'zh-CN' ? DOCTOR_SELF_TEST_STAGE_LABELS[entry.detail as typeof DOCTOR_SELF_TEST_STAGES[number]] : entry.detail}</p>}
     </article>;
@@ -124,6 +125,10 @@ export const DoctorPanel = ({ api, locale }: { api: AttentionAPI; locale: string
           </p>}
           <ul>{DOCTOR_SELF_TEST_STAGES.map(stage => <li key={stage}>{lang === 'zh-CN' ? DOCTOR_SELF_TEST_STAGE_LABELS[stage] : stage}：{latest.stages[stage] ? '✓' : '—'}</li>)}</ul></>}
       </article>
+      {status.momentRehearsal?.last && <article className="attention-card"><h2>{lang === 'zh-CN' ? '朋友圈每日演练' : 'Daily Moments rehearsal'}</h2>
+        <p>{time(status.momentRehearsal.last.at)} · {status.momentRehearsal.last.status === 'passed' ? (lang === 'zh-CN' ? '走通了' : 'Passed') : (lang === 'zh-CN' ? '没走通' : 'Failed')}
+          {status.momentRehearsal.last.stage && <>：{lang === 'zh-CN' ? WECHAT_MOMENT_STAGE_LABELS[status.momentRehearsal.last.stage] : status.momentRehearsal.last.stage}</>}</p>
+        <p className="attention-note">{lang === 'zh-CN' ? '走到「发表」前就停下，草稿会丢掉，不会真的发出去。' : 'It stops before Post and discards the draft. Nothing is published.'}</p></article>}
       {status.vm.latest && <article className="attention-card"><h2>{lang === 'zh-CN' ? '微信虚拟机' : 'WeChat VM'}</h2>
         <p>{lang === 'zh-CN' ? '磁盘剩余 ' : 'Disk free '}{(status.vm.latest.freeBytes / 1024 ** 3).toFixed(1)} GB · {lang === 'zh-CN' ? '日志 ' : 'Logs '}{((status.vm.latest.authLogBytes + status.vm.latest.journalBytes) / 1024 ** 2).toFixed(0)} MB</p>
         <p className="attention-note">{time(status.vm.latest.at)} · {status.vm.failures ? (lang === 'zh-CN' ? '最近采样失败' : 'Latest sample failed') : '✓'}</p></article>}

@@ -15,7 +15,7 @@ const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), 'deskpet-wechat-reminder-')); roots.push(root);
   const open = async () => { const repo = new DomainRepository(join(root, 'profile.enc.json'), { getVaultKey: async () => Buffer.alloc(32, 7) }); await repo.initialize(); return repo; };
   const clock = { now: start, live: binding as string | null, available: true };
-  const deliver = vi.fn(async (_input: { binding: string; deliveryId: string; text: string }): Promise<OwnerDeliveryOutcome> => ({ status: 'sent' })), ring = vi.fn(async () => undefined), changed = vi.fn();
+  const deliver = vi.fn<(input: { binding: string; deliveryId: string; text: string }) => Promise<OwnerDeliveryOutcome>>(async () => ({ status: 'sent' })), ring = vi.fn(async () => undefined), changed = vi.fn();
   const service = (repository: DomainRepository) => new WeChatReminders(repository, { available: () => clock.available, binding: async () => clock.live, deliver, ring, changed, now: () => clock.now });
   const repository = await open();
   return { open, repository, clock, deliver, ring, service, reminders: service(repository) };

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HealthItem, HealthSnapshot } from '../../shared/attention';
 import type { WeChatChannelState } from '../../shared/wechat-channel';
 import {
-  DISK_CRITICAL_BYTES, DOCTOR_DAILY_LIMIT, doctorFindings, formatCheckup, formatDoctorReport, isDoctorQuiet, planDoctorReport, reconcileDoctor,
+  DISK_CRITICAL_BYTES, DOCTOR_DAILY_LIMIT, doctorFindings, doctorPatience, formatCheckup, formatDoctorReport, isDoctorQuiet, planDoctorReport, reconcileDoctor,
 } from './doctor';
 import { DoctorService } from './doctor-service';
 import type { DoctorServiceDeps } from './doctor-service';
@@ -42,7 +42,7 @@ describe('doctor findings', () => {
 });
 
 describe('doctor cases and reports', () => {
-  it('waits for a second check for a missing embedding model or repeated index failures', () => {
+  it('waits until something that is not urgent has been broken for more than a day', () => {
     const checks = (code: string, failures = 0) => doctorFindings(health(item('knowledge', 'failing', code, failures)), extras());
     expect(checks('knowledge.indexStale')).toEqual([]);
     expect(checks('knowledge.readFailed', 1)).toEqual([]);
@@ -51,42 +51,82 @@ describe('doctor cases and reports', () => {
       ['knowledge.embeddingModelMissing', null], ['knowledge.indexRepeatedFailures', '2'],
     ]);
     const first = reconcileDoctor([], findings, at('12:00'));
-    expect(planDoctorReport(first, false).problems).toEqual([]);
-    const second = reconcileDoctor(first, findings, at('12:01'));
-    expect(planDoctorReport(second, false).problems).toHaveLength(2);
+    const later = (hours: number) => new Date(at('12:00').getTime() + hours * 3_600_000);
+    const second = reconcileDoctor(first, findings, later(25));
+    expect(planDoctorReport(second, false, later(25)).problems).toEqual([]);
+    expect(planDoctorReport(second, false, later(26)).problems).toHaveLength(2);
+    expect(formatDoctorReport(planDoctorReport(second, false, later(50)), later(50), TZ)).toBe(['【医生】有 2 件事坏了一天以上：',
+      '1. 知识库：本机 Ollama 缺少知识库选用的嵌入模型。已经 2 天了（11/16 12:00 起）。', '   可能是：选用的嵌入模型尚未准备好。', '   怎么办：在知识库设置核对嵌入模型是否已准备好。',
+      '2. 知识库：知识库索引连续失败，可在运行状态查看上次错误码。已经 2 天了（11/16 12:00 起）。', '   可能是：知识库读取或索引连续失败，或本机嵌入服务不可用。', '   怎么办：在知识库运行状态查看上次错误类型。',
+      '详情见桌宠「动态 → 医生」。'].join('\n'));
+  });
+
+  it('reminds the owner after three and seven days, then weekly, and never of something they cannot change', () => {
+    const [finding] = doctorFindings(health(item('diary', 'failing', 'diary.timeout')), extras());
+    let cases = reconcileDoctor([], [finding!], at('12:00')); const told: number[] = [];
+    for (let hour = 1; hour <= 24 * 24; hour++) {
+      const now = new Date(at('12:00').getTime() + hour * 3_600_000);
+      cases = reconcileDoctor(cases, [finding!], now);
+      if (planDoctorReport(cases, false, now).problems.length) { told.push(hour); cases = cases.map(entry => ({ ...entry, reported: 'qq' as const, reportedAt: now.toISOString() })); }
+    }
+    expect(told).toEqual([26, 3 * 24, 7 * 24, 14 * 24, 21 * 24]);
+    for (const code of ['app.uncleanExit', 'wechat.skipped', 'qq.uncertain']) expect(doctorPatience({ code, feature: 'qq', severity: 'warning', event: false })).toBeNull();
+  });
+
+  it('counts from the first failure when a feature starts failing at another step', () => {
+    const moments = (stage: 'visibility' | 'camera') => doctorFindings(health({ ...item('wechat-moments', 'failing', 'wechat.momentWindowError', 1), momentStage: stage }), extras());
+    let cases = reconcileDoctor([], moments('visibility'), at('08:00'));
+    cases = reconcileDoctor(cases, moments('camera'), new Date(at('08:00').getTime() + 20 * 3_600_000));
+    const now = new Date(at('08:00').getTime() + 26 * 3_600_000), plan = planDoctorReport(cases, false, now);
+    expect(plan.problems.map(entry => entry.detail)).toEqual(['camera']); expect(plan.recovered).toEqual([]);
+    expect(formatDoctorReport(plan, now, TZ)).toContain('已经 1 天了（11/16 08:00 起）');
+    // Unrelated checks of one channel do not inherit each other's age.
+    const vm = (code: string) => ({ key: `wechat:${code}`, feature: 'wechat', code, severity: 'warning' as const, event: false, detail: null });
+    const other = reconcileDoctor(reconcileDoctor([], [vm('wechat.vmDiskLow')], at('08:00')), [vm('wechat.vmLogGrowth')], at('12:00'));
+    expect(other.find(entry => entry.code === 'wechat.vmLogGrowth')?.openedAt).toBe(at('12:00').toISOString());
   });
 
   const qq = doctorFindings(health(item('qq', 'failing', 'qq.offline')), extras());
   const dropped = doctorFindings(health(), extras({ wechat: wechat({ dropped: 1, droppedAt: 5 }) }));
 
-  it('reports a lasting problem on its second check, an event at once, and a recovery only after a report', () => {
+  it('reports a broken channel after half an hour, an event at once, and a recovery only after a report', () => {
     let cases = reconcileDoctor([], [...qq, ...dropped], at('12:00'));
-    let plan = planDoctorReport(cases, false);
+    let plan = planDoctorReport(cases, false, at('12:00'));
     expect(plan.problems.map(entry => entry.key)).toEqual(['wechat.dropped@5']);
     cases = cases.map(entry => ({ ...entry, reported: 'qq' as const }));
-    cases = reconcileDoctor(cases.map(entry => entry.key === 'qq:qq.offline' ? { ...entry, reported: null } : entry), [...qq, ...dropped], at('12:01'));
-    plan = planDoctorReport(cases, false);
+    cases = cases.map(entry => entry.key === 'qq:qq.offline' ? { ...entry, reported: null } : { ...entry, reportedAt: at('12:00').toISOString() });
+    for (let minute = 1; minute < 30; minute++) {
+      cases = reconcileDoctor(cases, [...qq, ...dropped], at(`12:${String(minute).padStart(2, '0')}`));
+      expect(planDoctorReport(cases, false, at(`12:${String(minute).padStart(2, '0')}`)).problems).toEqual([]);
+    }
+    // Mended before anyone was told: nothing to say.
+    expect(planDoctorReport(reconcileDoctor(cases, [], at('12:30')), false, at('12:30'))).toEqual({ problems: [], recovered: [] });
+    cases = reconcileDoctor(cases, [...qq, ...dropped], at('12:30'));
+    plan = planDoctorReport(cases, false, at('12:30'));
     expect(plan.problems.map(entry => entry.key)).toEqual(['qq:qq.offline']);
-    cases = reconcileDoctor(cases.map(entry => ({ ...entry, reported: 'qq' as const })), [], at('12:02'));
-    plan = planDoctorReport(cases, false);
+    cases = reconcileDoctor(cases.map(entry => ({ ...entry, reported: 'qq' as const })), [], at('12:31'));
+    plan = planDoctorReport(cases, false, at('12:31'));
     // A one-off event closes without a recovery notice.
     expect(plan.recovered.map(entry => entry.key)).toEqual(['qq:qq.offline']);
-    expect(formatDoctorReport(plan, TZ)).toBe('【医生】已恢复：QQ。');
+    expect(formatDoctorReport(plan, at('12:31'), TZ)).toBe('【医生】已恢复：QQ。');
   });
 
-  it('holds problems during quiet hours and sends them as one morning digest', () => {
+  it('does not take a night asleep for hours of trouble', () => {
+    const cases = reconcileDoctor(reconcileDoctor([], qq, at('00:10')), qq, at('09:00'));
+    expect(planDoctorReport(cases, false, at('09:00')).problems).toEqual([]);
+  });
+
+  it('tells only of a nearly full disk at night, and in the morning only what is still broken', () => {
     const disk = doctorFindings(health(), extras({ diskFreeBytes: 1024 ** 3 }));
-    let cases = reconcileDoctor([], [...dropped, ...disk], at('02:00'));
-    cases = reconcileDoctor(cases, [...dropped, ...disk], at('02:01'));
-    const night = planDoctorReport(cases, isDoctorQuiet(at('02:01'), TZ));
+    let cases = reconcileDoctor([], [...qq, ...dropped, ...disk], at('02:00'));
+    for (let minute = 1; minute < 45; minute++) cases = reconcileDoctor(cases, [...qq, ...dropped, ...disk], at(`02:${String(minute).padStart(2, '0')}`));
+    const night = planDoctorReport(cases, isDoctorQuiet(at('02:44'), TZ), at('02:44'));
     expect(night.problems.map(entry => entry.code)).toEqual(['system.diskCritical']);
-    expect(night.held.map(entry => entry.code)).toEqual(['wechat.dropped']);
-    cases = cases.map(entry => entry.code === 'wechat.dropped' ? { ...entry, reported: 'held' as const } : { ...entry, reported: 'qq' as const });
-    cases = reconcileDoctor(cases, disk, at('08:05'));
-    const morning = planDoctorReport(cases, isDoctorQuiet(at('08:05'), TZ));
-    expect(morning.digest).toBe(true);
-    expect(formatDoctorReport(morning, TZ)).toBe(['【医生】夜里记录到 1 个问题：',
-      '1. 微信：最近一天有 1 条消息没回成（一直发不出去或等太久，已跳过）。（已恢复）', '建议：打开微信虚拟机窗口，确认微信已登录且没有提示框。', '详情见桌宠「动态 → 医生」。'].join('\n'));
+    cases = cases.map(entry => entry.code === 'system.diskCritical' ? { ...entry, reported: 'qq' as const, reportedAt: at('02:44').toISOString() } : entry);
+    cases = reconcileDoctor(cases, [...dropped, ...disk], at('08:05'));
+    const morning = planDoctorReport(cases, isDoctorQuiet(at('08:05'), TZ), at('08:05'));
+    expect(formatDoctorReport(morning, at('08:05'), TZ)).toBe(['【医生】发现 1 个问题：',
+      '1. 微信：最近一天有 1 条消息没回成（一直发不出去或等太久，已跳过）。', '   可能是：微信掉线或虚拟机不可用，或会话绑定或窗口状态变化。', '   怎么办：打开微信虚拟机窗口，确认微信已登录且没有提示框。', '详情见桌宠「动态 → 医生」。'].join('\n'));
   });
 
   it('describes a checkup without message content', () => {
@@ -100,6 +140,8 @@ describe('doctor service', () => {
   let root: string | null = null;
   afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }); root = null; });
 
+  /** Half an hour of failing checks, a minute apart. */
+  const outlast = async (doctor: DoctorService, move: (minutes: number) => void) => { for (let minute = 0; minute <= 30; minute++) { move(1); await doctor.check(); } };
   const service = async (patch: { qq?: boolean; desktop?: boolean; health?: () => HealthSnapshot | Promise<HealthSnapshot>; now?: () => Date;
     previous?: object; diagnose?: DoctorServiceDeps['diagnose'] } = {}) => {
     root = await mkdtemp(join(tmpdir(), 'doctor-'));
@@ -118,25 +160,28 @@ describe('doctor service', () => {
     const { doctor, sent, path } = await service({ health: () => health(), previous: { enabled: true, cases: [], alerts: { day: '', count: 0 },
       session: { startedAt: at('09:00').toISOString(), cleanExit: false } } });
     await doctor.check();
-    expect(sent).toEqual([`【医生】发现 1 个问题：\n1. 桌宠：上次运行（11/16 09:00 启动）没有正常退出，可能是崩溃或被强制关闭。\n建议：观察是否再次异常退出；反复出现时请维护人员检查。\n详情见桌宠「动态 → 医生」。`]);
+    // Nothing the owner can do about it, so it is only on the page.
+    expect(sent).toEqual([]); expect(doctor.status().cases[0]).toMatchObject({ code: 'app.uncleanExit', detail: at('09:00').toISOString() });
     await doctor.shutdown();
     expect(JSON.parse(await readFile(path, 'utf8')).data.session.cleanExit).toBe(true);
   });
 
   it('falls back to a desktop notification when QQ cannot deliver, and records how it was told', async () => {
-    const { doctor, sent, shown } = await service({ qq: false });
-    await doctor.check(); await doctor.check();
+    let now = at('12:00');
+    const { doctor, sent, shown } = await service({ qq: false, now: () => now });
+    await outlast(doctor, minutes => { now = new Date(now.getTime() + minutes * 60_000); });
     expect(sent).toHaveLength(1);
     expect(shown).toEqual(sent);
-    expect(doctor.status().cases[0]).toMatchObject({ key: 'qq:qq.offline', reported: 'desktop', seen: 2 });
+    expect(doctor.status().cases[0]).toMatchObject({ key: 'qq:qq.offline', reported: 'desktop' });
     expect(doctor.status().alertsToday).toBe(0);
   });
 
   it('closes unknown delivery and timeout cases without reporting a recovery it cannot verify', async () => {
     let snapshot = health(item('qq', 'failing', 'qq.uncertain', 1), item('diary', 'failing', 'diary.timeout', 1));
-    const { doctor, sent, shown } = await service({ health: () => snapshot });
-    await doctor.check(); await doctor.check();
-    expect(sent).toHaveLength(1);
+    let now = at('12:00');
+    const { doctor, sent, shown } = await service({ health: () => snapshot, now: () => now });
+    await doctor.check(); now = new Date(now.getTime() + 27 * 3_600_000); await doctor.check();
+    expect(sent).toHaveLength(1); expect(sent[0]).toContain('日记'); expect(sent[0]).not.toContain('QQ 消息');
     snapshot = health(item('qq', 'failing', 'qq.offline'), item('diary', 'waiting'));
     await doctor.check();
     expect(doctor.status().cases.filter(entry => entry.resolvedAt !== null)).toHaveLength(2);
@@ -180,9 +225,10 @@ describe('doctor service', () => {
     let now = at('12:00');
     const { doctor, shown } = await service({ qq: false, health: () => snapshot, now: () => now });
     const check = async () => { now = new Date(now.getTime() + 60_000); await doctor.check(); };
-    await check();
+    const lasting = () => outlast(doctor, minutes => { now = new Date(now.getTime() + minutes * 60_000); });
+    await check(); await check(); await check();
     expect(shown).toEqual([]);
-    await check(); await check();
+    await lasting();
     expect(shown).toHaveLength(1);
     expect(shown[0]).toContain('发现 1 个问题');
     expect(shown[0]).toContain('如果出现登录页，请登录原账号');
@@ -192,12 +238,12 @@ describe('doctor service', () => {
     expect(shown).toHaveLength(2);
     expect(doctor.status().open).toBe(0);
     snapshot = health(friend);
-    await check(); await check();
+    now = new Date(at('12:00').getTime() + 24 * 3_600_000); await check(); now = new Date(now.getTime() + 26 * 3_600_000); await check();
     expect(shown).toHaveLength(3);
     expect(shown[2]).toContain('无法读取好友的已绑定会话');
     expect(shown[2]).not.toContain('如果出现登录页，请登录原账号');
     snapshot = health(intake, friend);
-    await check(); await check();
+    now = new Date(at('12:00').getTime() + 72 * 3_600_000); await lasting();
     expect(shown).toHaveLength(4);
     expect(shown[3]).toContain('如果出现登录页，请登录原账号');
   });
@@ -205,12 +251,12 @@ describe('doctor service', () => {
   it('stops using QQ after the daily allowance and stays silent while switched off', async () => {
     let minute = 0, failing = true;
     const { doctor, sent, shown } = await service({ now: () => new Date(at('12:00').getTime() + minute * 60_000),
-      health: () => failing ? health(item('qq', 'failing', 'qq.offline')) : health() });
+      health: () => failing ? health(item('schedules', 'failing', 'provider.quota')) : health() });
     await doctor.setEnabled(false);
     await doctor.check(); await doctor.check();
     expect(sent).toEqual([]);
     await doctor.setEnabled(true);
-    // Each problem that lasts two checks and then recovers costs two messages.
+    // Each problem that lasts and then recovers costs two messages.
     for (let round = 0; round < DOCTOR_DAILY_LIMIT; round++) {
       for (const state of [true, true, false]) {
         minute++; failing = state;
@@ -236,15 +282,17 @@ describe('doctor service', () => {
     const diagnose = vi.fn<NonNullable<DoctorServiceDeps['diagnose']>>(async () => null);
     let receipts: HealthReceipts;
     const { doctor, sent } = await service({ diagnose, now: () => now, health: () => receipts.apply(raw()) });
+    const day = 24 * 3_600_000, move = (ms: number) => { now = new Date(now.getTime() + ms); };
     receipts = new HealthReceipts(join(root!, 'health-receipts.json'), () => now);
     const snapshot = await receipts.apply(raw());
     await receipts.acknowledge({ key: 'diary:0', fingerprint: snapshot.items[1]!.fingerprint! }, raw());
     await doctor.check();
+    move(27 * 3_600_000);
     await doctor.check();
     expect(doctor.status().cases.map(entry => entry.feature)).toEqual(['wechat-group-digest']);
     expect(sent).toHaveLength(1);
     const acknowledged = await receipts.acknowledge({ key: 'wechat-group-digest:0', fingerprint: snapshot.items[0]!.fingerprint! }, raw());
-    now = at('12:01');
+    move(60_000);
     await doctor.acknowledgeHealth(acknowledged, null);
     expect(doctor.status().open).toBe(0);
     await doctor.check();
@@ -254,9 +302,10 @@ describe('doctor service', () => {
     expect(text).toContain('已知道：群聊每日精华、日记');
     expect(text).toContain('没有发现异常');
     expect(diagnose.mock.lastCall?.[0]).toMatchObject({ open: [], closed: [] });
-    now = at('12:02');
+    move(60_000);
     digest.lastFailureAt = now.toISOString();
     await doctor.check();
+    move(day + 3 * 3_600_000);
     await doctor.check();
     expect(sent).toHaveLength(2);
     expect(sent[1]).toContain('群聊每日精华');
@@ -264,11 +313,11 @@ describe('doctor service', () => {
     expect(diagnose.mock.lastCall?.[0]).toMatchObject({ open: [{ feature: 'wechat-group-digest' }], closed: [] });
   });
 
-  it('silently closes a held acknowledged case on the next check', async () => {
+  it('says nothing at night and nothing about a case the owner acknowledged before morning', async () => {
     let now = at('02:00'), acknowledged = false;
     const { doctor, sent } = await service({ now: () => now, health: () => health({ ...item('qq', 'failing', 'qq.offline'), acknowledged }) });
-    await doctor.check(); await doctor.check();
-    expect(doctor.status().cases[0]?.reported).toBe('held');
+    await outlast(doctor, minutes => { now = new Date(now.getTime() + minutes * 60_000); });
+    expect(doctor.status().cases[0]?.reported).toBeNull();
     expect(sent).toEqual([]);
     acknowledged = true;
     now = at('08:00');
@@ -294,7 +343,7 @@ describe('doctor automatic repairs', () => {
     return { doctor, sent, deps, jump: (ms: number) => { now = new Date(now.getTime() + ms); } };
   };
 
-  it.each(['wechat.stopped', 'wechat.stale', 'wechat.degraded'])('verifies one restarted listener and sends one report for %s', async code => {
+  it.each(['wechat.stopped', 'wechat.stale', 'wechat.degraded'])('restarts the listener once and stays quiet about a repair that worked for %s', async code => {
     let state = health(item('wechat', 'failing', code));
     const run = vi.fn(async () => { state = health(item('wechat', 'ok')); return 'recovered' as const; });
     const { doctor, sent } = await prepare(at('12:00'), () => state, { wechat: { eligible: () => true, run } });
@@ -302,8 +351,7 @@ describe('doctor automatic repairs', () => {
     await Promise.all([doctor.check(), doctor.check()]);
     await doctor.check();
     expect(run).toHaveBeenCalledOnce();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain('重启微信监听，已恢复');
+    expect(sent).toEqual([]);
     expect(doctor.status().repairs).toMatchObject([{ id: 'wechat', result: 'recovered', reportedAt: expect.any(String) }]);
   });
 
@@ -335,28 +383,26 @@ describe('doctor automatic repairs', () => {
     expect(resumed.status().repairs[0]?.circuitUntil).toBeNull();
   });
 
-  it('automatically repairs and records at night, then reports once in the morning', async () => {
+  it('keeps a night repair that worked on the page and out of the morning message', async () => {
     let state = health(item('asr', 'failing', 'asr.worker'));
     const run = vi.fn(async () => { state = health(item('asr', 'ok')); return 'recovered' as const; });
     const { doctor, sent, jump } = await prepare(at('03:00'), () => state, { asr: { eligible: () => true, run } });
     await doctor.check();
     expect(run).toHaveBeenCalledOnce();
     expect(sent).toEqual([]);
-    expect(doctor.status().repairs[0]).toMatchObject({ heldForMorning: true, reportedAt: null });
+    expect(doctor.status().repairs[0]).toMatchObject({ heldForMorning: true, result: 'recovered' });
     jump(6 * 60 * 60_000);
     await doctor.check();
     await doctor.check();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain('夜间自动修复记录');
+    expect(sent).toEqual([]);
   });
 
   it('keeps the doctor reporting when repairs are off and never acts on uncertain delivery by itself', async () => {
     let state = health(item('wechat', 'failing', 'wechat.stale'));
     const run = vi.fn(async () => 'failed' as const);
-    const { doctor, sent } = await prepare(at('12:00'), () => state, { wechat: { eligible: () => true, run }, qq: { eligible: () => true, run } });
+    const { doctor, sent, jump } = await prepare(at('12:00'), () => state, { wechat: { eligible: () => true, run }, qq: { eligible: () => true, run } });
     await doctor.setAutoRepair(false);
-    await doctor.check();
-    await doctor.check();
+    for (let minute = 0; minute <= 31; minute++) { await doctor.check(); jump(60_000); }
     expect(run).not.toHaveBeenCalled();
     expect(sent[0]).toMatch(/心跳/);
     await doctor.setAutoRepair(true);
