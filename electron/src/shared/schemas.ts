@@ -1,7 +1,7 @@
 import { codingTaskIdSchema, codingTaskStartSchema } from './coding-tasks';
 import { mediaAssetIdSchema, mediaGenerateSchema, mediaSettingsSchema, mediaUpdateSchema } from './media';
 import { memoryRecallInputs } from './memory-recall';
-import { researchTaskSubmitSchema, researchTaskResumeSchema } from './research-tasks';
+import { researchTaskResumeSchema } from './research-tasks';
 import { extensionInputs } from './desktop-extensions';
 import { methodProposalInputs } from './method-proposals';
 import { minecraftCompanionConfigSchema, minecraftCompanionTaskSchema } from './minecraft-companion';
@@ -123,8 +123,7 @@ export const invokePayloadSchemas = {
   ...methodProposalInputs,
   ...memoryRecallInputs,
   'research:list': emptySchema,
-  'research:get': z.object({id:idSchema}).strict(),
-  'research:submit': researchTaskSubmitSchema,
+  'research:pause': z.object({id:idSchema}).strict(),
   'research:resume': researchTaskResumeSchema,
   'research:cancel': z.object({id:idSchema}).strict(),
   'research:open-result': z.object({id:idSchema}).strict(),

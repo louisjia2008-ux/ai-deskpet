@@ -6,6 +6,7 @@ import './app.css';
 import { ConsoleApp } from './App';
 import './design.css';
 import './sky-glass.css';
+import './controls.css';
 
 const root = document.getElementById('root');
 if (root === null) {

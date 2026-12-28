@@ -1,3 +1,4 @@
+import { answerHandover, handOverIn, isHandover } from './support/background-task';
 import { _electron as electron, expect, test } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
@@ -60,6 +61,7 @@ test('secondary-account OneBot pairing, replies and stop run over a real local W
     request.on('end', () => {
       if (request.url?.endsWith('/models')) { response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"data":[{"id":"qq-fixture-model"}]}'); return; }
       const body = JSON.parse(Buffer.concat(chunks).toString()) as typeof wires[number];
+      if (isHandover(body as Parameters<typeof isHandover>[0])) { answerHandover(response, body as Parameters<typeof isHandover>[0]); return; }
       wires.push(body);
       if (body.model === unavailableModel) {
         response.writeHead(404, { 'content-type': 'application/json' });
@@ -145,6 +147,8 @@ data: [DONE]
     await page.getByRole('button', { name: 'Confirm this QQ identity', exact: true }).click();
     await expect.poll(state).toMatchObject({ bound: true, pairingCandidate: null });
 
+    // Model-written summaries are off until the owner turns them on; without them the summary quotes the owner's own words.
+    await page.evaluate(() => window.deskpet.companionRecent.setModelSummary(true));
     const desktopSession = await page.evaluate(() => window.deskpet.chat.createSession({ title: 'Fixture desktop', kind: 'normal' }));
     await page.evaluate(input => window.deskpet.chat.send(input), { sessionId: desktopSession.id, content: exam, providerId: provider.id });
     await expect.poll(() => page.evaluate(() => window.deskpet.companionRecent.status()), { timeout: 20_000 }).toMatchObject({ text: examSummary, localOnly: false });
@@ -199,14 +203,11 @@ data: [DONE]
     const researchGoal = 'Verify the synthetic default model selection';
     const researchRequests = (start: number, goal = researchGoal) => wires.slice(start).filter(wire =>
       wire.messages.some(message => message.role === 'user' && message.content.includes(goal))).map(wire => wire.model);
-    // Like the form, remote consent names the service address it was given for.
-    const submitResearch = (goal: string, selection: string | null) => page.evaluate(({ id, baseUrl, goal, selection }) =>
-      window.deskpet.research!.submit({ operationId: crypto.randomUUID(), goal, material: '', providerId: id, model: selection,
-        allowRemote: true, maxMinutes: 2, maxToolCalls: 4, expectedBaseUrl: baseUrl }), { id: provider.id, baseUrl: provider.baseUrl, goal, selection });
+    const submitResearch = (goal: string, model: string | null) => handOverIn(page, { goal, providerId: provider.id, model });
     const waitResearch = (id: string, errorCode: string) => expect.poll(() =>
-      page.evaluate(taskId => window.deskpet.research!.get(taskId), id), { timeout: 20_000 }).toMatchObject({ status: 'failed', errorCode });
+      page.evaluate(taskId => (window.deskpet.research!.list()).then(items => items.find(item => item.id === taskId)), id), { timeout: 20_000 }).toMatchObject({ status: 'failed', errorCode });
     const waitCompletedResearch = (task: { id: string; reportPath: string }) => expect.poll(() =>
-      page.evaluate(taskId => window.deskpet.research!.get(taskId), task.id), { timeout: 25_000 }).toMatchObject({
+      page.evaluate(taskId => (window.deskpet.research!.list()).then(items => items.find(item => item.id === taskId)), task.id), { timeout: 25_000 }).toMatchObject({
         status: 'completed', errorCode: null, artifacts: expect.arrayContaining([expect.objectContaining({ path: task.reportPath })]),
       });
     await page.evaluate(() => window.deskpet.permissions.request({ capabilityId: 'workspace.write', duration: 'always' }));

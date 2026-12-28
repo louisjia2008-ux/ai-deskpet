@@ -15,11 +15,14 @@ export const researchTaskInputSchema = z.object({
   maxToolCalls: z.number().int().min(4).max(40).default(20),
 }).strict();
 export type ResearchTaskInput = z.infer<typeof researchTaskInputSchema>;
-/** What the form submits: with remote consent it names the exact service address that consent covers. */
-export const researchTaskSubmitSchema = researchTaskInputSchema.extend({ expectedBaseUrl: z.string().url().max(2048).optional() }).strict();
-export type ResearchTaskSubmit = ResearchTaskInput & { expectedBaseUrl?: string };
-
-export const researchTaskResumeSchema = z.object({ id, operationId: id }).strict();
+/** Continuing takes the same task further; a note is what the owner wants changed or added. */
+export const researchTaskResumeSchema = z.object({ id, operationId: id, note: z.string().trim().min(1).max(2_000).optional() }).strict();
+export type ResearchTaskResume = z.infer<typeof researchTaskResumeSchema>;
+/** The conversation that asked for it, and the message there that carries its latest result. */
+export const researchOriginSchema = z.object({
+  sessionId: id, messageId: id, deliveredAttemptId: id.nullable(), resultMessageId: id.nullable(),
+}).strict();
+export type ResearchOrigin = z.infer<typeof researchOriginSchema>;
 export const RESEARCH_TASK_STATUSES = ['queued', 'running', 'completed', 'failed', 'interrupted', 'cancelled', 'partial'] as const;
 export type ResearchTaskStatus = typeof RESEARCH_TASK_STATUSES[number];
 export const researchBindingSchema = z.object({ fingerprint: digest, destination: z.enum(['local', 'remote']) }).strict();
@@ -54,6 +57,8 @@ export const researchTaskSchema = z.object({
   summary: z.string().max(16_000), errorCode: z.string().max(120).nullable(),
   artifacts: z.array(researchArtifactSchema).max(100), sources: z.array(researchSourceSchema).max(100),
   attempts: z.array(researchAttemptSchema).max(30),
+  origin: researchOriginSchema.optional(),
+  notes: z.array(z.string().min(1).max(2_000)).max(29).optional(),
 }).strict().refine(task => task.reportPath === `research/${task.id}/report.md`);
 export type ResearchTask = z.infer<typeof researchTaskSchema>;
 
@@ -64,12 +69,16 @@ export const researchExecutionResultSchema = z.object({
 }).strict();
 export type ResearchExecutionResult = z.infer<typeof researchExecutionResultSchema>;
 
+/** What a running task is doing right now. Never saved. */
+export interface ResearchLive { step: string | null; plan: string[]; nextStep: string; sources: number; startedAt: string; deadlineAt: string }
+export type ResearchTaskView = ResearchTask & { live?: ResearchLive };
+export const RESEARCH_PAUSED = 'research.paused';
+
 export interface ResearchTasksApi {
-  list(): Promise<ResearchTask[]>;
-  get(id: string): Promise<ResearchTask>;
-  submit(input: ResearchTaskSubmit): Promise<ResearchTask>;
+  list(): Promise<ResearchTaskView[]>;
+  pause(id: string): Promise<ResearchTask>;
   cancel(id: string): Promise<ResearchTask>;
-  resume(input: { id: string; operationId: string }): Promise<ResearchTask>;
+  resume(input: ResearchTaskResume): Promise<ResearchTask>;
   openResult(id: string): Promise<void>;
   onChanged(listener: () => void): () => void;
 }

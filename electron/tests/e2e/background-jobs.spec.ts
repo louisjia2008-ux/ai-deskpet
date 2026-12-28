@@ -201,7 +201,8 @@ for (const scenario of scenarios) {
         await checkpoint('new-process-recovery');
       } else if (scenario === 'normal-ui') {
         await page!.locator('nav').getByRole('button', { name: 'Tools', exact: true }).click(); await page!.getByRole('tab', { name: 'Background tasks', exact: true }).click();
-        // The page also holds the research form, which has its own provider and model fields.
+        // Research starts in chat now; this one-off text form stays folded below the task cards.
+        await page!.getByText('Text only, no web', { exact: true }).click();
         const form = page!.getByRole('region', { name: 'Background text jobs' });
         await form.getByLabel('Task instruction', { exact: true }).fill(input.instruction); await form.getByLabel('Selected material (paste text)', { exact: true }).fill(input.material);
         await form.getByLabel('Provider', { exact: true }).selectOption(providerId); await form.getByLabel('Model', { exact: true }).fill(input.model);
@@ -219,6 +220,7 @@ for (const scenario of scenarios) {
         }).toBe('complete');
         await page!.locator('nav').getByRole('button', { name: 'Tools', exact: true }).click(); await page!.getByRole('tab', { name: 'Background tasks', exact: true }).click();
         await expect(page!.getByText(`RESULT_${marker}`, { exact: false })).toHaveCount(0);
+        await page!.getByText('Text only, no web', { exact: true }).click();
         await page!.getByRole('button', { name: 'View result', exact: true }).click();
         await expect(page!.getByRole('region', { name: 'Saved result', exact: true }).locator('pre')).toContainText(`RESULT_${marker}`);
         expect(await page!.evaluate(() => Boolean((window as unknown as { __ep2Executed?: boolean }).__ep2Executed))).toBe(false);

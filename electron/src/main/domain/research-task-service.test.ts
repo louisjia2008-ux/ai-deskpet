@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResearchBinding, ResearchExecutionResult, ResearchTask, ResearchTaskInput } from '../../shared/research-tasks';
 import { researchTaskInputSchema } from '../../shared/research-tasks';
 import { EncryptedJsonStore, EncryptedStoreWriteError } from '../persistence/encrypted-json-store';
+import { ChatService } from './chat-service';
 import { DomainRepository } from './repository';
 import { ResearchTaskService } from './research-task-service';
 import type { ResearchTaskHost } from './research-task-service';
@@ -217,5 +218,80 @@ describe('bounded background research service', () => {
   it('migrates an older profile with no research state to an empty research queue', async () => {
     const f = await fixture(); const older: Record<string, unknown> = f.repo.snapshot(); delete older.researchTasks;
     expect(persistentStateSchema.parse(older).researchTasks).toEqual([]);
+  });
+
+  it('pauses without losing what was found, and continues with what the owner added', async () => {
+    const started = deferred(), prompts: string[] = [];
+    const f = await fixture({ execute: async (task, control) => {
+      prompts.push(control.prompt);
+      if (prompts.length > 1) return report(task);
+      await control.recordProgress({ sources: [{ title: 'Kept', url: 'https://example.com/kept' }] });
+      started.resolve(); return new Promise<ResearchExecutionResult>(() => undefined);
+    } });
+    const origin = { sessionId: randomUUID(), messageId: randomUUID() };
+    const task = await f.service.submit(input(), origin); await started.promise;
+    const paused = await f.service.pause(task.id);
+    expect(paused).toMatchObject({ status: 'interrupted', errorCode: 'research.paused', sources: [{ url: 'https://example.com/kept' }],
+      origin: { ...origin, deliveredAttemptId: null, resultMessageId: null } });
+    expect(f.service.undelivered()).toEqual([]);
+    const resume = { id: task.id, operationId: randomUUID(), note: 'Only this year' };
+    await Promise.all([f.service.resume(resume), f.service.resume(resume)]);
+    const done = await f.settled(task.id);
+    expect(done).toMatchObject({ status: 'completed', notes: ['Only this year'] }); expect(done.attempts).toHaveLength(2);
+    expect(prompts[1]).toContain('Only this year'); expect(prompts[0]).not.toContain('Only this year');
+    expect(f.service.undelivered()).toEqual([{ task: expect.objectContaining({ id: task.id }), attemptId: done.attempts[1]!.id }]);
+  });
+
+  it('continues finished work only when the owner says what to add, and pausing finished work changes nothing', async () => {
+    const f = await fixture(), task = await f.service.submit(input());
+    expect((await f.settled(task.id)).status).toBe('completed');
+    expect((await f.service.pause(task.id)).status).toBe('completed');
+    await expect(f.service.resume({ id: task.id, operationId: randomUUID() })).rejects.toThrow('research.notResumable');
+    await f.service.resume({ id: task.id, operationId: randomUUID(), note: 'Add prices' });
+    await vi.waitFor(async () => expect((await f.service.get(task.id)).attempts).toHaveLength(2));
+    expect((await f.settled(task.id)).status).toBe('completed');
+    // Work the owner started without a conversation has nowhere to report to.
+    expect(f.service.undelivered()).toEqual([]);
+  });
+
+  it('answers once in the conversation that asked, waits while a reply is being written there, and goes with that reply when it is forgotten', async () => {
+    const f = await fixture(), chat = new ChatService(f.repo);
+    const session = await chat.createSession('Asked here', 'normal');
+    const asked = await chat.addMessage({ sessionId: session.id, role: 'user', content: 'Look into it', status: 'complete', errorCode: null });
+    const task = await f.service.submit(input(), { sessionId: session.id, messageId: asked.id });
+    await f.settled(task.id);
+    const [due] = f.service.undelivered(); if (!due) throw new Error('Nothing to deliver');
+    const release = chat.beginTurn(session.id);
+    expect(await chat.deliverResearch(task.id, due.attemptId, 'Found it')).toBe('busy');
+    expect(f.service.undelivered()).toHaveLength(1); release();
+    const message = await chat.deliverResearch(task.id, due.attemptId, 'Found it');
+    expect(message).toMatchObject({ sessionId: session.id, role: 'assistant', content: 'Found it', status: 'complete',
+      contextTrace: { historyMessageIds: [asked.id], privacy: 'cloud-allowed', lineage: 'complete' } });
+    expect((await f.service.get(task.id)).origin).toMatchObject({ deliveredAttemptId: due.attemptId, resultMessageId: (message as { id: string }).id });
+    expect(await chat.deliverResearch(task.id, due.attemptId, 'Found it')).toBeNull();
+    expect(f.repo.snapshot().chatMessages.filter(item => item.content === 'Found it')).toHaveLength(1);
+  });
+
+  it('gives up quietly when the conversation that asked is gone', async () => {
+    const f = await fixture(), chat = new ChatService(f.repo);
+    const session = await chat.createSession('Removed', 'normal');
+    const task = await f.service.submit(input(), { sessionId: session.id, messageId: randomUUID() });
+    await f.settled(task.id);
+    await f.repo.transaction(state => { state.chatSessions.find(item => item.id === session.id)!.deletedAt = new Date().toISOString(); });
+    const [due] = f.service.undelivered(); if (!due) throw new Error('Nothing to deliver');
+    expect(await chat.deliverResearch(task.id, due.attemptId, 'Found it')).toBeNull();
+    expect(f.service.undelivered()).toEqual([]); expect(f.repo.snapshot().chatMessages.some(item => item.content === 'Found it')).toBe(false);
+  });
+
+  it('reading the list announces nothing, so a page that re-reads on every change settles', async () => {
+    const f = await fixture(); await f.service.shutdown();
+    let reads = 0;
+    const service: ResearchTaskService = new ResearchTaskService(f.repo, f.host, { changed: () => { if (++reads < 50) void service.list(); } });
+    services.push(service); await service.initialize();
+    const task = await service.submit(input());
+    await vi.waitFor(async () => expect((await service.get(task.id)).status).toBe('completed'));
+    await new Promise(resolve => setTimeout(resolve, 50)); const settled = reads;
+    await service.list(); await new Promise(resolve => setTimeout(resolve, 50));
+    expect(settled).toBeLessThan(20); expect(reads).toBe(settled);
   });
 });

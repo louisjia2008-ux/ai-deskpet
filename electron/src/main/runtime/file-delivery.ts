@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parseArtifactCsv } from '../../shared/artifact-csv';
 import { timerNumber } from '../domain/direct-tool-command';
+import { BACKGROUND_TASK_TOOL } from '../tools/background-task-tools';
 import { chatMcpTool } from '../tools/chat-mcp-tools';
 import { SchoolDeadlineEvidence } from './school-deadline-evidence';
 
@@ -191,6 +192,8 @@ export class FileDelivery {
     if (!output || typeof output !== 'object' || Array.isArray(output)) return;
     const value = output as Record<string, unknown>;
     if (value.ok === false || value.skipped === true) return;
+    // The background task writes its own report, so this turn owes no file any more.
+    if (toolId === BACKGROUND_TASK_TOOL && value.started === true) { this.#paths = []; this.#implicit = null; this.#target = null; return; }
     if ((toolId === 'web.read' || (chatMcpTool(toolId)?.source && value.source))
       && typeof value.text === 'string' && value.text.trim()) {
       this.sourcesRead += 1;

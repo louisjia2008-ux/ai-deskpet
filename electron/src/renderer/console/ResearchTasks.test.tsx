@@ -1,135 +1,99 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ProviderConfig } from '../../shared';
-import type { ResearchTask, ResearchTaskInput, ResearchTasksApi } from '../../shared/research-tasks';
+import type { ResearchTasksApi, ResearchTaskView } from '../../shared/research-tasks';
+import { RESEARCH_PAUSED } from '../../shared/research-tasks';
 import { ResearchTasks } from './ResearchTasks';
+import { useResearchTasks } from './use-research-tasks';
 
 afterEach(cleanup);
-const provider: ProviderConfig = { id: '6dd05ee1-947c-460f-847a-488e1d2129a4', kind: 'ollama', name: 'Synthetic local model',
-  model: 'test-research-model', baseUrl: 'http://127.0.0.1:11434', enabled: true, supportsTools: true, secretState: 'missing', localExecutionConfirmed: true };
-const makeInput = (): ResearchTaskInput => ({ operationId: crypto.randomUUID(), goal: 'Compare public sources', material: 'SELECTED_PUBLIC_MATERIAL',
-  providerId: provider.id, model: provider.model, allowRemote: false, maxMinutes: 10, maxToolCalls: 20 });
-const makeTask = (input = makeInput()): ResearchTask => {
-  const id = crypto.randomUUID();
-  return { id, profileId: crypto.randomUUID(), operationId: input.operationId, specDigest: 'a'.repeat(64), input,
+const at = '2026-12-28T00:00:00.000Z';
+const makeTask = (patch: Partial<ResearchTaskView> = {}): ResearchTaskView => {
+  const id = crypto.randomUUID(), operationId = crypto.randomUUID();
+  return { id, profileId: crypto.randomUUID(), operationId, specDigest: 'a'.repeat(64),
+    input: { operationId, goal: '比较三款降噪耳机', material: '', providerId: crypto.randomUUID(), model: null, allowRemote: false, maxMinutes: 15, maxToolCalls: 30 },
     binding: { fingerprint: 'b'.repeat(64), destination: 'local' }, sessionId: crypto.randomUUID(), reportPath: `research/${id}/report.md`,
-    status: 'queued', pendingOperationId: input.operationId, currentAttemptId: null, queueSequence: 1, resumeOperationIds: [],
-    createdAt: '2026-11-10T00:00:00.000Z', updatedAt: '2026-11-10T00:00:00.000Z', cancelRequestedAt: null,
-    summary: '', errorCode: null, artifacts: [], sources: [], attempts: [] };
+    status: 'queued', pendingOperationId: operationId, currentAttemptId: null, queueSequence: 1, resumeOperationIds: [],
+    createdAt: at, updatedAt: at, cancelRequestedAt: null, summary: '', errorCode: null, artifacts: [], sources: [], attempts: [], ...patch };
 };
-const fixture = (initial: ResearchTask[] = []) => {
-  let tasks = structuredClone(initial), changed: (() => void) | undefined;
-  const submit = vi.fn<ResearchTasksApi['submit']>(async input => {
-    const task = tasks.find(item => item.operationId === input.operationId) ?? makeTask(input);
-    if (!tasks.some(item => item.id === task.id)) tasks.unshift(task);
-    return structuredClone(task);
-  });
-  const list = vi.fn<ResearchTasksApi['list']>(async () => structuredClone(tasks));
-  const get = vi.fn<ResearchTasksApi['get']>(async id => structuredClone(tasks.find(item => item.id === id)!));
-  const cancel = vi.fn<ResearchTasksApi['cancel']>(async id => {
-    const task = tasks.find(item => item.id === id)!; task.status = 'cancelled'; changed?.(); return structuredClone(task);
-  });
-  const resume = vi.fn<ResearchTasksApi['resume']>(async input => {
-    const task = tasks.find(item => item.id === input.id)!; task.status = 'queued'; task.resumeOperationIds.push(input.operationId);
-    changed?.(); return structuredClone(task);
-  });
-  const openResult = vi.fn<ResearchTasksApi['openResult']>(async () => undefined), unsubscribe = vi.fn();
-  const api: ResearchTasksApi = { submit, list, get, cancel, resume, openResult, onChanged: listener => { changed = listener; return unsubscribe; } };
-  return { api, submit, list, get, cancel, resume, openResult, unsubscribe };
+const fixture = (initial: ResearchTaskView[] = []) => {
+  const tasks = structuredClone(initial); let changed: (() => void) | undefined;
+  const update = (id: string, patch: Partial<ResearchTaskView>) => { const task = tasks.find(item => item.id === id)!; Object.assign(task, patch); changed?.(); return Promise.resolve(structuredClone(task)); };
+  const unsubscribe = vi.fn();
+  const api = {
+    list: vi.fn<ResearchTasksApi['list']>(async () => structuredClone(tasks)),
+    pause: vi.fn<ResearchTasksApi['pause']>(id => update(id, { status: 'interrupted', errorCode: RESEARCH_PAUSED })),
+    cancel: vi.fn<ResearchTasksApi['cancel']>(id => update(id, { status: 'cancelled', errorCode: 'research.cancelled' })),
+    resume: vi.fn<ResearchTasksApi['resume']>(input => update(input.id, { status: 'queued', errorCode: null, ...(input.note ? { notes: [input.note] } : {}) })),
+    openResult: vi.fn<ResearchTasksApi['openResult']>(async () => undefined),
+    onChanged: (listener: () => void) => { changed = listener; return unsubscribe; },
+  };
+  return { api, unsubscribe, update };
 };
-const fill = () => {
-  fireEvent.change(screen.getByRole('textbox', { name: 'Research goal' }), { target: { value: 'Compare public sources' } });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Selected public material' }), { target: { value: 'SELECTED_PUBLIC_MATERIAL' } });
-};
+const ask = vi.fn(), open = vi.fn();
+const Page = ({ api }: { api: ReturnType<typeof fixture>['api'] }) =>
+  <ResearchTasks state={useResearchTasks(api)} api={api} locale="zh-CN" onAsk={ask} onOpenSession={open} />;
 
-describe('background research UI', () => {
-  it('shows and submits the explicit scope, fixed report location and bounded settings with remote disclosure off by default', async () => {
-    const f = fixture(); render(<ResearchTasks api={f.api} providers={[provider]} locale="en" />); fill();
-    // A verified local model needs no remote consent, so none is asked.
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('spinbutton', { name: 'Minutes per attempt' })).toHaveValue(10);
-    expect(screen.getByRole('spinbutton', { name: 'Maximum tool calls per attempt' })).toHaveValue(20);
-    const preview = screen.getByText('Review selected scope').parentElement!;
-    expect(preview).toHaveTextContent('research/<task>/report.md'); expect(preview).toHaveTextContent('SELECTED_PUBLIC_MATERIAL');
-    expect(screen.queryByRole('textbox', { name: /path|directory|file/i })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Minutes per attempt' }), { target: { value: '5' } });
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Maximum tool calls per attempt' }), { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Start background research' }));
-    await screen.findByRole('article', { name: 'Compare public sources' });
-    expect(f.submit).toHaveBeenCalledExactlyOnceWith({ operationId: expect.any(String), goal: 'Compare public sources', material: 'SELECTED_PUBLIC_MATERIAL',
-      providerId: provider.id, model: null, allowRemote: false, maxMinutes: 5, maxToolCalls: 12 });
+describe('background task cards', () => {
+  it('has no form and sends the owner to chat instead', async () => {
+    const f = fixture(); render(<Page api={f.api} />);
+    expect(await screen.findByText(/还没有交给她的事/u)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '去说一声' })); expect(ask).toHaveBeenCalledOnce();
   });
 
-  it('freezes uncertain submissions and recovers with the identical operation ID and input', async () => {
-    const f = fixture(); let reject!: (reason: Error) => void;
-    f.submit.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-    render(<ResearchTasks api={f.api} providers={[provider]} locale="en" />); fill();
-    const start = screen.getByRole('button', { name: 'Start background research' }); fireEvent.click(start); fireEvent.click(start);
-    expect(f.submit).toHaveBeenCalledOnce();
-    await act(async () => reject(new Error('repository.commitUncertain')));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Submission not confirmed');
-    expect(screen.getByRole('textbox', { name: 'Research goal' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Recover this submission' }));
-    await screen.findByRole('article', { name: 'Compare public sources' });
-    expect(f.submit).toHaveBeenCalledTimes(2);
-    expect(f.submit.mock.calls[1]?.[0]).toEqual(f.submit.mock.calls[0]?.[0]);
+  it('says in plain words what she is doing and pauses, resumes and stops the same task', async () => {
+    const task = makeTask({ status: 'running', live: { step: 'web.read', plan: ['找型号', '比价格'], nextStep: '', sources: 3,
+      startedAt: new Date(Date.now() - 125_000).toISOString(), deadlineAt: new Date(Date.now() + 600_000).toISOString() } });
+    const f = fixture([task]); render(<Page api={f.api} />);
+    const card = await screen.findByRole('region', { name: task.input.goal }), status = within(card).getByRole('status');
+    expect(status).toHaveTextContent('正在读网页'); expect(status).toHaveTextContent('3 个来源'); expect(status).toHaveTextContent('2 分钟');
+    expect(card).toHaveTextContent('比价格');
+    fireEvent.click(within(card).getByRole('button', { name: '暂停' }));
+    await waitFor(() => expect(status).toHaveTextContent('已暂停'));
+    fireEvent.click(within(card).getByRole('button', { name: '继续' }));
+    await waitFor(() => expect(status).toHaveTextContent('排队中'));
+    expect(f.api.resume).toHaveBeenCalledExactlyOnceWith({ id: task.id, operationId: expect.any(String) });
+    fireEvent.click(within(card).getByRole('button', { name: '不查了' }));
+    await waitFor(() => expect(status).toHaveTextContent('已停止'));
   });
 
-  it('makes remote consent explicit and lets the user correct a definitely rejected selection', async () => {
-    const f = fixture(); f.submit.mockRejectedValueOnce(new Error('research.privacyBlocked'));
-    render(<ResearchTasks api={f.api} providers={[provider]} locale="en" />); fill();
-    fireEvent.click(screen.getByRole('button', { name: 'Start background research' }));
-    await screen.findByText('Choose a verified local model or explicitly allow the selected input to be sent to a remote model.');
-    expect(screen.getByRole('textbox', { name: 'Research goal' })).toBeEnabled();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'fixture-explicit-pin' } });
-    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Start background research' }));
-    await screen.findByRole('article', { name: 'Compare public sources' });
-    expect(f.submit.mock.calls[1]?.[0]).toMatchObject({ allowRemote: true, model: 'fixture-explicit-pin' });
-    expect(f.submit.mock.calls[1]?.[0].operationId).not.toBe(f.submit.mock.calls[0]?.[0].operationId);
+  it('pauses running work before handing over an added note, and keeps the note until it is accepted', async () => {
+    const task = makeTask({ status: 'running' }), f = fixture([task]);
+    f.api.resume.mockRejectedValueOnce(new Error('repository.commitUncertain'));
+    render(<Page api={f.api} />);
+    const card = await screen.findByRole('region', { name: task.input.goal });
+    fireEvent.click(within(card).getByRole('button', { name: '补一句' }));
+    fireEvent.change(within(card).getByRole('textbox', { name: '补充说明' }), { target: { value: '只看今年的' } });
+    fireEvent.click(within(card).getByRole('button', { name: '告诉她' }));
+    expect(await within(card).findByRole('alert')).toHaveTextContent('请再点一次');
+    expect(f.api.pause).toHaveBeenCalledOnce();
+    expect(within(card).getByRole('textbox', { name: '补充说明' })).toHaveValue('只看今年的');
+    fireEvent.click(within(card).getByRole('button', { name: '接着查' }));
+    await waitFor(() => expect(card).toHaveTextContent('你补充过：只看今年的'));
+    // The retry is the same request, so it can never start the work twice.
+    expect(f.api.resume.mock.calls[1]?.[0]).toEqual(f.api.resume.mock.calls[0]?.[0]);
+    expect(within(card).queryByRole('textbox')).not.toBeInTheDocument();
   });
 
-  it('keeps interrupted results available, opens the dedicated conversation and explicitly resumes with a stable retry identity', async () => {
-    const task = makeTask(); task.status = 'interrupted'; task.summary = 'Two sources checked; one remains.';
-    task.artifacts = [{ path: task.reportPath, bytes: 300, sha256: 'c'.repeat(64) }];
-    const f = fixture([task]), open = vi.fn(); f.resume.mockRejectedValueOnce(new Error('repository.commitUncertain'));
-    render(<ResearchTasks api={f.api} providers={[provider]} locale="en" onOpenSession={open} />);
-    const card = await screen.findByRole('article', { name: task.input.goal });
-    expect(card).toHaveTextContent('Two sources checked');
-    fireEvent.click(within(card).getByRole('button', { name: 'Open task conversation' })); expect(open).toHaveBeenCalledWith(task.sessionId);
-    fireEvent.click(within(card).getByRole('button', { name: 'Open saved report' })); await waitFor(() => expect(f.openResult).toHaveBeenCalledWith(task.id));
-    await waitFor(() => expect(within(card).getByRole('button', { name: 'Continue unfinished work' })).toBeEnabled());
-    fireEvent.click(within(card).getByRole('button', { name: 'Continue unfinished work' }));
-    await screen.findByRole('alert');
-    fireEvent.click(within(card).getByRole('button', { name: 'Recover continuation' }));
-    await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Queued'));
-    expect(f.resume.mock.calls[1]?.[0]).toEqual(f.resume.mock.calls[0]?.[0]);
-    expect(card).toHaveTextContent('Two sources checked');
+  it('offers the report only when one was saved, and lists sources for finished work', async () => {
+    const done = makeTask({ status: 'completed', sources: [{ url: 'https://example.com/a', title: '<img src=x> 来源' }] });
+    done.artifacts = [{ path: done.reportPath, bytes: 10, sha256: 'c'.repeat(64) }];
+    const partial = makeTask({ status: 'partial', errorCode: 'research.deadlineExceeded', input: { ...done.input, goal: '另一件事' } });
+    const f = fixture([done, partial]); render(<Page api={f.api} />);
+    const card = await screen.findByRole('region', { name: done.input.goal }), other = screen.getByRole('region', { name: '另一件事' });
+    expect(within(card).getByRole('status')).toHaveTextContent('查好了'); expect(card.querySelector('img')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: '看报告' })); await waitFor(() => expect(f.api.openResult).toHaveBeenCalledWith(done.id));
+    expect(within(card).queryByRole('button', { name: '接着查' })).not.toBeInTheDocument();
+    expect(other).toHaveTextContent('时间用完了'); expect(within(other).queryByRole('button', { name: '看报告' })).not.toBeInTheDocument();
+    fireEvent.click(within(other).getByRole('button', { name: '看过程' })); expect(open).toHaveBeenCalledWith(partial.sessionId);
   });
 
-  it('shows cancellation separately from existing results and unmounting does not cancel work', async () => {
-    const task = makeTask(); task.status = 'running';
-    const f = fixture([task]), view = render(<ResearchTasks api={f.api} providers={[provider]} locale="en" />);
-    const card = await screen.findByRole('article', { name: task.input.goal });
-    fireEvent.click(within(card).getByRole('button', { name: 'Cancel task' }));
-    await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('Cancelled'));
-    expect(f.cancel).toHaveBeenCalledExactlyOnceWith(task.id);
-    view.unmount(); expect(f.unsubscribe).toHaveBeenCalledOnce(); expect(f.cancel).toHaveBeenCalledOnce();
-  });
-
-  it('renders generated HTML as text and does not expose a report action without a verified artifact', async () => {
-    const task = makeTask(); task.status = 'partial'; task.summary = '<img src=x onerror=alert(1)> No report was written.';
-    const f = fixture([task]); render(<ResearchTasks api={f.api} providers={[provider]} locale="en" />);
-    const card = await screen.findByRole('article', { name: task.input.goal });
-    expect(card).toHaveTextContent('<img src=x'); expect(card.querySelector('img')).toBeNull();
-    expect(within(card).queryByRole('button', { name: 'Open saved report' })).not.toBeInTheDocument();
-  });
-
-  it('blocks form submissions outside the selected minute and tool-call bounds', () => {
-    const f = fixture(); render(<ResearchTasks api={f.api} providers={[provider]} locale="en" />); fill();
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Minutes per attempt' }), { target: { value: '31' } });
-    expect(screen.getByRole('button', { name: 'Start background research' })).toBeDisabled();
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Minutes per attempt' }), { target: { value: '10' } });
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Maximum tool calls per attempt' }), { target: { value: '3' } });
-    expect(screen.getByRole('button', { name: 'Start background research' })).toBeDisabled(); expect(f.submit).not.toHaveBeenCalled();
+  it('tells the owner to ask again when the model changed, instead of offering a button that cannot work', async () => {
+    const task = makeTask({ status: 'failed', errorCode: 'research.bindingChanged' }), f = fixture([task]);
+    const view = render(<Page api={f.api} />);
+    const card = await screen.findByRole('region', { name: task.input.goal });
+    expect(card).toHaveTextContent('在聊天里重新说一次就行');
+    for (const name of ['再试一次', '接着查', '补一句']) expect(within(card).queryByRole('button', { name })).not.toBeInTheDocument();
+    view.unmount(); expect(f.unsubscribe).toHaveBeenCalledOnce(); expect(f.api.cancel).not.toHaveBeenCalled();
   });
 });

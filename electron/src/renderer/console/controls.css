@@ -1,0 +1,69 @@
+/* One look for the controls every page shares. Loaded last. */
+
+/* Pop-up lists: the page's own glass instead of the plain system field. */
+.app-shell select:not([multiple], [size]) { appearance: base-select; display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 12px 10px; cursor: pointer; }
+.app-shell .setting-row > select, .app-shell label > select { display: flex; }
+.app-shell select::picker-icon {
+  content: ''; flex: none; width: 12px; height: 12px; color: var(--muted); background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.6 6 1.8l3 2.8M3 7.4l3 2.8 3-2.8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.app-shell select:disabled { cursor: default; opacity: .55; }
+.app-shell select::picker(select) {
+  appearance: base-select; box-sizing: border-box; min-width: max(anchor-size(width), 160px); max-width: min(460px, 90vw); max-height: 340px; margin-block: 6px; padding: 5px;
+  overflow-y: auto; border: 0; border-radius: 13px; color: var(--text); background: var(--surface-solid);
+  box-shadow: 0 0 0 .5px var(--border), 0 14px 36px light-dark(rgb(30 80 150 / 20%), rgb(0 0 0 / 55%));
+  opacity: 0; translate: 0 -4px; transition: opacity var(--motion-fast) var(--motion-ease-out), translate var(--motion-fast) var(--motion-ease-out), overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete;
+}
+.app-shell select:open::picker(select) { opacity: 1; translate: 0; }
+@starting-style { .app-shell select:open::picker(select) { opacity: 0; translate: 0 -4px; } }
+.app-shell option { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; border-radius: 9px; color: var(--text); background: transparent; font-size: 13px; font-weight: 400; line-height: 1.45; cursor: pointer; }
+.app-shell option:hover, .app-shell option:focus-visible { outline: 0; color: var(--strong); background: var(--control-selection); }
+.app-shell option:checked { color: var(--strong); font-weight: 600; }
+.app-shell option:disabled { opacity: .5; cursor: default; }
+.app-shell option::checkmark { content: ''; order: 1; flex: none; width: 13px; height: 13px; margin-left: auto; background: var(--bow);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.4 6.4 2.4 2.4 4.8-5.4'/%3E%3C/svg%3E") center / contain no-repeat; }
+/* The recents button is an icon with an invisible list on top of it. */
+.app-shell .session-control select { display: block; }
+.app-shell .session-control select::picker-icon { display: none; }
+
+/* Folded sections: a chevron that turns, and a body that slides. */
+.app-shell { interpolate-size: allow-keywords; }
+.app-shell summary { list-style: none; cursor: pointer; }
+.app-shell summary::-webkit-details-marker { display: none; }
+.app-shell details:not(.chat-model-picker) > summary::before {
+  content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px; background: currentColor; opacity: .7; transition: rotate var(--motion-fast) var(--motion-ease-out);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.2 2.2 4 3.8-4 3.8'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.app-shell details[open]:not(.chat-model-picker) > summary::before { rotate: 90deg; }
+.app-shell details:not(.chat-model-picker)::details-content { block-size: 0; overflow: clip; transition: block-size var(--motion-enter) var(--motion-ease-out), opacity var(--motion-fast) var(--motion-ease-out), content-visibility var(--motion-enter) allow-discrete; }
+.app-shell details[open]:not(.chat-model-picker)::details-content { block-size: auto; overflow: visible; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell details:not(.chat-model-picker)::details-content, .app-shell select::picker(select), .app-shell details > summary::before { transition: none; }
+}
+
+/* Buttons: every action is the same capsule. */
+.app-shell button:where(:not(.text-button, .nav-item, .utility-item, .session-item, .icon-button, .brand, .channel-toggle, .conversation-manage-link, [role=tab], [role=radio], [role=menuitem], [role=menuitemradio], .prompt-list button, .artifact-card button, .copy-message)) { border-radius: 99px; }
+
+/* Pages share one width and one left edge, with or without a scroll bar. */
+.app-shell .page-scroll { scrollbar-gutter: stable; }
+.app-shell .page-scroll > * { max-width: 1080px; margin-inline: auto; }
+.app-shell .page-scroll > .page-tabs { margin-inline: max(0px, (100% - 1080px) / 2) auto; }
+.app-shell :is(.background-jobs, .artifacts-page, .diary-page, .conversation-manager, .conversation-imports, .setup-grid, .plugin-settings, .qq-settings, .wechat-settings, .minecraft-page) { max-width: none; }
+.app-shell .artifacts-page { padding: 0; }
+/* The selected tab already names the page; the heading stays for screen readers. */
+.app-shell .page-scroll.grouped > .route-content :is(.page-header, .artifacts-page > header, .coding-tasks, .background-jobs > header, .research-tasks) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.app-shell .page-scroll.grouped > .route-content .page-header p { margin-top: 0; }
+.app-shell .page-lede { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 0 0 16px; }
+.app-shell .page-lede p { max-width: 80ch; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.app-shell .page-lede button { flex: none; }
+.app-shell .empty-note, .app-shell .empty-state { margin: 0; padding: 34px 24px; border-radius: 16px; color: var(--muted); background: var(--reading-fill); box-shadow: 0 0 0 .5px var(--hairline); text-align: center; font-size: 13px; line-height: 1.7; }
+.app-shell .empty-state { grid-column: 1 / -1; }
+.app-shell .setting-row:has(+ .settings-more), .app-shell .check-row:has(+ .settings-more) { border-bottom: 0; }
+.app-shell .text-jobs { margin-top: 28px; }
+.app-shell .text-jobs .background-jobs { padding-top: 12px; }
+/* A model choice inside a paragraph of help reads as its own block. */
+.app-shell .background-memory-model { display: grid; gap: 7px; margin-top: 14px; }
+/* A lone refresh is a small action, not a bar across the page. */
+.app-shell :is(.telegram-settings, .memory-consolidation, .qq-settings, .wechat-settings) > button.secondary { justify-self: start; width: fit-content; }
+/* Red is for removing things, not for every quiet link. */
+.app-shell .artifact-card .text-button { color: var(--bow-deep); }

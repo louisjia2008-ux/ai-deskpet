@@ -1,3 +1,4 @@
+import { answerHandover, handOver, isHandover, researchTask } from './support/background-task';
 import { _electron as electron, expect, test } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -97,6 +98,7 @@ test('background research delivers inspectable artifacts, reviewed methods compo
         if (request.url === '/v1/models') { response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({data:[{id:'usability-fixture'}]})); return; }
         if (request.url !== '/v1/chat/completions') throw new Error('Unexpected fixture route');
         const wire = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Wire;
+        if (isHandover(wire)) { answerHandover(response,wire); return; }
         const prompt = wire.messages.filter(item=>item.role==='user').at(-1)?.content ?? '';
         if (prompt.includes('USABILITY_EDIT_ARTIFACT:')) {
           editWires.push(wire);
@@ -267,9 +269,13 @@ test('background research delivers inspectable artifacts, reviewed methods compo
     await page.reload();await expect(page.locator('.app-shell')).toBeVisible();
     const nav=page.locator('nav');
     await nav.getByRole('button',{name:'Tools',exact:true}).click();await page.getByRole('tab',{name:'Background tasks',exact:true}).click();
-    const research=page.locator('.research-tasks');await research.getByLabel('Research goal',{exact:true}).fill('USABILITY_RESEARCH: compare the fixture evidence and save a report.');
-    await research.getByRole('button',{name:'Start background research',exact:true}).click();
+    const research=page.locator('.research-tasks');await expect(research.locator('form')).toHaveCount(0);
+    await research.getByRole('button',{name:'Ask in chat',exact:true}).click();
+    const handed=await handOver(page,'USABILITY_RESEARCH: compare the fixture evidence and save a report.');
     await expect.poll(()=>Boolean(gatedWeb)).toBe(true);
+    // The card sits under the reply that started it and says what is happening.
+    const progress=page.locator(`.message.assistant .research-card[data-task-id="${handed.id}"]`);
+    await expect(progress).toHaveAttribute('data-state','running');await expect(progress.getByRole('status')).toContainText('Reading a page');
     await page.screenshot({path:info.outputPath('research-running.png')});
     await nav.getByRole('button',{name:'Chat',exact:true}).click();
     await page.locator('.composer textarea').fill('NORMAL_CONCURRENT: say hello.');await page.getByRole('button',{name:'Send',exact:true}).click();
@@ -277,6 +283,11 @@ test('background research delivers inspectable artifacts, reviewed methods compo
     releaseWeb=true;gatedWeb!.writeHead(200,{'content-type':'text/html'}).end(`<html><body><p>${sourceLiteral}</p></body></html>`);
     let task:ResearchTask|undefined;
     await expect.poll(async()=>{task=(await page!.evaluate(()=>window.deskpet.research!.list()))[0];return task?.status;},{timeout:30000}).toBe('completed');
+    // The result answers in the same conversation, and the card moves to it.
+    const answer=page.locator('.message.assistant').filter({hasText:'USABILITY_RESEARCH_COMPLETE'});
+    await expect(answer).toHaveCount(1);await expect(answer.locator('.research-card')).toHaveAttribute('data-state','completed');
+    await expect(page.locator('.research-card')).toHaveCount(1);
+    await page.screenshot({path:info.outputPath('research-delivered.png')});
     expect(await readFile(join(profile,'workspace',task!.reportPath),'utf8')).toBe(expectedReport);
     expect(task!.sources[0]?.url).toBe(source);expect(task!.artifacts[0]?.sha256).toBe(hash(expectedReport));
     await nav.getByRole('button',{name:'Tools',exact:true}).click();await page.getByRole('tab',{name:'Artifacts',exact:true}).click();
@@ -343,27 +354,28 @@ test('background research delivers inspectable artifacts, reviewed methods compo
     await recall.getByRole('button',{name:'Continue with this question',exact:true}).click();
     await expect(page.locator('.composer textarea')).toHaveValue('以后说重点，别绕弯子');
     expect(await page.locator('.composer textarea').inputValue()).not.toContain(preference);
-    const resumed=await page.evaluate(async()=>{const provider=(await window.deskpet.providers.list())[0]!;return window.deskpet.research!.submit({operationId:crypto.randomUUID(),goal:'RESUME_RESEARCH: finish the selected report.',material:'Verified selected material.',providerId:provider.id,model:provider.model,allowRemote:false,maxMinutes:2,maxToolCalls:8});});
+    await page.locator('.composer textarea').fill('');
+    const resumed=await handOver(page,'RESUME_RESEARCH: finish the selected report.','Verified selected material.');
     await expect.poll(()=>Boolean(resumeGate),{timeout:15000}).toBe(true);
     await page.evaluate(id=>window.deskpet.research!.cancel(id),resumed.id);
-    await expect.poll(async()=>(await page!.evaluate(id=>window.deskpet.research!.get(id),resumed.id)).status).toBe('cancelled');
+    await expect.poll(async()=>(await researchTask(page!,resumed.id))?.status).toBe('cancelled');
     embeddingFixtureCalls.push({launch:1,calls:await application!.evaluate(()=>(globalThis as unknown as EmbeddingFixtureGlobal).__usabilityEmbeddingCalls)});
     expect(embeddingFixtureCalls[0]!.calls).toEqual(memoryCalls);
     await application!.close(); application=undefined;
     page=await launch();
     expect(await readFile(join(profile,'workspace',task!.reportPath),'utf8')).toBe(editedReport);
     expect((await page.evaluate(({sessionId,id})=>window.deskpet.chatWork.get(sessionId,id),{sessionId:task!.sessionId!,id:editedTask!.id}))?.artifacts).toContainEqual(editedReceipt);
-    expect((await page.evaluate(id=>window.deskpet.research!.get(id),resumed.id)).status).toBe('cancelled');
+    expect((await researchTask(page!,resumed.id))?.status).toBe('cancelled');
     await page.evaluate(id=>window.deskpet.research!.resume({id,operationId:crypto.randomUUID()}),resumed.id);
     let continued:ResearchTask|undefined;
-    await expect.poll(async()=>{continued=await page!.evaluate(id=>window.deskpet.research!.get(id),resumed.id);return continued.status;},{timeout:30000}).toBe('completed');
+    await expect.poll(async()=>{continued=await researchTask(page!,resumed.id);return continued?.status;},{timeout:30000}).toBe('completed');
     expect(continued!.sessionId).toBe(resumed.id);expect(continued!.attempts).toHaveLength(2);
     expect(await readFile(join(profile,'workspace',continued!.reportPath),'utf8')).toBe(resumedReport);
     expect(await readFile(join(profile,'workspace',`research/${resumed.id}/attempts/${continued!.attempts[0]!.id}/report.md`),'utf8')).toBe(firstReport);
-    const denied=await page.evaluate(async()=>{const provider=(await window.deskpet.providers.list())[0]!;return window.deskpet.research!.submit({operationId:crypto.randomUUID(),goal:'OUTSIDE_RESEARCH: attempt an unauthorized path.',material:'',providerId:provider.id,model:provider.model,allowRemote:false,maxMinutes:2,maxToolCalls:4});});
-    await expect.poll(async()=>(await page!.evaluate(id=>window.deskpet.research!.get(id),denied.id)).status,{timeout:15000}).toBe('failed');
+    const denied=await handOver(page,'OUTSIDE_RESEARCH: attempt an unauthorized path.');
+    await expect.poll(async()=>(await researchTask(page!,denied.id))?.status,{timeout:15000}).toBe('failed');
     await expect(readFile(join(profile,'workspace','outside-task.md'))).rejects.toThrow();
-    const deniedResult=await page.evaluate(id=>window.deskpet.research!.get(id),denied.id);
+    const deniedResult=await researchTask(page!,denied.id);
     embeddingFixtureCalls.push({launch:2,calls:await application!.evaluate(()=>(globalThis as unknown as EmbeddingFixtureGlobal).__usabilityEmbeddingCalls)});
     expect(embeddingFixtureCalls[1]!.calls).toEqual([]);
     if(expectedAsar)expect(hash(await readFile(expectedAsar))).toBe(archiveSHA256);

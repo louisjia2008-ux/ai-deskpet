@@ -1,3 +1,4 @@
+import { BACKGROUND_TASK_TOOL } from '../tools/background-task-tools';
 import { randomUUID } from 'node:crypto';
 
 import { DesktopToolCatalog, DISCOVER_TOOLS } from './desktop-tool-catalog';
@@ -491,6 +492,7 @@ export class AgentRuntime {
           } finally { lease.release(); }
           await onToolResult?.(tool.id, output, input);
           delivery?.record(tool.id, output, input);
+          if (tool.id === BACKGROUND_TASK_TOOL) refreshHint();
           messages.push({ role: 'tool', toolCallId: call.id, hostToolResult: 'success', content: JSON.stringify(output) });
           await this.events.emit(requestedRunId, tool.sideEffect ? 'effect' : 'tool', 'running', `Tool ${tool.id} completed.`, {
             toolId: tool.id,

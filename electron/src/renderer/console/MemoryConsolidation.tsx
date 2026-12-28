@@ -53,7 +53,7 @@ const copy = {
     noCandidate: '没有已保存的可应用候选。生成失败、截断、结构无效或中断时，不会自动修复出候选。', noCandidateReason: '当前原因',
     sources: '冻结来源材料', fullCoverage: '候选没有声明完整且无冲突的覆盖。可以保存审阅，但正常请求仍使用当前原文。',
     raw: '生成与提交详情', rawResponse: '已保存的原始响应', receipts: '已保存的发送记录', observations: '请求观察',
-    refresh: '刷新权威状态', newSelection: '重新选择来源', close: '关闭审阅', busy: '正在保存…',
+    refresh: '刷新', newSelection: '重新选择来源', close: '关闭审阅', busy: '正在保存…',
     rejected: 'DeskPet拒绝了本次操作。请读取当前来源和保存版本，再提交新的变更。',
     unknown: '操作尚未确认／等待权威存储恢复。请先恢复完全相同的操作，不推测新生成或应用已经成功。',
     recover: '恢复本次操作', loadFailed: '无法读取权威来源或批次状态，请在存储恢复后重试。',

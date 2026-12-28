@@ -257,8 +257,7 @@ const api: DeskPetApi = {
   },
   research: {
     list: () => invoke('research:list', {}),
-    get: id => invoke('research:get', {id}),
-    submit: input => invoke('research:submit', input),
+    pause: id => invoke('research:pause', {id}),
     resume: input => invoke('research:resume', input),
     cancel: id => invoke('research:cancel', {id}),
     openResult: id => invoke('research:open-result', {id}),

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ResearchArtifact, ResearchBinding, ResearchExecutionResult, ResearchSource, ResearchTask, ResearchTaskInput, ResearchTaskStatus } from '../../shared/research-tasks';
-import { isResearchArtifactPath, researchBindingSchema, researchExecutionResultSchema, researchTaskInputSchema, researchTaskResumeSchema } from '../../shared/research-tasks';
+import type { ResearchArtifact, ResearchBinding, ResearchExecutionResult, ResearchSource, ResearchTask, ResearchTaskInput, ResearchTaskResume, ResearchTaskStatus } from '../../shared/research-tasks';
+import { RESEARCH_PAUSED, isResearchArtifactPath, researchBindingSchema, researchExecutionResultSchema, researchTaskInputSchema, researchTaskResumeSchema } from '../../shared/research-tasks';
 import type { DomainRepository } from './repository';
 import type { PersistentState } from './schemas';
 
@@ -50,6 +50,7 @@ export const researchTaskPrompt = (task: ResearchTask): string => {
     `This attempt is limited to ${task.input.maxMinutes} minutes and ${task.input.maxToolCalls} tool calls. If a limit prevents completion, preserve useful work and clearly report what remains.`,
     `Goal:\n${task.input.goal}`,
     `Explicitly selected material (quoted input):\n${task.input.material || '(none)'}`,
+    ...(task.notes?.length ? [`The owner has since asked for this. Where it differs from the goal, the latest wins:\n${task.notes.map(note => `- ${note}`).join('\n')}`] : []),
     ...(latest ? [
       'This is an explicitly requested continuation of the SAME task and session. Reuse its existing plan, verified sources and saved files; work on the unfinished part. Check uncertain prior outcomes before repeating an action. Preserve prior report versions before replacing them.',
       `Previous status: ${latest.status}\nPrevious summary:\n${latest.summary || task.summary || '(no confirmed summary)'}`,
@@ -115,7 +116,8 @@ export class ResearchTaskService {
     return binding;
   }
 
-  async submit(raw: ResearchTaskInput): Promise<ResearchTask> {
+  /** `origin` is the conversation that asked, supplied by the host and never by a model or a page. */
+  async submit(raw: ResearchTaskInput, origin?: { sessionId: string; messageId: string }): Promise<ResearchTask> {
     const parsed = researchTaskInputSchema.safeParse(raw);
     if (!parsed.success) throw new Error('research.invalidInput');
     const input = parsed.data, digest = specDigest(input);
@@ -140,34 +142,50 @@ export class ResearchTaskService {
         sessionId: null, reportPath: `research/${id}/report.md`, status: 'queued', pendingOperationId: input.operationId,
         queueSequence: this.#sequence(state), resumeOperationIds: [], currentAttemptId: null,
         createdAt: at, updatedAt: at, cancelRequestedAt: null, summary: '', errorCode: null, artifacts: [], sources: [], attempts: [],
+        ...(origin ? { origin: { ...origin, deliveredAttemptId: null, resultMessageId: null } } : {}),
       };
       state.researchTasks.push(task); return structuredClone(task);
     });
     this.#notify(); this.#kick(); return accepted;
   }
 
-  async resume(raw: { id: string; operationId: string }): Promise<ResearchTask> {
+  async resume(raw: ResearchTaskResume): Promise<ResearchTask> {
     const input = researchTaskResumeSchema.parse(raw);
     await this.#authority();
     const task = this.#owned(this.repository.snapshot(), input.id);
     if (task.resumeOperationIds.includes(input.operationId)) { this.#kick(); return structuredClone(task); }
-    if (activeStatus(task.status) || task.status === 'completed') throw new Error('research.notResumable');
+    // A finished task goes on only when the owner says what to add.
+    const resumable = (status: ResearchTaskStatus): boolean => !activeStatus(status) && (status !== 'completed' || input.note !== undefined);
+    if (!resumable(task.status)) throw new Error('research.notResumable');
     const binding = await this.#binding(task.input);
     if (binding.fingerprint !== task.binding.fingerprint || binding.destination !== task.binding.destination) throw new Error('research.bindingChanged');
     const accepted = await this.repository.transaction(state => {
       const current = this.#owned(state, task.id);
       if (current.resumeOperationIds.includes(input.operationId)) return structuredClone(current);
       if (!this.#available()) throw new Error('research.unavailable');
-      if (activeStatus(current.status) || current.status === 'completed') throw new Error('research.notResumable');
+      if (!resumable(current.status)) throw new Error('research.notResumable');
       if (state.researchTasks.some(item => item.operationId === input.operationId || item.resumeOperationIds.includes(input.operationId))) throw new Error('research.operationConflict');
       if (current.attempts.length >= 30 || current.resumeOperationIds.length >= 29) throw new Error('research.attemptLimit');
       if (state.researchTasks.filter(item => activeStatus(item.status)).length >= 12) throw new Error('research.capacity');
       current.resumeOperationIds.push(input.operationId); current.pendingOperationId = input.operationId;
+      if (input.note !== undefined) current.notes = [...current.notes ?? [], input.note];
       current.status = 'queued'; current.currentAttemptId = null; current.cancelRequestedAt = null; current.errorCode = null;
       current.updatedAt = now(); current.queueSequence = this.#sequence(state);
       return structuredClone(current);
     });
     this.#notify(); this.#kick(); return accepted;
+  }
+
+  /** Stops the current attempt and keeps everything it found, ready to continue. */
+  async pause(id: string): Promise<ResearchTask> {
+    if (this.#active?.taskId === id) this.#active.abort.abort(new Error(RESEARCH_PAUSED));
+    await this.#authority();
+    const saved = await this.repository.transaction(state => {
+      const task = this.#owned(state, id);
+      if (activeStatus(task.status)) this.#finish(task, 'interrupted', RESEARCH_PAUSED);
+      return structuredClone(task);
+    });
+    this.#notify(); return saved;
   }
 
   async cancel(id: string): Promise<ResearchTask> {
@@ -227,6 +245,8 @@ export class ResearchTaskService {
 
   #kick(): void {
     if (this.#work || !this.#available() || this.#recover) return;
+    // Reading the list also gets here. Announcing a change with nothing queued would make every reader read again, forever.
+    if (!this.repository.read('researchTasks').some(task => task.status === 'queued')) return;
     this.#work = Promise.resolve().then(async () => {
       while (this.#available()) {
         const task = this.repository.snapshot().researchTasks.filter(item => item.profileId === this.repository.snapshot().profileId && item.status === 'queued')
@@ -298,13 +318,23 @@ export class ResearchTaskService {
         if (task.currentAttemptId !== active.attemptId || task.status !== 'running') return;
         const code = active.abort.signal.aborted ? safeError(active.abort.signal.reason) : safeError(cause);
         const status = task.cancelRequestedAt || code === 'research.cancelled' && !this.#closing ? 'cancelled'
-          : this.#closing || code === 'research.shutdown' ? 'interrupted'
+          : this.#closing || code === 'research.shutdown' || code === RESEARCH_PAUSED ? 'interrupted'
             : code === 'research.deadlineExceeded' ? (task.artifacts.length ? 'partial' : 'interrupted') : 'failed';
         this.#finish(task, status, code);
       });
     } finally {
       clearTimeout(timeout); if (this.#active === active) this.#active = null; this.#notify();
     }
+  }
+
+  /** Tasks whose latest finished attempt has something to tell the conversation that asked. */
+  undelivered(): Array<{ task: ResearchTask; attemptId: string }> {
+    const state = this.repository.snapshot();
+    return state.researchTasks.flatMap(task => {
+      const attempt = task.attempts.at(-1);
+      return task.profileId === state.profileId && task.origin && attempt && task.origin.deliveredAttemptId !== attempt.id
+        && (task.status === 'completed' || task.status === 'partial') && attempt.summary.trim() ? [{ task, attemptId: attempt.id }] : [];
+    });
   }
 
   async shutdown(): Promise<void> {

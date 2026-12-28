@@ -438,3 +438,12 @@ it('counts different read pages rather than repeated links, and removes stale re
   file.followup('不用保存了，只在聊天里回答。');
   expect(file.writeRefusal(path)).not.toBeNull();
 });
+
+it('owes no file once the work is handed to a background task, and still owes it when the handover failed', () => {
+  const delivery = new FileDelivery('Look into the synthetic options and save a report.', 'run');
+  expect(delivery.required).toBe(true);
+  delivery.record('task.background', { ok: false, error: { code: 'tool.failed' } });
+  expect(delivery.missing).toHaveLength(1);
+  delivery.record('task.background', { started: true, taskId: 'a' });
+  expect(delivery.required).toBe(false); expect(delivery.missing).toEqual([]); expect(delivery.guidance).toBe('');
+});

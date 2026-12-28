@@ -305,6 +305,30 @@ export class ChatService {
     });
   }
 
+  /** Puts what a background task found into the conversation that asked for it, once per attempt. 'busy' means a reply is
+   * being written there and the result should wait; null means there is no such conversation any more. */
+  async deliverResearch(taskId: string, attemptId: string, content: string, now = new Date()): Promise<ChatMessage | 'busy' | null> {
+    return this.repository.transaction((state) => {
+      const origin = state.researchTasks.find((item) => item.id === taskId)?.origin;
+      if (!origin || origin.deliveredAttemptId === attemptId) return null;
+      const session = state.chatSessions.find((item) => item.id === origin.sessionId);
+      if (!session || session.deletedAt || session.archivedAt) { origin.deliveredAttemptId = attemptId; return null; }
+      if (this.#activeSessions.has(session.id) || state.chatMessages.some((message) => message.sessionId === session.id && message.status === 'streaming')) return 'busy';
+      const asked = state.chatMessages.find((message) => message.id === origin.messageId && message.sessionId === session.id && message.status === 'complete');
+      const message: ChatMessage = {
+        id: randomUUID(), sessionId: session.id, role: 'assistant', content, status: 'complete', errorCode: null, createdAt: now.toISOString(),
+        memoryBaseRevision: state.memoryRevision,
+        // It exists because of that reply, so forgetting the reply forgets this too.
+        contextTrace: { version: 1, memoryReferences: [], historyMessageIds: asked ? [asked.id] : [], privacy: session.historyPrivacy ?? 'cloud-allowed',
+          scope: { kind: 'session', sessionId: session.id }, lineage: 'complete' },
+      };
+      state.chatMessages.push(message);
+      session.updatedAt = now.toISOString();
+      origin.deliveredAttemptId = attemptId; origin.resultMessageId = message.id;
+      return structuredClone(message);
+    });
+  }
+
   /** Provenance for deterministic host replies only; this is not an HTTP usage receipt. */
   async stampHostReply(assistantMessageId: string): Promise<void> {
     await this.repository.transaction((state) => {
