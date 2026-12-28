@@ -1,4 +1,4 @@
-.daily-backup { margin-top: 28px; }
+.daily-backup { margin: 28px 0 32px; }
 .daily-backup .path-block { margin-top: 12px; }
 .daily-backup .notice, .daily-backup .error-banner { margin: 12px 0 0; }
 .recovery-code { display: grid; gap: 10px; margin-top: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--soft); }
