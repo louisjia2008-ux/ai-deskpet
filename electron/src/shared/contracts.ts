@@ -33,7 +33,7 @@ import type { MinecraftCompanionConfig, MinecraftCompanionSnapshot, MinecraftCom
 import type { MinecraftDedicatedIdentity, MinecraftDedicatedSettings, MinecraftDedicatedSnapshot } from './minecraft-dedicated';
 import type { MinecraftWorldAPI } from './minecraft-world';
 import type { CompanionRecentAPI } from './companion-recent';
-import type { CharacterReaction, CompanionPointer, CompanionTalk } from './character-reactions';
+import type { CharacterReaction, CompanionAudience, CompanionPointer, CompanionTalk } from './character-reactions';
 import type { VoiceChunk, VoiceStatus } from './voice';
 import type { SpeechInputAPI } from './speech-input';
 import type { CompanionJournalAPI } from './companion-journal';
@@ -733,6 +733,7 @@ export interface DeskPetApi {
     setInteractive(interactive: boolean): Promise<void>;
     onChanged(listener: (state: CharacterState) => void): Unsubscribe;
     onPointer(listener: (point: CompanionPointer) => void): Unsubscribe;
+    onAudience(listener: (audience: CompanionAudience) => void): Unsubscribe;
     onReaction(listener: (reaction: CharacterReaction) => void): Unsubscribe;
     getVoice(): Promise<VoiceStatus>;
     setVoiceEnabled(enabled: boolean): Promise<VoiceStatus>;

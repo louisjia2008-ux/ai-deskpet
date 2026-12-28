@@ -7,6 +7,9 @@ export interface CharacterReaction {
   phase?: 'speaking' | 'finished' | 'clear';
 }
 
+/** here: someone is using the Mac; away: no key or mouse for a while, though the screen may be watched; gone: the screen is locked. */
+export type CompanionAudience = 'here' | 'away' | 'gone';
+
 export interface CompanionPointer {
   /** Cursor position in the companion window's CSS/DIP coordinates. */
   x: number;

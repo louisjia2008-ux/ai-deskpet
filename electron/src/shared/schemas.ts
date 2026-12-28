@@ -497,6 +497,7 @@ export const eventChannels = [
   'app:changed',
   'character:changed',
   'character:pointer',
+  'character:audience',
   'character:reaction',
   'character:composer',
   'character:talk',

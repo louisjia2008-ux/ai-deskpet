@@ -8,7 +8,7 @@ import { rankMotionGroups } from './semantic-action';
 import { modelPartNames, namedRegion, touchMeshes, type TouchRegion } from './touch-regions';
 import { visiblePixelBounds } from './preview-frame';
 import { expressionForMood } from '../../shared/character-reactions';
-import type { CharacterMood } from '../../shared/character-reactions';
+import type { CharacterMood, CompanionAudience } from '../../shared/character-reactions';
 
 install({ ShaderSystem });
 
@@ -50,7 +50,9 @@ const validateModelUrl = (source: string): void => {
 };
 
 // She stays on screen all day. Her idle drift is slow enough for 30 frames a second on any display;
-// anything the owner is touching or listening to gets 60.
+// anything the owner is touching or listening to gets 60. Computing her shape is nearly all of the cost,
+// so while nobody uses the Mac she is drawn half as often, and behind a locked screen not at all.
+const AWAY_FPS = 15;
 const CALM_FPS = 30;
 const LIVELY_FPS = 60;
 
@@ -79,6 +81,7 @@ export class Live2DHost {
   #reaction: { name: string; expression: FacialExpression; elapsed: number; remainingMs: number | null } | null = null;
   #lastReactionAt = -Infinity;
   #livelyUntil = 0;
+  #audience: CompanionAudience = 'here';
   #lastFrameAt = -Infinity;
   #frameTimer = 0;
   #frameRequest = 0;
@@ -171,10 +174,20 @@ export class Live2DHost {
 
   get #frameInterval(): number {
     const lively = window.performance.now() < this.#livelyUntil || this.#touch !== null || (this.#voice?.() ?? null) !== null;
-    return 1_000 / (lively ? LIVELY_FPS : CALM_FPS);
+    return 1_000 / (lively ? LIVELY_FPS : this.#audience === 'here' ? CALM_FPS : AWAY_FPS);
+  }
+
+  setAudience(audience: CompanionAudience): void {
+    if (audience === this.#audience) return;
+    this.#audience = audience;
+    // Coming back must not wait for a slow frame that is already scheduled.
+    if (this.#app !== null && this.#model !== null) this.#nextFrame();
   }
 
   #nextFrame(): void {
+    window.clearTimeout(this.#frameTimer);
+    window.cancelAnimationFrame(this.#frameRequest);
+    if (this.#audience === 'gone') return;
     // Sleep through the refreshes in between, then line up with the display again.
     this.#frameTimer = window.setTimeout(() => { this.#frameRequest = window.requestAnimationFrame(this.#frame); }, Math.max(0, this.#frameInterval - 14));
   }

@@ -210,7 +210,7 @@ import { foregroundCoversDisplay } from './voice/screen-restraint';
 import { selectReplySticker } from './channels/wechat/wechat-reply-sticker';
 import { SpeechTurnGate } from './voice/speech-turn-gate';
 import { isProactiveQuiet, proactiveDayKey, proactiveMinuteOfDay } from './domain/proactive-policy';
-import type { CharacterMood } from '../shared/character-reactions';
+import type { CharacterMood, CompanionAudience } from '../shared/character-reactions';
 import { personaPrompt } from '../shared/persona';
 import { TimerService } from './domain/timer-service';
 import type { TimerCreationResult } from './domain/timer-service';
@@ -384,6 +384,12 @@ export class AppController {
   #screenLocked = false;
   #suspended = false;
   #sessionInactive = false;
+  #audience: CompanionAudience = 'here';
+  /** She is drawn for whoever is there to see her. */
+  #watchAudience(): void {
+    const next = this.#screenLocked || this.#sessionInactive || this.#suspended ? 'gone' : powerMonitor.getSystemIdleTime() >= 120 ? 'away' : 'here';
+    if (next !== this.#audience) { this.#audience = next; this.windows.send('overlay', 'character:audience', next); }
+  }
   readonly #lockScreen = (): void => { this.#screenLocked = true; void this.#proactive.interrupt().catch(() => undefined); };
   readonly #unlockScreen = (): void => { this.#screenLocked = false; void this.#proactive.interrupt().catch(() => undefined); };
   readonly #suspend = (): void => { this.#suspended = true; void this.#proactive.interrupt().catch(() => undefined); };
@@ -1365,7 +1371,7 @@ export class AppController {
     this.#registerHotkey(this.#settings.get().hotkey);
     this.#schedulerTimer = setInterval(() => { void this.#tickScheduler(); }, 30_000);
     await this.#tickFocus();
-    this.#focusTimer = setInterval(() => { void this.#tickFocus(); }, 1_000);
+    this.#focusTimer = setInterval(() => { this.#watchAudience(); void this.#tickFocus(); }, 1_000);
     await this.#tickTimers();
     this.#timerInterval = setInterval(() => {
       void this.#tickTimers();

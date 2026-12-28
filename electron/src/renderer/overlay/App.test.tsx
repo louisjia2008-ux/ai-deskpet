@@ -11,7 +11,7 @@ vi.mock('../live2d', () => ({ Live2DHost: class {
   setScale = vi.fn(); setSourceUrl = vi.fn(); fit = vi.fn(); destroy = vi.fn(async () => undefined);
   playSemanticAction = vi.fn(async () => true); setExpression = vi.fn(async () => true); containsPoint = vi.fn<(x: number, y: number) => boolean>(() => false);
   probe = vi.fn((point: { x: number; y: number } | null, report?: (inside: boolean) => void) => { if (point) report?.(this.containsPoint(point.x, point.y)); });
-  followPointer = vi.fn(); react = vi.fn(async () => true); clearReaction = vi.fn(); setVoice = vi.fn(); capturePreview = vi.fn(() => 'data:image/png;base64,model-only');
+  followPointer = vi.fn(); react = vi.fn(async () => true); clearReaction = vi.fn(); setVoice = vi.fn(); setAudience = vi.fn(); capturePreview = vi.fn(() => 'data:image/png;base64,model-only');
   constructor() { fixture.hosts.push(this); }
 } }));
 import { OverlayApp } from './App';
@@ -32,7 +32,7 @@ const install = (initial = character) => {
     character: {
       getState: vi.fn(async () => initial), tap: vi.fn(async () => undefined),
       onChanged: (listener: typeof emit) => { emit = listener; return () => undefined; },
-      onPointer: (listener: typeof pointer) => { pointer = listener; return vi.fn(); },
+      onPointer: (listener: typeof pointer) => { pointer = listener; return vi.fn(); }, onAudience: () => vi.fn(),
       onReaction: (listener: typeof reaction) => { reaction = listener; return vi.fn(); },
       onVoice: () => vi.fn(),
       onComposer: (listener: typeof composer) => { composer = listener; return vi.fn(); },

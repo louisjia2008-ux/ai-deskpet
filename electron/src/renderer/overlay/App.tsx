@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX, MouseEvent, PointerEvent } from 'react';
 
 import { ChatCircle } from '@phosphor-icons/react';
-import type { AppState, CharacterReaction, CharacterState, CompanionPointer, CompanionTalk } from '../../shared';
+import type { AppState, CharacterReaction, CharacterState, CompanionAudience, CompanionPointer, CompanionTalk } from '../../shared';
 import { DEFAULT_GLASS_TRANSPARENCY, messages } from '../../shared';
 import { glassStyle } from '../glass';
 import { Live2DHost } from '../live2d';
@@ -29,6 +29,7 @@ export const OverlayApp = (): JSX.Element => {
   const actionRevision = useRef(0);
   const actions = useRef<string[]>([]);
   const pointer = useRef<CompanionPointer | null>(null);
+  const audience = useRef<CompanionAudience>('here');
   const reactionId = useRef<string | null>(null);
   const pendingReaction = useRef<CharacterReaction | null>(null);
   const drag = useRef<{ pointerId: number; element: HTMLElement; startX: number; startY: number; windowX: number; windowY: number } | null>(null);
@@ -139,6 +140,7 @@ export const OverlayApp = (): JSX.Element => {
       // This also arms a model already under a stationary cursor after loading.
       updateInteraction(point.x, point.y);
     });
+    const stopAudience = window.deskpet.character.onAudience(next => { audience.current = next; host.current?.setAudience(next); });
     const stopReaction = window.deskpet.character.onReaction((reaction) => {
       if (reactionId.current === reaction.id) return;
       reactionId.current = reaction.id;
@@ -164,7 +166,7 @@ export const OverlayApp = (): JSX.Element => {
     const player = new VoicePlayer();
     voice.current = player;
     const stopVoice = window.deskpet.character.onVoice((chunk) => player.receive(chunk));
-    return () => { initialApp = initialCharacter = false; stopCharacter(); stopApp(); stopPointer(); stopReaction(); stopComposer(); stopTalk(); stopVoice(); player.dispose(); voice.current = null; window.clearInterval(idle); };
+    return () => { initialApp = initialCharacter = false; stopCharacter(); stopApp(); stopPointer(); stopAudience(); stopReaction(); stopComposer(); stopTalk(); stopVoice(); player.dispose(); voice.current = null; window.clearInterval(idle); };
   }, [receiveState, drainReaction, updateInteraction]);
 
   useEffect(() => {
@@ -174,6 +176,7 @@ export const OverlayApp = (): JSX.Element => {
     let settled = false;
     const live2d = new Live2DHost(canvas.current, setModelBox);
     host.current = live2d;
+    live2d.setAudience(audience.current);
     live2d.setVoice(() => voice.current?.mouth() ?? null);
     loaded.current = false;
     setModelLoaded(false);

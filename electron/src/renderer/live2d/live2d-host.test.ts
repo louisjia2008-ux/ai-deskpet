@@ -301,7 +301,16 @@ describe('Live2D host', () => {
       host.touch('head', 100);
       const lively = await frames(1_000);
       expect(lively).toBeGreaterThanOrEqual(56); expect(lively).toBeLessThanOrEqual(61);
+      await frames(1_000);
+      host.setAudience('away');
+      const away = await frames(2_000);
+      expect(away).toBeGreaterThanOrEqual(28); expect(away).toBeLessThanOrEqual(31);
+      host.touch('head', 100); expect(await frames(1_000)).toBeGreaterThanOrEqual(56);
+      host.setAudience('gone'); expect(await frames(5_000)).toBe(0);
+      host.setAudience('here'); const back = await frames(2_000);
+      expect(back).toBeGreaterThanOrEqual(56); expect(back).toBeLessThanOrEqual(61);
       await host.destroy();
+      host.setAudience('away');
       expect(await frames(1_000)).toBe(0);
     } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
   });
