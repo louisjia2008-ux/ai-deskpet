@@ -282,7 +282,9 @@ describe('controlled delegation UI', () => {
     const batch = batchFrom(submitted()); const f = fixture([batch]);
     render(<Delegations sessionId={sessionId} providers={providers} locale="en" draft={null} onDraftChange={vi.fn()} focusBatchId={batch.id} />);
     const card = await screen.findByRole('article', { name: batch.goal });
-    expect(card).toHaveAttribute('data-attention-target', 'true'); expect(card).toHaveFocus();
+    expect(card).toHaveAttribute('data-attention-target', 'true');
+    // Focus moves in an effect after the card is drawn.
+    await waitFor(() => expect(card).toHaveFocus());
     expect(f.list).toHaveBeenCalledWith(sessionId); expect(f.getResult).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled(); expect(f.cancelBatch).not.toHaveBeenCalled();
   });
 

@@ -132,7 +132,7 @@ const doctorFor = async (root: string, service: QqChannelService, previousUnclea
   const path = join(root, 'profile', 'doctor.json');
   if (previousUnclean) {
     const prior = new Date(epoch - 86_400_000).toISOString();
-    // The already-reported unknown symptom is independent of the new unclean-exit event.
+    // Neither the already-reported unknown symptom nor the unclean exit is worth another message.
     await writeFile(path, JSON.stringify({ schemaVersion: 1, data: {
       enabled: true, cases: [{
         key: 'qq:qq.uncertain', feature: 'qq', code: 'qq.uncertain', severity: 'warning', event: false,
@@ -143,8 +143,12 @@ const doctorFor = async (root: string, service: QqChannelService, previousUnclea
   }
   const notifyDesktop = vi.fn(() => true);
   const inputs = vi.fn(async (): Promise<{ health: HealthSnapshot; wechat: null }> => ({
-    health: { checkedAt: new Date().toISOString(), issues: 1, items: [{
+    health: { checkedAt: new Date().toISOString(), issues: 2, items: [{
       feature: 'qq', state: 'failing', errorCode: 'qq.uncertain', failures: service.status().uncertainOutbox,
+      lastSuccessAt: null, lastFailureAt: null, sinceLaunch: false,
+    }, {
+      // Nothing repairs an empty account by itself, so this is told on its second check.
+      feature: 'schedules', state: 'failing', errorCode: 'provider.quota', failures: 1,
       lastSuccessAt: null, lastFailureAt: null, sinceLaunch: false,
     }] }, wechat: null,
   }));
@@ -193,9 +197,15 @@ describe('Doctor/QQ acceptance stays inside its synthetic profile', () => {
     await advanceTo(60_000);
     await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1), { interval: 1, timeout: 1_000 });
     await checkedAt(doctor, 60_000);
+    expect(first.adapter.sends).toEqual([]);
+    expect(first.store.snapshot().outbox).toEqual(seeded.state.outbox);
+    await advanceTo(90_000);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), { interval: 1, timeout: 1_000 });
+    await checkedAt(doctor, 90_000);
     expect(first.adapter.sends).toHaveLength(1);
     expect(first.adapter.sends[0]!.content).toContain('【医生】');
-    expect(first.adapter.sends[0]!.content).toContain('没有正常退出');
+    expect(first.adapter.sends[0]!.content).toContain('额度');
+    expect(first.adapter.sends[0]!.content).not.toContain('没有正常退出');
     expect(notifyDesktop).not.toHaveBeenCalled();
     const afterReport = first.store.snapshot();
     expect(afterReport.outbox).toHaveLength(200);
@@ -208,10 +218,10 @@ describe('Doctor/QQ acceptance stays inside its synthetic profile', () => {
     expect(await readFile(seeded.file)).not.toEqual(rawBefore);
     await sentinel.unchanged();
 
-    await advanceTo(90_000);
-    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), { interval: 1, timeout: 1_000 });
-    await checkedAt(doctor, 90_000);
-    expect(inputs).toHaveBeenCalledTimes(2);
+    await advanceTo(120_000);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(3), { interval: 1, timeout: 1_000 });
+    await checkedAt(doctor, 120_000);
+    expect(inputs).toHaveBeenCalledTimes(3);
     expect(first.adapter.sends).toHaveLength(1);
     expect(first.store.snapshot().outbox.find(row => row.id === originalUnknown.id)).toEqual(originalUnknown);
     expect(first.runMessage).not.toHaveBeenCalled();
@@ -223,7 +233,7 @@ describe('Doctor/QQ acceptance stays inside its synthetic profile', () => {
     await advanceTo(240_000);
     expect(doctor.status().lastCheckAt).toBe(lastCheck);
     expect(first.adapter.sends).toHaveLength(1);
-    expect(inputs).toHaveBeenCalledTimes(2);
+    expect(inputs).toHaveBeenCalledTimes(3);
     await doctor.shutdown(); // Persist a clean end in the synthetic Doctor file only.
     const rawAfter = await readFile(seeded.file);
     await sentinel.unchanged();
