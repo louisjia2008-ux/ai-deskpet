@@ -47,6 +47,8 @@ class DailyInstallTest(unittest.TestCase):
 
     def test_pause_and_resume_preserve_a_preexisting_owner_pause(self):
         module = self.module('update-worker')
+        # The owner's own pause is the marker file; the installer reads it, not the status reply.
+        marker = self.runtime / 'paused'; marker.write_text('paused\n'); marker.chmod(0o600)
         with patch.object(sys, 'argv', ['fixture', 'pause']), patch.object(module, 'cli', return_value={'paused': True, 'pid': 101}) as cli, \
                 patch.object(module, 'wait_for_pause', return_value={'pid': 101}):
             module.main(); self.assertEqual(cli.call_args_list[0].args, ('status',)); self.assertEqual(cli.call_count, 1)
