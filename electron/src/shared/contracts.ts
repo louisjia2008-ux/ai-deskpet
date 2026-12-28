@@ -1,3 +1,4 @@
+import type { DailyBackupAPI } from './daily-backup';
 import type { CalendarReceipt, PersonalSourcesApi } from './personal-sources';
 import type { MemoryRecallAPI } from './memory-recall';
 import type { ResearchTasksApi } from './research-tasks';
@@ -700,6 +701,7 @@ export interface DeskPetApi {
     cancelRestore(): Promise<void>;
     /** Readable during maintenance, so a reopened window can still offer cancel or restart. */
     getState(): Promise<{ restorePrepared: boolean }>;
+    daily?: DailyBackupAPI;
   };
   recovery: {
     getState(): Promise<StartupRecoveryState | null>;

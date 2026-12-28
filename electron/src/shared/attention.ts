@@ -21,7 +21,7 @@ export interface AttentionSnapshot {
   sourceCounts: { backgroundJobs: number; delegations: number; consolidations: number };
 }
 /** Background features that run without the owner watching. */
-export type HealthFeature = 'auto-memory' | 'companion-recent' | 'memory-sleep' | 'schedules' | 'wechat' | 'qq' | 'telegram' | 'wechat-moments' | 'wechat-cron' | 'wechat-group-digest' | 'wechat-followup' | 'wechat-official-brief' | 'wechat-friends-moments' | 'wechat-friend-reply' | 'asr' | 'diary' | 'proactive' | 'knowledge';
+export type HealthFeature = 'auto-memory' | 'companion-recent' | 'memory-sleep' | 'schedules' | 'wechat' | 'qq' | 'telegram' | 'wechat-moments' | 'wechat-cron' | 'wechat-group-digest' | 'wechat-followup' | 'wechat-official-brief' | 'wechat-friends-moments' | 'wechat-friend-reply' | 'asr' | 'diary' | 'proactive' | 'knowledge' | 'backup';
 /** off: not enabled; waiting: enabled, nothing attempted yet; failing: the latest attempt or connection is not working. */
 export type HealthState = 'ok' | 'failing' | 'waiting' | 'off';
 /** Codes, times and counts only. */

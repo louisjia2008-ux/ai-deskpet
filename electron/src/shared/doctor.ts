@@ -181,7 +181,7 @@ export interface DoctorStatus {
 export const DOCTOR_FEATURES: Record<string, string> = {
   asr: '本地语音识别', diary: '日记', proactive: '主动消息', 'wechat-moments': '朋友圈', 'wechat-cron': '微信定时消息', 'wechat-group-digest': '群聊每日精华', 'wechat-followup': '群里 @ 你', 'wechat-official-brief': '公众号简报', 'wechat-friends-moments': '好友朋友圈摘要', 'wechat-friend-reply': '微信好友回复',
   'auto-memory': '自动记忆', 'companion-recent': '最近对话摘要', 'memory-sleep': '夜间记忆整理', schedules: '定时任务', wechat: '微信', qq: 'QQ', telegram: 'Telegram',
-  knowledge: '知识库', minecraft: 'Minecraft 专用服', system: '系统', app: '桌宠', provider: '聊天模型',
+  knowledge: '知识库', backup: '每日备份', minecraft: 'Minecraft 专用服', system: '系统', app: '桌宠', provider: '聊天模型',
 };
 export const DOCTOR_CODES: Record<string, string> = {
   ...describeWeChatSendDiagnostics('zh-CN'),
@@ -227,6 +227,8 @@ export const DOCTOR_CODES: Record<string, string> = {
   'cron.failed': '上次运行失败。', 'cron.interrupted': '上次运行被中断了。',
   'knowledge.embeddingModelMissing': '本机 Ollama 缺少知识库选用的嵌入模型。',
   'knowledge.indexRepeatedFailures': '知识库索引连续失败，可在运行状态查看上次错误码。',
+  'backup.folderMissing': '找不到备份文件夹，外接硬盘可能没接上。', 'backup.noSpace': '放备份的硬盘空间不够了。', 'backup.noPermission': '没有权限写入备份文件夹。',
+  'backup.tooLarge': '资料太大，超过了备份上限。', 'backup.verifyFailed': '备份写完后校验没通过，这一份已经丢掉。', 'backup.failed': '备份没有做成。',
   'diary.failed': '日记写入失败。', 'diary.storage': '加密日记读取失败（原文件没有覆盖）。',
   'diary.timeout': '等待模型写日记超时，会自动重写，也可以在日记页手动补写。',
   'diary.noCloud': '日记需要当前选中的云端模型服务。',

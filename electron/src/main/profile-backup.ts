@@ -3,8 +3,11 @@ import { withAutomationAuthority } from './domain/automation-protection';
 import { syncConsolidations } from './domain/consolidation-state';
 import { syncDelegations } from './domain/delegation-state';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { lstat, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { z } from 'zod';
@@ -13,6 +16,10 @@ import { persistentStateSchema } from './domain/schemas';
 import { createDefaultState } from './domain/schemas';
 import { quarantineRestoredMemories, reconcileMemoryProtection } from './domain/memory-commit';
 import { settingsSchema } from './app-settings';
+import { diaryFileSchema } from './domain/companion-journal';
+import { characterFileSchema } from '../shared/character';
+import { defaultCompanionPreferences } from '../shared/companion-journal';
+import { personaSchema } from '../shared/persona';
 import { parseZipCentralDirectory } from './live2d/zip-central-directory';
 import { atomicWriteFile } from './persistence/atomic-file';
 import { decryptJson, encryptJson } from './persistence/encryption';
@@ -24,7 +31,19 @@ import { CRAWL4AI_SECRET_ID } from './plugins/credentials';
 // The dedicated Minecraft world and its rotating snapshots live in their own
 // user-data root and must stay out of profile archives and restore swaps.
 export const PROFILE_ROOTS = ['profile.enc.json', 'settings.json', 'managed', 'vault', 'events', 'workspace', 'migration'] as const;
+/** Her diary, persona and character. Their key stays on this Mac, so a backup carries their contents and a restore
+ * encrypts them again for the Mac it runs on. Backups made before 2026-12-29 do not have them. */
+const COMPANION = {
+  'diary.enc.json': { entry: 'companion/diary.json', schema: diaryFileSchema },
+  'persona.enc.json': { entry: 'companion/persona.json', schema: personaSchema },
+  'character.enc.json': { entry: 'companion/character.json', schema: characterFileSchema },
+} as const;
+type CompanionFile = keyof typeof COMPANION;
+const COMPANION_FILES = Object.keys(COMPANION) as CompanionFile[];
+const companionEntries = new Set<string>(COMPANION_FILES.map(name => COMPANION[name].entry));
 const MAGIC = Buffer.from('DESKPET-BACKUP-1\n');
+/** Salt, nonce and authentication tag follow the magic line. */
+const HEAD_BYTES = MAGIC.length + 44;
 const MAX_BYTES = 768 * 1024 * 1024;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const deriveKey = promisify(scrypt);
@@ -36,6 +55,8 @@ const portableSchema = z.object({
 const journalSchema = z.object({
   version: z.literal(1), id: z.string().uuid(), phase: z.enum(['prepared', 'applying', 'complete']),
   originals: z.array(z.enum(PROFILE_ROOTS)),
+  /** Companion files this restore replaces, and whether each was there before. */
+  companion: z.array(z.strictObject({ name: z.enum(COMPANION_FILES), existed: z.boolean() })).optional(),
   automaticProtectionProof: z.object({ version:z.literal(1), currentProfileSHA256:z.string().regex(/^[a-f0-9]{64}$/u).nullable(), incomingProfileSHA256:z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
 }).strict();
 
@@ -54,8 +75,9 @@ const validPath = (name: string): boolean => {
     && !parts.includes('.staging');
 };
 
-export const collectProfileFiles = async (root: string): Promise<Map<string, Buffer>> => {
-  const files = new Map<string, Buffer>();
+/** The files a backup holds, checked but not yet read: together they are far larger than anything else in memory. */
+export const listProfileFiles = async (root: string): Promise<Map<string, string>> => {
+  const files = new Map<string, string>();
   let total = 0;
   const walk = async (relative: string): Promise<void> => {
     const path = join(root, relative);
@@ -69,27 +91,12 @@ export const collectProfileFiles = async (root: string): Promise<Map<string, Buf
       }
     } else if (info.isFile()) {
       if (!validPath(relative) || info.size > MAX_FILE_BYTES || files.size >= 10_000 || total + info.size > MAX_BYTES) throw new Error('backup.error.size');
-      const contents = await readFile(path);
-      total += contents.length;
-      if (total > MAX_BYTES) throw new Error('backup.error.size');
-      files.set(relative, contents);
+      total += info.size;
+      files.set(relative, path);
     } else throw new Error('backup.error.symlink');
   };
   for (const name of PROFILE_ROOTS) await walk(name);
   return files;
-};
-
-export const encryptBackup = async (contents: Buffer, password: string): Promise<Buffer> => {
-  if (password.length < 12 || password.length > 256) throw new Error('backup.error.passwordLength');
-  const salt = randomBytes(16);
-  const nonce = randomBytes(12);
-  const key = await deriveKey(password, salt, 32) as Buffer;
-  try {
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(MAGIC);
-    const encrypted = Buffer.concat([cipher.update(contents), cipher.final()]);
-    return Buffer.concat([MAGIC, salt, nonce, cipher.getAuthTag(), encrypted]);
-  } finally { key.fill(0); }
 };
 
 export const decryptBackup = async (contents: Buffer, password: string): Promise<Buffer> => {
@@ -105,43 +112,113 @@ export const decryptBackup = async (contents: Buffer, password: string): Promise
   finally { key.fill(0); }
 };
 
+/** Writes an encrypted archive beside its destination, reads it back, and only then gives it its name. */
+const writeEncrypted = async (source: Readable, destination: string, password: string): Promise<number> => {
+  if (password.length < 12 || password.length > 256) throw new Error('backup.error.passwordLength');
+  const salt = randomBytes(16), nonce = randomBytes(12), key = await deriveKey(password, salt, 32) as Buffer;
+  const temporary = join(dirname(destination), `.${basename(destination)}.${randomUUID()}.tmp`);
+  let bytes = HEAD_BYTES;
+  try {
+    const handle = await open(temporary, 'wx', 0o600);
+    try {
+      const cipher = createCipheriv('aes-256-gcm', key, nonce);
+      cipher.setAAD(MAGIC);
+      await pipeline(source, cipher, new Writable({ highWaterMark: 4 * 1024 * 1024, write(chunk: Buffer, _encoding, done) {
+        const at = bytes; bytes += chunk.length;
+        if (bytes > MAX_BYTES) { done(new Error('backup.error.size')); return; }
+        handle.write(chunk, 0, chunk.length, at).then(() => done(), done);
+      } }));
+      await handle.write(Buffer.concat([MAGIC, salt, nonce, cipher.getAuthTag()]), 0, HEAD_BYTES, 0);
+      await handle.sync();
+    } finally { await handle.close(); }
+    await verifyEncrypted(temporary, key);
+    await rename(temporary, destination);
+    return bytes;
+  } catch (error) { await rm(temporary, { force: true }).catch(() => undefined); throw error; }
+  finally { key.fill(0); }
+};
+
+const verifyEncrypted = async (path: string, key: Buffer): Promise<void> => {
+  const handle = await open(path, 'r');
+  const head = Buffer.alloc(HEAD_BYTES);
+  try { await handle.read(head, 0, HEAD_BYTES, 0); } finally { await handle.close(); }
+  const decipher = createDecipheriv('aes-256-gcm', key, head.subarray(MAGIC.length + 16, MAGIC.length + 28));
+  decipher.setAAD(MAGIC);
+  decipher.setAuthTag(head.subarray(MAGIC.length + 28));
+  try { await pipeline(createReadStream(path, { start: HEAD_BYTES }), decipher, new Writable({ write(_chunk, _encoding, done) { done(); } })); }
+  catch { throw new Error('backup.error.verify'); }
+};
+
+/** Opened only when the archive reaches it, so thousands of files do not mean thousands of open files. */
+const lazyFile = (path: string): Readable => Readable.from((async function* () { yield* createReadStream(path, { highWaterMark: 1024 * 1024 }); })());
+
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', CODE_LENGTH = 30;
+const groupCode = (letters: string): string => letters.match(/.{5}/gu)!.join('-');
+/** 150 random bits, in letters that cannot be mistaken for one another when copied by hand. */
+export const createRecoveryCode = (): string => groupCode([...randomBytes(CODE_LENGTH)].map(byte => CODE_ALPHABET[byte % 32]).join(''));
+/** Accepts a recovery code typed in lower case, without dashes, or with O for 0. */
+const asRecoveryCode = (typed: string): string | null => {
+  const letters = typed.toUpperCase().replace(/[\s-]/gu, '').replace(/O/gu, '0').replace(/[IL]/gu, '1');
+  return letters.length === CODE_LENGTH && [...letters].every(letter => CODE_ALPHABET.includes(letter)) ? groupCode(letters) : null;
+};
+const unlockBackup = async (contents: Buffer, password: string): Promise<Buffer> => {
+  try { return await decryptBackup(contents, password); }
+  catch (error) {
+    const code = asRecoveryCode(password);
+    if (code === null || code === password) throw error;
+    return decryptBackup(contents, code);
+  }
+};
+
 export class ProfileBackupService {
-  constructor(private readonly root: string, private readonly vault: SafeStorageVault, private readonly appVersion: string) {}
+  constructor(private readonly root: string, private readonly vault: SafeStorageVault, private readonly appVersion: string,
+    private readonly companionVault: SafeStorageVault | null = null) {}
+
+  async #readCompanion<K extends CompanionFile>(name: K): Promise<z.infer<typeof COMPANION[K]['schema']> | null> {
+    const path = join(this.root, name);
+    if (!this.companionVault || !(await exists(path))) return null;
+    const key = await this.companionVault.getVaultKey();
+    try { return decryptJson(JSON.parse(await readFile(path, 'utf8')), key, COMPANION[name].schema as unknown as z.ZodType<z.infer<typeof COMPANION[K]['schema']>>); }
+    finally { key.fill(0); }
+  }
 
   async create(destination: string, password: string): Promise<{ path: string; files: number; bytes: number }> {
     const relativeDestination = relative(this.root, destination);
     if (!relativeDestination.startsWith('..') && !isAbsolute(relativeDestination)) throw new Error('backup.error.destination');
-    const files = await collectProfileFiles(this.root);
+    const files = await listProfileFiles(this.root);
     const key = await this.vault.getVaultKey();
-    if (!files.has('profile.enc.json')) files.set('profile.enc.json', Buffer.from(JSON.stringify(encryptJson(createDefaultState(), key))));
-    const profile = files.get('profile.enc.json');
     const secrets: Record<string, string> = {};
     try {
-      if (profile !== undefined) {
-        const state = decryptJson(JSON.parse(profile.toString()), key, persistentStateSchema);
-        for (const provider of state.providers) {
-          const secret = await this.vault.getSecret(provider.id);
-          if (secret !== null) secrets[provider.id] = secret;
-        }
+      // Read once: the credentials below belong to exactly this copy.
+      const profilePath = files.get('profile.enc.json');
+      const profile = profilePath === undefined ? Buffer.from(JSON.stringify(encryptJson(createDefaultState(), key))) : await readFile(profilePath);
+      files.delete('profile.enc.json');
+      const state = decryptJson(JSON.parse(profile.toString()), key, persistentStateSchema);
+      for (const provider of state.providers) {
+        const secret = await this.vault.getSecret(provider.id);
+        if (secret !== null) secrets[provider.id] = secret;
       }
       const zip = new JSZip();
       const crawl4aiToken = await this.vault.getSecret(CRAWL4AI_SECRET_ID);
       if (crawl4aiToken !== null) secrets[CRAWL4AI_SECRET_ID] = crawl4aiToken;
-      for (const [name, data] of files) zip.file(name, data);
+      zip.file('profile.enc.json', profile);
+      // Pictures, models and encrypted files do not get smaller.
+      for (const [name, path] of files) zip.file(name, lazyFile(path), { compression: name.startsWith('events/') ? 'DEFLATE' : 'STORE' });
+      let companions = 0;
+      for (const name of COMPANION_FILES) {
+        const value = await this.#readCompanion(name);
+        if (value !== null) { zip.file(COMPANION[name].entry, JSON.stringify(value)); companions += 1; }
+      }
       zip.file('backup-manifest.json', JSON.stringify({ version: 1, createdAt: new Date().toISOString(), appVersion: this.appVersion, vaultKey: key.toString('base64'), providerSecrets: secrets }));
-      const archive = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 3 } });
-      try {
-        const encrypted = await encryptBackup(archive, password);
-        if (encrypted.length > MAX_BYTES) throw new Error('backup.error.size');
-        await atomicWriteFile(destination, encrypted);
-        return { path: destination, files: files.size, bytes: encrypted.length };
-      } finally { archive.fill(0); }
+      const archive = new Readable().wrap(zip.generateNodeStream({ streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 3 } }));
+      const bytes = await writeEncrypted(archive, destination, password);
+      return { path: destination, files: files.size + 1 + companions, bytes };
     } finally { key.fill(0); for (const id of Object.keys(secrets)) delete secrets[id]; }
   }
 
   async prepareRestore(source: string, password: string): Promise<{ sessions: number; messages: number; files: number; memoryProtection: 'preserved' | 'unavailable' }> {
     if ((await stat(source)).size > MAX_BYTES) throw new Error('backup.error.size');
-    const archive = await decryptBackup(await readFile(source), password);
+    const archive = await unlockBackup(await readFile(source), password);
     const id = randomUUID();
     const staging = join(this.root, 'recovery', id, 'incoming');
     let portableKey: Buffer | null = null;
@@ -151,7 +228,7 @@ export class ProfileBackupService {
       let bytes = 0;
       for (const entry of entries) {
         if (entry.directory) continue;
-        if (names.has(entry.name) || (entry.name !== 'backup-manifest.json' && !validPath(entry.name)) || entry.symlink) throw new Error('backup.error.invalid');
+        if (names.has(entry.name) || (entry.name !== 'backup-manifest.json' && !companionEntries.has(entry.name) && !validPath(entry.name)) || entry.symlink) throw new Error('backup.error.invalid');
         names.add(entry.name); bytes += entry.uncompressedSize;
         if (entry.uncompressedSize > MAX_FILE_BYTES || bytes > MAX_BYTES || names.size > 10_001) throw new Error('backup.error.size');
       }
@@ -257,12 +334,23 @@ export class ProfileBackupService {
       }
       // Validate the entire archive before touching any live file.
       for (const entry of entries) {
-        if (entry.directory || entry.name === 'backup-manifest.json') continue;
+        if (entry.directory || entry.name === 'backup-manifest.json' || companionEntries.has(entry.name)) continue;
         const file = zip.file(entry.name);
         if (file === null) throw new Error('backup.error.invalid');
         const data = await file.async('nodebuffer');
         if (data.length !== entry.uncompressedSize) throw new Error('backup.error.invalid');
         await atomicWriteFile(join(staging, entry.name), data);
+      }
+      const companion: Array<{ name: CompanionFile; existed: boolean }> = [];
+      for (const name of this.companionVault ? COMPANION_FILES : []) {
+        const file = zip.file(COMPANION[name].entry);
+        if (file === null) continue;
+        const value = COMPANION[name].schema.parse(JSON.parse(await file.async('string')));
+        // Like every other schedule: a restore never turns on something this Mac has not turned on itself.
+        if ('entries' in value) value.preferences = (await this.#readCompanion('diary.enc.json').catch(() => null))?.preferences ?? defaultCompanionPreferences();
+        const companionKey = await this.companionVault!.getVaultKey();
+        try { await atomicWriteFile(join(staging, name), `${JSON.stringify(encryptJson(value, companionKey))}\n`); } finally { companionKey.fill(0); }
+        companion.push({ name, existed: await exists(join(this.root, name)) });
       }
       for (const batch of state.delegationBatches) {
         if (!batch.children.some((child) => state.backgroundJobs.some((job) => job.id === child.jobId && ['queued', 'dispatching', 'running'].includes(job.status)))) continue;
@@ -322,7 +410,7 @@ export class ProfileBackupService {
       const originals: Array<typeof PROFILE_ROOTS[number]> = [];
       for (const name of PROFILE_ROOTS) if (await exists(join(this.root, name))) originals.push(name);
       if (await exists(join(this.root, 'restore-pending.json'))) throw new Error('backup.error.pending');
-      await atomicWriteFile(join(this.root, 'restore-pending.json'), JSON.stringify({ version: 1, id, phase: 'prepared', originals, automaticProtectionProof: {version:1,currentProfileSHA256,incomingProfileSHA256:createHash('sha256').update(await readFile(join(staging,'profile.enc.json'))).digest('hex')} }));
+      await atomicWriteFile(join(this.root, 'restore-pending.json'), JSON.stringify({ version: 1, id, phase: 'prepared', originals, companion, automaticProtectionProof: {version:1,currentProfileSHA256,incomingProfileSHA256:createHash('sha256').update(await readFile(join(staging,'profile.enc.json'))).digest('hex')} }));
       return { sessions: state.chatSessions.length, messages: state.chatMessages.length, files: names.size - 1, memoryProtection };
     } catch (error) {
       await rm(join(this.root, 'recovery', id), { recursive: true, force: true });
@@ -367,7 +455,14 @@ export const applyPendingProfileRestore = async (root: string): Promise<'none' |
   const directory = join(root, 'recovery', journal.id);
   const incoming = join(directory, 'incoming');
   const previous = join(directory, 'previous');
+  const companion = journal.companion ?? [];
   const rollback = async (): Promise<void> => {
+    for (const { name, existed } of companion) {
+      if (await exists(join(previous, name))) {
+        await rm(join(root, name), { force: true });
+        await rename(join(previous, name), join(root, name));
+      } else if (!existed && !(await exists(join(incoming, name)))) await rm(join(root, name), { force: true });
+    }
     for (const name of PROFILE_ROOTS) {
       if (await exists(join(previous, name))) {
         await rm(join(root, name), { recursive: true, force: true });
@@ -406,6 +501,12 @@ export const applyPendingProfileRestore = async (root: string): Promise<'none' |
     for (const name of PROFILE_ROOTS) {
       if (await exists(join(root, name))) await rename(join(root, name), join(previous, name));
       if (await exists(join(incoming, name))) await rename(join(incoming, name), join(root, name));
+    }
+    // A backup without a diary leaves the one that is here alone.
+    for (const { name } of companion) {
+      if (!(await exists(join(incoming, name)))) continue;
+      if (await exists(join(root, name))) await rename(join(root, name), join(previous, name));
+      await rename(join(incoming, name), join(root, name));
     }
     // The marker is written while the journal still says "applying": if it fails, the normal rollback runs.
     await markQqRevoke(root);

@@ -18,7 +18,7 @@ function fixture(mode: 'hold' | 'toggle' = 'hold', autoSend = false) {
   const onResult = vi.fn();
   const view = render(<MicrophoneButton zh disabled={false} onResult={onResult} />);
   const start = async () => { const button = screen.getByRole('button', { name: '按住说话' }); fireEvent.keyDown(button, { key: ' ' }); await screen.findByRole('button', { name: '结束录音（最长60秒）' }); };
-  const feed = () => processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(24_000).fill(0.25) } });
+  const feed = (level = 0.25) => processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(24_000).fill(level) } });
   return { api, onResult, getUserMedia, stopTrack, close, view, start, feed };
 }
 
@@ -86,5 +86,16 @@ it('uses the original press bounds when the recording label moves the button', a
   await screen.findByRole('button', { name: /结束录音/u });
   f.feed(); bounds.mockReturnValue(rect(50, 360));
   fireEvent.pointerUp(button, { pointerId: 1, isPrimary: true, clientX: 40, clientY: 190 });
+  await waitFor(() => expect(f.onResult).toHaveBeenCalledWith('合成识别文本', false));
+});
+it('names the microphone that delivered only silence instead of letting the model make words up', async () => {
+  const f = fixture();
+  f.getUserMedia.mockResolvedValueOnce({ getTracks: () => [{ stop: f.stopTrack }], getAudioTracks: () => [{ label: '默认 - Fixture Virtual Microphone (Virtual)' }] } as never);
+  await f.start(); f.feed(0);
+  fireEvent.keyUp(screen.getByRole('button', { name: /结束录音/u }), { key: ' ' });
+  expect(await screen.findByRole('alert')).toHaveTextContent('没有听到声音。现在用的麦克风是“Fixture Virtual Microphone (Virtual)”');
+  expect(f.api.transcribe).not.toHaveBeenCalled(); expect(f.onResult).not.toHaveBeenCalled(); expect(f.stopTrack).toHaveBeenCalledOnce();
+  // A quiet voice still counts.
+  await f.start(); f.feed(0.01); fireEvent.keyUp(screen.getByRole('button', { name: /结束录音/u }), { key: ' ' });
   await waitFor(() => expect(f.onResult).toHaveBeenCalledWith('合成识别文本', false));
 });

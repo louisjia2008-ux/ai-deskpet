@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createHash, randomUUID } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,11 +7,14 @@ import JSZip from 'jszip';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DomainRepository } from './domain/repository';
 import { ChatService } from './domain/chat-service';
+import { CharacterStore } from './domain/character-store';
+import { CompanionJournal } from './domain/companion-journal';
+import { PersonaStore } from './domain/persona-store';
 import { ConversationImportService } from './domain/conversation-import-service';
 import { memoryAllowedForContext } from './domain/chat-context-policy';
 import { decryptJson, encryptJson } from './persistence/encryption';
 import { MemoryService } from './domain/memory-service';
-import { ProfileBackupService, QQ_REVOKE_MARKER, abandonPendingRestore, applyPendingProfileRestore, collectProfileFiles, decryptBackup, encryptBackup } from './profile-backup';
+import { ProfileBackupService, QQ_REVOKE_MARKER, abandonPendingRestore, applyPendingProfileRestore, listProfileFiles, createRecoveryCode, decryptBackup } from './profile-backup';
 import { SafeStorageVault } from './security';
 import { CRAWL4AI_SECRET_ID } from './plugins/credentials';
 import { QQ_APP_SECRET_ID } from './channels/qq/qq-credentials';
@@ -19,6 +22,13 @@ import { QqChannelStore } from './channels/qq/qq-channel-store';
 import { defaultMediaSettings } from '../shared/media';
 import { z } from 'zod';
 
+/** Seals an archive a test has altered, in the same format. */
+const encryptBackup = async (contents: Buffer, secret: string): Promise<Buffer> => {
+  const magic = Buffer.from('DESKPET-BACKUP-1\n'), salt = randomBytes(16), nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', scryptSync(secret, salt, 32), nonce); cipher.setAAD(magic);
+  const sealed = Buffer.concat([cipher.update(contents), cipher.final()]);
+  return Buffer.concat([magic, salt, nonce, cipher.getAuthTag(), sealed]);
+};
 const roots: string[] = [];
 const password = 'fixture-only-password-2026';
 const providerId = '12345678-1234-4234-8234-123456789012';
@@ -275,11 +285,80 @@ describe('encrypted full profile backup', () => {
     await expect(readFile(join(f.source, 'restore-pending.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  const companion = async (root: string, identity: string) => {
+    const vault = new SafeStorageVault(join(root, 'qq-channel-vault'), adapter(identity), 'darwin');
+    return { vault, journal: new CompanionJournal(join(root, 'diary.enc.json'), vault), persona: new PersonaStore(join(root, 'persona.enc.json'), vault), character: new CharacterStore(join(root, 'character.enc.json'), vault) };
+  };
+  const diary = (date: string, text: string) => ({ date, text, summary: text, revision: 1, edited: false, createdAt: `${date}T19:00:00.000Z`, sources: [], memories: [] });
+  const writeDiary = async (root: string, vault: SafeStorageVault, entries: object[], diaryEnabled = true) => {
+    const key = await vault.getVaultKey();
+    await writeFile(join(root, 'diary.enc.json'), JSON.stringify(encryptJson({ preferences: { frequency: 'normal', destination: 'wechat', wechatVoice: true, diaryEnabled }, entries, lastDate: '2026-12-28',
+      retiredProvenance: {}, lastSuccessAt: null, lastFailureAt: null, errorCode: null }, key)));
+  };
+
+  it('brings the diary, persona and character to another Mac, under that Mac’s own key and without switching the diary on', async () => {
+    const f = await fixture(), here = await companion(f.source, 'old');
+    await writeDiary(f.source, here.vault, [diary('2026-12-27', '合成日记正文')]);
+    await here.character.initialize(); await here.character.updateProfile({ ...here.character.profile(), bible: '合成人设' });
+    const code = createRecoveryCode();
+    expect(code).toMatch(/^([0-9A-HJKMNP-TV-Z]{5}-){5}[0-9A-HJKMNP-TV-Z]{5}$/u);
+    await new ProfileBackupService(f.source, f.vault, '0.1.0', here.vault).create(f.backup, code);
+    expect((await readFile(f.backup)).includes('合成日记正文')).toBe(false);
+
+    const target = join(f.root, 'another-mac'); await mkdir(target);
+    const there = await companion(target, 'new');
+    // Typed from paper: lower case, no dashes, and a letter O for the zero.
+    const typed = code.toLowerCase().replaceAll('-', '').replaceAll('0', 'o');
+    await new ProfileBackupService(target, new SafeStorageVault(join(target, 'vault'), adapter('new'), 'darwin'), '0.1.0', there.vault).prepareRestore(f.backup, typed);
+    expect(await applyPendingProfileRestore(target)).toBe('restored');
+    const after = await companion(target, 'new');
+    await after.journal.initialize(); await after.character.initialize(); await after.persona.initialize();
+    expect(after.journal.list().map(entry => [entry.date, entry.text])).toEqual([['2026-12-27', '合成日记正文']]);
+    expect(after.journal.preferences()).toMatchObject({ diaryEnabled: false, destination: 'desktop', wechatVoice: false });
+    expect(after.character.profile().bible).toBe('合成人设');
+    const restored = new DomainRepository(join(target, 'profile.enc.json'), new SafeStorageVault(join(target, 'vault'), adapter('new'), 'darwin')); await restored.initialize();
+    expect(restored.read('relationship').nickname).toBe('Kitty');
+  });
+
+  it('keeps the present diary when an older backup has none, and puts it back when a restore is rolled back', async () => {
+    const f = await fixture(), here = await companion(f.source, 'old');
+    const service = new ProfileBackupService(f.source, f.vault, '0.1.0', here.vault);
+    await service.create(f.backup, password);
+    await writeDiary(f.source, here.vault, [diary('2026-12-28', '后来写的')]);
+    const present = await readFile(join(f.source, 'diary.enc.json'));
+    await service.prepareRestore(f.backup, password);
+    expect(await applyPendingProfileRestore(f.source)).toBe('restored');
+    expect(await readFile(join(f.source, 'diary.enc.json'))).toEqual(present);
+
+    const second = join(f.root, 'second.deskpet-backup');
+    await service.create(second, password); await writeDiary(f.source, here.vault, [diary('2026-12-28', '改过的')]);
+    const changed = await readFile(join(f.source, 'diary.enc.json'));
+    await service.prepareRestore(second, password);
+    const journalPath = join(f.source, 'restore-pending.json'), journal = JSON.parse(await readFile(journalPath, 'utf8'));
+    // Power lost after the diary was swapped: the next start undoes everything.
+    const directory = join(f.source, 'recovery', journal.id); await mkdir(join(directory, 'previous'), { recursive: true });
+    await writeFile(journalPath, JSON.stringify({ ...journal, phase: 'applying' }));
+    await rename(join(f.source, 'diary.enc.json'), join(directory, 'previous', 'diary.enc.json')); await rename(join(directory, 'incoming', 'diary.enc.json'), join(f.source, 'diary.enc.json'));
+    expect(await applyPendingProfileRestore(f.source)).toBe('rolled-back');
+    expect(await readFile(join(f.source, 'diary.enc.json'))).toEqual(changed);
+  });
+
+  it('leaves neither a half-written backup nor a damaged older one when a file disappears midway', async () => {
+    const f = await fixture(); await f.service.create(f.backup, password);
+    const good = await readFile(f.backup), folder = join(f.source, 'managed/reply-images'); await mkdir(folder);
+    for (let n = 0; n < 40; n++) await writeFile(join(folder, `${n}.png`), randomBytes(200_000));
+    const writing = f.service.create(f.backup, password);
+    await new Promise(resolve => setTimeout(resolve, 5)); await rm(folder, { recursive: true });
+    await expect(writing).rejects.toThrow();
+    expect(await readFile(f.backup)).toEqual(good);
+    expect((await readdir(f.root)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('does not follow symlinks or include caches and Minecraft data', async () => {
     const f = await fixture();
     await mkdir(join(f.source, 'Cache')); await writeFile(join(f.source, 'Cache/irrelevant'), 'cache');
     await mkdir(join(f.source, 'minecraft')); await writeFile(join(f.source, 'minecraft/irrelevant'), 'keep');
-    expect([...await collectProfileFiles(f.source)].some(([name]) => /Cache|minecraft/.test(name))).toBe(false);
+    expect([...await listProfileFiles(f.source)].some(([name]) => /Cache|minecraft/.test(name))).toBe(false);
     await symlink(join(f.root, 'outside'), join(f.source, 'workspace'));
     await expect(f.service.create(f.backup, password)).rejects.toThrow('symlink');
   });

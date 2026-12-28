@@ -17,6 +17,10 @@ export function pcm16(chunks: readonly Float32Array[], rate: number): string {
   return window.btoa(binary);
 }
 
+/** A quiet room with a working microphone stays above this; an unplugged or virtual one gives zeros. */
+const SILENT_PEAK = 0.001;
+export const isSilent = (chunks: readonly Float32Array[]): boolean => chunks.every(chunk => chunk.every(value => Math.abs(value) < SILENT_PEAK));
+
 export const MicrophoneButton = ({ zh, disabled, compact = false, onResult, onBusyChange }: { zh: boolean; disabled: boolean; compact?: boolean; onBusyChange?(busy: boolean): void; onResult(text: string, autoSend: boolean): void }): JSX.Element | null => {
   const api = window.deskpet.speech;
   const [settings, setSettings] = useState<SpeechInputSettings>({ mode: 'hold', autoSend: false });
@@ -43,7 +47,16 @@ export const MicrophoneButton = ({ zh, disabled, compact = false, onResult, onBu
     if (!held.current) return;
     held.current = false;
     const value = cleanup(); if (!value || !api || !live.current) return;
-    const own = generation.current; setState('recognising');
+    const own = generation.current;
+    // The model makes words up when it is given silence, so it never gets any.
+    if (value.chunks.length > 0 && isSilent(value.chunks)) {
+      generation.current++; busy.current = false; setState('idle'); void api.cancel();
+      const name = value.stream.getAudioTracks?.()[0]?.label.replace(/^(?:默认|Default) - /u, '').trim();
+      setError(zh ? `没有听到声音。${name ? `现在用的麦克风是“${name}”，` : ''}请到“系统设置 → 声音 → 输入”换一个能收音的麦克风。`
+        : `No sound came in. ${name ? `The microphone in use is “${name}”. ` : ''}Choose a working one in System Settings → Sound → Input.`);
+      return;
+    }
+    setState('recognising');
     try {
       const pcm = pcm16(value.chunks, value.context.sampleRate);
       if (pcm.length < 10_668) throw new Error('asr.audioInvalid'); // The worker requires at least 250 ms.

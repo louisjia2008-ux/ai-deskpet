@@ -15,7 +15,11 @@ const entries = async (path: string): Promise<string[]> => { try { return (await
 
 export class ProfileRecoveryService {
   readonly #candidates = new Map<string, { path: string; label: string }>();
-  constructor(private readonly root: string, private readonly backups: string, private readonly adapter: SafeStorageAdapter, private readonly version: string) {}
+  /** The diary's key is not part of a profile; it stays with this Mac's data folder. */
+  readonly #companionVault: SafeStorageVault;
+  constructor(private readonly root: string, private readonly backups: string, private readonly adapter: SafeStorageAdapter, private readonly version: string) {
+    this.#companionVault = new SafeStorageVault(join(root, 'qq-channel-vault'), adapter);
+  }
 
   async snapshots(): Promise<Array<{ id: string; label: string }>> {
     this.#candidates.clear();
@@ -42,14 +46,14 @@ export class ProfileRecoveryService {
     const password = randomBytes(32).toString('base64');
     const sourceVault = new SafeStorageVault(join(candidate.path, 'vault'), this.adapter);
     try {
-      await new ProfileBackupService(candidate.path, sourceVault, this.version).create(temporary, password);
+      await new ProfileBackupService(candidate.path, sourceVault, this.version, this.#companionVault).create(temporary, password);
       await this.prepareBackup(temporary, password);
     } finally { await rm(temporary, { force: true }); }
   }
 
   async prepareBackup(path: string, password: string): Promise<void> {
     const vault = new SafeStorageVault(join(this.root, 'vault'), this.adapter);
-    await new ProfileBackupService(this.root, vault, this.version).prepareRestore(path, password);
+    await new ProfileBackupService(this.root, vault, this.version, this.#companionVault).prepareRestore(path, password);
   }
 }
 

@@ -24,6 +24,8 @@ const schema = z.object({ preferences: companionPreferencesSchema, entries: z.ar
   retiredProvenance: z.record(z.string(), retiredSchema).default({}),
   lastSuccessAt: z.string().nullable(), lastFailureAt: z.string().nullable(), errorCode: z.string().nullable() }).strict();
 type State = z.infer<typeof schema>;
+/** The diary file as a backup carries it. */
+export const diaryFileSchema = schema;
 type Provenance = z.infer<typeof provenanceSchema>;
 type DiaryReference = NonNullable<ContextTrace['diaryReferences']>[number];
 const initial = (): State => ({ preferences: defaultCompanionPreferences(), entries: [], retiredProvenance: {}, lastDate: null, lastSuccessAt: null, lastFailureAt: null, errorCode: null });

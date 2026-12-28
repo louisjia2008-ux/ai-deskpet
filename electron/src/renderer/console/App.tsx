@@ -293,7 +293,8 @@ const MainConsoleApp = (): JSX.Element => {
   const openCompanion = (tab: CompanionTab): void => { setCompanionTab(tab); setView('companion'); };
   const openDedicatedSettings = (): void => { setSettingsTab('minecraft'); setView('settings'); };
   const openHealthFeature = (feature: HealthFeature): void => {
-    if (feature === 'asr') openCompanion('voice');
+    if (feature === 'backup') { setSettingsTab('privacy'); setView('settings'); }
+    else if (feature === 'asr') openCompanion('voice');
     else if (feature === 'diary') openCompanion('diary');
     else if (feature === 'proactive') openCompanion('care');
     else if (feature === 'auto-memory' || feature === 'companion-recent' || feature === 'memory-sleep') setView('memory');
@@ -1240,8 +1241,8 @@ export const conversationTitle = (content: string): string => {
   const rest = words.replace(/^(?:(?:你好|您好|哈喽|嗨|在吗|在不在|早上好|早安|中午好|下午好|晚上好|晚安|hi|hello|hey)[呀啊哇吖呢嘛哦~～!！?？,，。.、\s]*)+/iu, '').trim();
   return ([...rest].length >= 4 ? rest : words).slice(0, 40);
 };
-type SettingsEntry = 'general' | 'permissions' | 'qq' | 'telegram' | 'wechat' | 'knowledge' | 'minecraft';
-type SettingsTab = SettingsEntry | 'providers' | 'plugins' | 'skills' | 'mcp' | 'sandbox' | 'privacy' | 'advanced';
+type SettingsEntry = 'general' | 'permissions' | 'qq' | 'telegram' | 'wechat' | 'knowledge' | 'minecraft' | 'privacy';
+type SettingsTab = SettingsEntry | 'providers' | 'plugins' | 'skills' | 'mcp' | 'sandbox' | 'advanced';
 // Single-entry groups need no heading; her own settings live on the companion page.
 const SETTINGS_GROUPS: ReadonlyArray<{ zh: string; en: string; tabs: readonly SettingsTab[] }> = [
   { zh: '基础', en: 'Basics', tabs: ['general', 'providers'] },

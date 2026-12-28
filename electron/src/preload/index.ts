@@ -329,6 +329,8 @@ const api: DeskPetApi = {
     restart: () => invoke('backup:restart', {}),
     cancelRestore: () => invoke('backup:cancel-restore', {}),
     getState: () => invoke('backup:get-state', {}),
+    daily: { status: () => invoke('backup:daily-status', {}), choose: () => invoke('backup:daily-choose', {}), setEnabled: enabled => invoke('backup:daily-enable', { enabled }),
+      runNow: () => invoke('backup:daily-run', {}), code: () => invoke('backup:daily-code', {}) },
   },
   recovery: {
     getState: () => invoke('recovery:get-state', {}),

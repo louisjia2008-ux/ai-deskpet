@@ -117,6 +117,7 @@ import type { MinecraftCompanionConfig, MinecraftCompanionTask } from '../shared
 import type { MinecraftDedicatedSnapshot, MinecraftSurveyPlanStatus } from '../shared/minecraft-dedicated';
 import { AppSettingsService } from './app-settings';
 import { AutoLaunchService } from './auto-launch';
+import { DailyBackup } from './daily-backup';
 import { abandonPendingRestore, ProfileBackupService, QQ_REVOKE_MARKER, refreshPendingRestoreProof } from './profile-backup';
 import { runtimeIdentity } from './runtime-identity';
 import { isIsolatedProfile, wechatWorkerSwitch } from './profile-location';
@@ -391,6 +392,7 @@ export class AppController {
   readonly #becomeActive = (): void => { this.#sessionInactive = false; void this.#proactive.interrupt().catch(() => undefined); };
   readonly #autoLaunch = new AutoLaunchService(app, app.isPackaged && !isIsolatedProfile(), process.platform);
   readonly #backup: ProfileBackupService;
+  readonly #dailyBackup: DailyBackup;
   #profileMaintenance = false;
   #wechatCloud: WeChatCloud | null = null;
   #wechatDigestModelBindings: (() => Promise<ModelBinding[]>) | null = null;
@@ -545,8 +547,13 @@ export class AppController {
       workerScript: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'voice-runtime', 'tts_worker.py'),
       send: (chunk) => this.windows.send('overlay', 'character:voice', chunk),
     });
-    this.#backup = new ProfileBackupService(this.#dataRoot, this.#vault, app.getVersion());
+    this.#backup = new ProfileBackupService(this.#dataRoot, this.#vault, app.getVersion(), this.#qqVault);
     this.#repository = new DomainRepository(join(this.#dataRoot, 'profile.enc.json'), this.#vault);
+    // Its own key outlives a restored profile, so the copies keep coming afterwards.
+    this.#dailyBackup = new DailyBackup({ path: join(this.#dataRoot, 'daily-backup.enc.json'), dataRoot: this.#dataRoot, vault: this.#qqVault, backup: this.#backup,
+      flush: () => this.#repository.flush(), available: () => !this.#closing && !this.#profileMaintenance && !this.#suspended,
+      quiet: () => powerMonitor.getSystemIdleTime() >= 120 && this.#chatRuns.size === 0 && this.#agent.activeRuns === 0,
+      changed: () => this.windows.send('console', 'attention:changed', undefined) });
     this.#modelBindings = new ModelBindingService({
       repository: this.#repository,
       list: async () => {
@@ -1103,6 +1110,7 @@ export class AppController {
       schedules: state.chatCronSchedules, runs: state.chatCronRuns, wechat: wechatState === 'unreadable' ? null : wechatState,
       qq: this.#qq.status(), telegram: this.#telegram.status(), background: [
         this.#recent.health(),
+        this.#dailyBackup.health(),
         ...(this.#wechatGroupDigest ? [await this.#wechatGroupDigest.health()] : []),
         ...(followup ? [followup] : []),
         ...(this.#wechatOfficialBrief ? [await this.#wechatOfficialBrief.health()] : []),
@@ -1331,6 +1339,8 @@ export class AppController {
     await this.#voice.initialize().catch(() => undefined);
     await this.#speech.initialize().catch(() => this.#speech.problem('asr.settings'));
     await this.#journal.initialize();
+    // An unreadable setting only means no copies until the owner sets it up again; nothing else depends on it.
+    await this.#dailyBackup.initialize().catch(() => undefined);
     const diaryTimezone = this.#repository.read('memorySleep').settings.timezone;
     const now = Date.now();
     if (proactiveMinuteOfDay(now, diaryTimezone) >= 180) this.#diaryVaultNight = proactiveDayKey(now, diaryTimezone);
@@ -1396,6 +1406,7 @@ export class AppController {
       });
       void this.#autoMemory.tick().catch(() => undefined);
       void this.#recent.tick().catch(() => undefined);
+      void this.#dailyBackup.tick().catch(() => undefined);
       if (!this.#closing && !this.#profileMaintenance) void this.#qq.expireUnknownDeliveries()
         .then(count => count ? this.#doctor.recordQqExpiry(count) : undefined).catch(() => undefined);
       void this.#qq.offerPrivateCare().catch(() => undefined);
@@ -2903,6 +2914,20 @@ export class AppController {
       setTimeout(() => { app.relaunch(); app.quit(); }, 250);
     });
     this.#ipc.register('backup:get-state', consoleOnly, () => ({ restorePrepared: this.#restorePrepared }));
+    this.#ipc.register('backup:daily-status', consoleOnly, () => this.#dailyBackup.status());
+    this.#ipc.register('backup:daily-choose', consoleOnly, async () => {
+      const selection = await dialog.showOpenDialog({ title: this.#text('backup.daily.choose'), buttonLabel: this.#text('backup.daily.choose'), defaultPath: '/Volumes',
+        properties: ['openDirectory', 'createDirectory'] });
+      if (selection.canceled || selection.filePaths[0] === undefined) return null;
+      await this.#dailyBackup.choose(selection.filePaths[0]);
+      return this.#dailyBackup.status();
+    });
+    this.#ipc.register('backup:daily-enable', consoleOnly, async ({ enabled }) => { await this.#dailyBackup.setEnabled(enabled); return this.#dailyBackup.status(); });
+    this.#ipc.register('backup:daily-run', consoleOnly, async () => {
+      if (this.#profileMaintenance) throw new Error('backup.error.busy');
+      await this.#dailyBackup.run(); return this.#dailyBackup.status();
+    });
+    this.#ipc.register('backup:daily-code', consoleOnly, () => this.#dailyBackup.code());
     this.#ipc.register('backup:cancel-restore', consoleOnly, async () => {
       if (!this.#profileMaintenance || !this.#restorePrepared) throw new Error('backup.error.pending');
       // Only a restore still in its "prepared" phase can be set aside; nothing has moved then.
@@ -6279,6 +6304,7 @@ export class AppController {
     this.#memoryRecallService.invalidate();
     let prepared = false;
     try {
+      await this.#dailyBackup.drain();
       await this.#playwrightMcp.stop();
       await this.#wechatTranscript?.drain();
       await this.#wechatOwnerCommands?.drain();

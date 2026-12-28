@@ -1,0 +1,7 @@
+.daily-backup { margin-top: 28px; }
+.daily-backup .path-block { margin-top: 12px; }
+.daily-backup .notice, .daily-backup .error-banner { margin: 12px 0 0; }
+.recovery-code { display: grid; gap: 10px; margin-top: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--soft); }
+.recovery-code > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.recovery-code code { font-size: 17px; letter-spacing: .04em; color: var(--text); user-select: all; overflow-wrap: anywhere; }
+.recovery-code p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
