@@ -10,7 +10,7 @@ const vmDisk: DoctorRunbookEntry = { causes: ['虚拟机磁盘空间不足', '�
 const fixed: Record<string, DoctorRunbookEntry> = {
   'qq.uncertain': { causes: ['QQ 没有明确确认发送结果'], actions: ['请在 QQ 里核对消息。桌宠不会自动重发。'] },
   'qq.resolvedUnknown': { causes: ['发送后满 24 小时仍无法确认结果'], actions: ['请在 QQ 里核对消息。重连成功也不能说明这条消息已送达。'] },
-  'diary.timeout': { causes: ['模型没有及时写完日记'], actions: ['开启每晚写日记时，首次超时的日记会在下一晚补写一次。也可以在日记页手动补写。'] },
+  'diary.timeout': { causes: ['模型没有及时写完日记'], actions: ['开启每晚写日记时，没写成的日记会自动补写，最多试五次。也可以在日记页手动补写。'] },
   'wechat.database_unavailable': { causes: ['微信可能需要重新登录', '虚拟机或微信会话数据暂时不可用'], actions: ['如果微信已登录，请回到「设置 → 微信通道」查看收发状态。'] },
   'wechat.selfTestFailed': { causes: ['发送界面或目标核验失败', '数据库发送基线不可读'], actions: ['打开微信虚拟机窗口确认微信已登录。', '查看医生页失败阶段，确认后可手动再测一次。'] },
   'wechat.selfTestUncertain': receipt,

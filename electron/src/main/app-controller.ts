@@ -1595,7 +1595,7 @@ export class AppController {
         return events.highlights;
       } } : {}),
       available: () => !this.#closing && !this.#profileMaintenance && !this.#suspended && !this.#sleep.active && this.#chatRuns.size === 0,
-      state: () => this.#repository.snapshot(), suppressed: id => this.#repository.isMemoryRecallSuppressed(id),
+      state: () => this.#repository.snapshot(), suppressed: id => this.#repository.isMemoryRecallSuppressed(id), version: () => this.#repository.version(),
       complete: async (material, signal, assertCurrent, date) => {
         const persona = this.#persona.get(), profile = this.#characterSheet.profile();
         const identity = this.#identityPrompt(date);

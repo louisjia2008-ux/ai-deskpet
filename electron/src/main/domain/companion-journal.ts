@@ -9,7 +9,7 @@ import { EncryptedJsonStore } from '../persistence/encrypted-json-store';
 import type { VaultKeyProvider } from '../persistence/encrypted-json-store';
 import type { PersistentState } from './schemas';
 import type { ContextTrace } from '../../shared';
-import { projectContextMemories, selectAllowedHistory } from './chat-context-policy';
+import { memoDiaryHistory, projectContextMemories, selectAllowedHistory } from './chat-context-policy';
 import { isExcludedFromMemory } from './context-provenance';
 import { recentTraceAllowed, supersededChat } from './companion-recent-state';
 import { proactiveDayKey, proactiveMinuteOfDay } from './proactive-policy';
@@ -55,6 +55,9 @@ function failedDates(state: State, timezone: string): DiaryFailure[] {
 }
 
 export const diaryDeadlineMs = 4 * 60_000;
+/** A missed night is made up for on its own while it is recent, and never more than this many times in all. */
+const CATCH_UP_DAYS = 14, CATCH_UP_ATTEMPTS = 5, CATCH_UP_PAUSE_MS = 3_600_000;
+const passing = new Set(['diary.timeout', 'diary.interrupted', 'diary.contextChanged', 'provider.network', 'provider.timeout', 'provider.rateLimit', 'provider.streamInterrupted', 'provider.unavailable']);
 async function withinDeadline<T>(signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(new Error('diary.timeout')), diaryDeadlineMs);
@@ -82,21 +85,36 @@ export function diaryMaterial(state: PersistentState, date: string, timezone: st
   // A new diary is written only from what still stands: not a superseded message, nor anything that had one in
   // its context however indirectly, nor a reply that used a diary no longer current. Context always points back.
   const stale = new Set<string>();
+  // Every conversation asks about the same diaries.
+  const diaryStands = diaryCurrent && memoDiaryHistory(diaryCurrent), diaryKept = diaryAllowed && memoDiaryHistory(diaryAllowed);
   for (const message of state.chatMessages) {
     const trace = message.contextTrace;
     if (superseded.has(message.id) || (trace && (trace.historyMessageIds.some(id => stale.has(id))
       || (trace.historyLookupReferences ?? []).some(reference => stale.has(reference.messageId))
-      || (diaryCurrent !== undefined && (trace.diaryReferences ?? []).some(reference => !diaryCurrent(reference)))))) stale.add(message.id);
+      || (diaryStands !== undefined && (trace.diaryReferences ?? []).some(reference => !diaryStands(reference)))))) stale.add(message.id);
   }
   const sources: Array<{ id: string; digest: string; text: string; role: string }> = [];
   let used = 0;
+  // No local day lies further than this from noon UTC, so most messages need no calendar arithmetic.
+  const noon = Date.parse(date + 'T12:00:00Z');
+  const onDate = (createdAt: string): boolean => {
+    const at = Date.parse(createdAt);
+    return Math.abs(at - noon) <= 27 * 3_600_000 && proactiveDayKey(at, timezone) === date;
+  };
+  const bySession = new Map<string, PersistentState['chatMessages']>();
+  for (const message of state.chatMessages) {
+    const history = bySession.get(message.sessionId);
+    if (history) history.push(message); else bySession.set(message.sessionId, [message]);
+  }
   for (const session of state.chatSessions) {
     if (session.companionScope !== 'owner' || session.deletedAt || session.archivedAt || session.analysisSource || session.historyPrivacy === 'local-only') continue;
-    const history = state.chatMessages.filter(message => message.sessionId === session.id);
+    const history = bySession.get(session.id) ?? [];
+    // Checking a conversation costs far more than reading its dates.
+    if (!history.some(message => onDate(message.createdAt))) continue;
     const allowed = selectAllowedHistory({ sessionId: session.id, history, memories, destination: 'remote', historyPrivacy: session.historyPrivacy ?? 'cloud-allowed',
-      ...(diaryAllowed ? { diaryAllowed } : {}) });
+      ...(diaryKept ? { diaryAllowed: diaryKept } : {}) });
     for (const message of allowed) {
-      if (proactiveDayKey(Date.parse(message.createdAt), timezone) !== date || !message.content.trim() || stale.has(message.id)
+      if (!onDate(message.createdAt) || !message.content.trim() || stale.has(message.id)
         || sources.length >= 120 || used + message.content.length > 24_000) continue;
       sources.push({ id: message.id, digest: digest(message.content + JSON.stringify(message.contextTrace)), text: message.content, role: message.role }); used += message.content.length;
     }
@@ -105,10 +123,8 @@ export function diaryMaterial(state: PersistentState, date: string, timezone: st
   return { sources, memories: known.map(memory => ({ id: memory.id, revision: memory.contextMetadata!.revision, text: memory.text.slice(0, 600) })) };
 }
 
-/** Housekeeping can retire a summary without retracting previously approved text. */
-function sourceStatus(entry: Provenance, state: PersistentState, suppressed: (id: string) => boolean,
-  resolveDiary: (reference: DiaryReference) => Provenance | undefined,
-  ownerChanged: (reference: DiaryReference) => boolean = () => false): 'current' | 'superseded' | 'retired' | 'withdrawn' {
+/** What every diary's sources are checked against. Building it reads all of the state, so one pass builds it once. */
+function sourceIndex(state: PersistentState) {
   const sessions = new Map(state.chatSessions.map(session => [session.id, session]));
   const messages = new Map(state.chatMessages.map(message => [message.id, message]));
   const memories = new Map(state.memories.map(memory => [memory.id, memory]));
@@ -121,6 +137,20 @@ function sourceStatus(entry: Provenance, state: PersistentState, suppressed: (id
       for (const item of change.removed) recentReplacements.set(item.id, change.resultId);
     }
   }
+  const superseded = supersededChat(state);
+  const correctedAt = new Map<string, number>();
+  for (const guard of state.memoryTombstones) {
+    if (guard.kind === 'corrected') correctedAt.set(guard.memoryId, Math.max(guard.memoryRevision ?? 0, correctedAt.get(guard.memoryId) ?? 0));
+  }
+  return { state, sessions, messages, memories, deletedMemories, recentReplacements, superseded, correctedAt };
+}
+type SourceIndex = ReturnType<typeof sourceIndex>;
+
+/** Housekeeping can retire a summary without retracting previously approved text. */
+function sourceStatus(entry: Provenance, index: SourceIndex, suppressed: (id: string) => boolean,
+  resolveDiary: (reference: DiaryReference) => Provenance | undefined,
+  ownerChanged: (reference: DiaryReference) => boolean = () => false): 'current' | 'superseded' | 'retired' | 'withdrawn' {
+  const { state, sessions, messages, memories, deletedMemories, recentReplacements, superseded, correctedAt } = index;
   let retired = false;
   // A later correction: the entry is no longer fed into new conversations, but it is still the owner's diary of that day.
   let corrected = false;
@@ -128,12 +158,9 @@ function sourceStatus(entry: Provenance, state: PersistentState, suppressed: (id
   const memorySources = new Map<string, number>();
   const relyOn = (id: string, revision: number): void => { memorySources.set(id, Math.min(revision, memorySources.get(id) ?? revision)); };
   for (const item of entry.memories) relyOn(item.id, item.revision);
-  const superseded = supersededChat(state);
-  const correctedAt = new Map<string, number>();
-  for (const guard of state.memoryTombstones) {
-    if (guard.kind === 'corrected') correctedAt.set(guard.memoryId, Math.max(guard.memoryRevision ?? 0, correctedAt.get(guard.memoryId) ?? 0));
-  }
   const seenDiaries = new Set<Provenance>([entry]);
+  // Most replies carry the same few diary references, and resolving one hashes its summary.
+  const seenReferences = new Set<string>();
   const seenMessages = new Set<string>();
   const pending = entry.sources.map(source => ({ id: source.id, owner: true }));
   while (pending.length > 0) {
@@ -154,6 +181,9 @@ function sourceStatus(entry: Provenance, state: PersistentState, suppressed: (id
     for (const id of message.contextTrace.historyMessageIds) pending.push({ id, owner: false });
     for (const reference of message.contextTrace.historyLookupReferences ?? []) pending.push({ id: reference.messageId, owner: false });
     for (const reference of message.contextTrace.diaryReferences ?? []) {
+      const key = `${reference.date}:${reference.revision}:${reference.summarySHA256}`;
+      if (seenReferences.has(key)) continue;
+      seenReferences.add(key);
       const diary = resolveDiary(reference);
       if (!diary) return 'withdrawn';
       // The owner later rewrote or deleted that diary: like a corrected memory, its old wording stops spreading.
@@ -256,10 +286,10 @@ export class CompanionJournal {
       state.entries = state.entries.filter(item => item !== entry);
     });
   }
-  referenceCurrent(reference: DiaryReference, state: PersistentState, destination: 'local' | 'remote', suppressed: (id: string) => boolean): boolean {
+  referenceCurrent(reference: DiaryReference, state: PersistentState, destination: 'local' | 'remote', suppressed: (id: string) => boolean, index = sourceIndex(state)): boolean {
     const entry = this.#state.entries.find(item => item.date === reference.date);
     return !!entry && entry.revision === reference.revision && digest(entry.summary) === reference.summarySHA256
-      && (!entry.edited || destination === 'local') && this.#sourceStatus(entry, state, suppressed) === 'current';
+      && (!entry.edited || destination === 'local') && this.#sourceStatus(entry, index, suppressed) === 'current';
   }
   #provenance(reference: DiaryReference): Provenance | undefined {
     const entry = this.#state.entries.find(item => item.date === reference.date);
@@ -278,24 +308,25 @@ export class CompanionJournal {
     // Deletions recorded before `removedByOwner` existed are marked on load.
     return retired.removedByOwner === true || retired.revision > reference.revision;
   }
-  #sourceStatus(provenance: Provenance, state: PersistentState, suppressed: (id: string) => boolean) {
-    return sourceStatus(provenance, state, suppressed, reference => this.#provenance(reference), reference => this.#ownerChanged(reference));
+  #sourceStatus(provenance: Provenance, index: SourceIndex, suppressed: (id: string) => boolean) {
+    return sourceStatus(provenance, index, suppressed, reference => this.#provenance(reference), reference => this.#ownerChanged(reference));
   }
   /** Completed turns already carry their own privacy mark and can outlive the summary revision. */
-  referenceRetained(reference: DiaryReference, state: PersistentState, suppressed: (id: string) => boolean): boolean {
+  referenceRetained(reference: DiaryReference, state: PersistentState, suppressed: (id: string) => boolean, index = sourceIndex(state)): boolean {
     const provenance = this.#provenance(reference);
-    return !!provenance && this.#sourceStatus(provenance, state, suppressed) !== 'withdrawn';
+    return !!provenance && this.#sourceStatus(provenance, index, suppressed) !== 'withdrawn';
   }
   /** An unreadable journal cannot establish that any existing copy was withdrawn. */
   exportableCopies(state: PersistentState, suppressed: (id: string) => boolean): KnowledgeDiaryCopy[] | null {
     if (this.#loadFailed) return null;
-    return this.#state.entries.filter(entry => ['current', 'superseded'].includes(this.#sourceStatus(entry, state, suppressed)))
+    const index = sourceIndex(state);
+    return this.#state.entries.filter(entry => ['current', 'superseded'].includes(this.#sourceStatus(entry, index, suppressed)))
       .map(({ date, createdAt, text }) => ({ date, createdAt, text }));
   }
   context(state: PersistentState, destination: 'local' | 'remote', suppressed: (id: string) => boolean) {
-    const entries: DiaryEntry[] = [];
+    const entries: DiaryEntry[] = [], index = sourceIndex(state);
     for (const entry of [...this.#state.entries].sort((a, b) => b.date.localeCompare(a.date))) {
-      if ((!entry.edited || destination === 'local') && this.#sourceStatus(entry, state, suppressed) === 'current') entries.push(entry);
+      if ((!entry.edited || destination === 'local') && this.#sourceStatus(entry, index, suppressed) === 'current') entries.push(entry);
       if (entries.length === 3) break;
     }
     return { summaries: entries.map(entry => `${entry.date}: ${entry.summary}`),
@@ -310,18 +341,21 @@ export class CompanionJournal {
   }
 
   async tick(input: { now: number; timezone: string; available(): boolean; state(): PersistentState; suppressed(id: string): boolean;
+    /** Changes whenever `state` or `suppressed` may answer differently. Without it every check reads everything again. */
+    version?(): unknown;
     minecraft?(date: string): MinecraftDiaryHighlights | undefined | Promise<MinecraftDiaryHighlights | undefined>;
     complete(material: string, signal: AbortSignal, assertCurrent: () => void, date: string): Promise<{ text: string; summary: string }> },
     retry?: DiaryRetry): Promise<DiaryWriteOutcome> {
     if (this.#running) return 'busy';
     if (this.#closed || this.#loadFailed || !this.#state.preferences.diaryEnabled || !input.available()) return 'unavailable';
     const due = (input.minecraft ? companionDiaryDate : dueDate)(input.now, input.timezone);
-    // Only an explicitly dated first timeout qualifies. The durable claim below
-    // consumes revision 1 without advancing lastDate. The next tick can write the regular entry.
-    if (!retry && this.#state.entries.length < 366) {
-      const previous = previousDate(due);
-      retry = this.#state.failedDates?.find(item => item.date === previous && item.revision === 1
-        && item.code === 'diary.timeout' && !unavailableDate(this.#state, previous));
+    // Only an explicitly dated night that failed for a passing reason qualifies, oldest first. A claim cut off by a crash
+    // waits for the next night: its request may already have been paid for. The durable claim below
+    // consumes one attempt without advancing lastDate. The next tick can take the next night or write the regular entry.
+    if (!retry && this.#state.entries.length < 366 && !(input.now - Date.parse(this.#state.lastFailureAt ?? '') < CATCH_UP_PAUSE_MS)) {
+      const oldest = new Date(Date.parse(due + 'T12:00:00Z') - CATCH_UP_DAYS * 86_400_000).toISOString().slice(0, 10);
+      retry = this.#state.failedDates?.filter(item => (item.date < due || (item.date === due && item.code !== 'diary.interrupted')) && item.date >= oldest && item.revision < CATCH_UP_ATTEMPTS
+        && passing.has(item.code) && !unavailableDate(this.#state, item.date)).sort((a, b) => a.date.localeCompare(b.date))[0];
     }
     const date = retry?.date ?? due;
     const canStart = (state: State): boolean => date <= due && !unavailableDate(state, date) && (retry
@@ -334,9 +368,9 @@ export class CompanionJournal {
     this.#running = (async (): Promise<DiaryWriteOutcome> => {
       let highlights: MinecraftDiaryHighlights | undefined;
       const collect = () => {
-        const state = input.state();
-        const chat = diaryMaterial(state, date, input.timezone, input.suppressed, reference => this.referenceRetained(reference, state, input.suppressed),
-          reference => this.referenceCurrent(reference, state, 'remote', input.suppressed));
+        const state = input.state(), index = sourceIndex(state);
+        const chat = diaryMaterial(state, date, input.timezone, input.suppressed, reference => this.referenceRetained(reference, state, input.suppressed, index),
+          reference => this.referenceCurrent(reference, state, 'remote', input.suppressed, index));
         const minecraft = highlights;
         // A caller cannot accidentally attach another real day's events to this diary.
         if (minecraft && minecraft.date !== date) throw new Error('diary.contextChanged');
@@ -370,7 +404,7 @@ export class CompanionJournal {
       if (!claimed) return 'stale';
       try {
         if (retry) highlights = await input.minecraft?.(date);
-        const material = collect();
+        const material = collect(), approved = JSON.stringify(material);
         if (!material.sources.length && !material.minecraft) {
           await this.#update(state => {
             if (retry) state.failedDates!.find(item => item.date === date)!.code = 'diary.noMaterial';
@@ -378,9 +412,14 @@ export class CompanionJournal {
           });
           return 'no-material';
         }
+        // This runs for every word the model writes. Reading the whole history again is only needed once something changed.
+        let checked: { version: unknown; diary: State } | null = null;
         const assertCurrent = (): void => {
-          if (this.#closed || controller.signal.aborted || !this.#state.preferences.diaryEnabled || !input.available()
-            || JSON.stringify(material) !== JSON.stringify(collect())) throw new Error('diary.contextChanged');
+          if (this.#closed || controller.signal.aborted || !this.#state.preferences.diaryEnabled || !input.available()) throw new Error('diary.contextChanged');
+          const version = input.version?.();
+          if (version !== undefined && checked?.version === version && checked.diary === this.#state) return;
+          if (approved !== JSON.stringify(collect())) throw new Error('diary.contextChanged');
+          checked = { version, diary: this.#state };
         };
         assertCurrent();
         const result = await withinDeadline(controller.signal, signal => input.complete(JSON.stringify({ date, ...material }), signal, () => {
@@ -388,8 +427,7 @@ export class CompanionJournal {
           assertCurrent();
         }, date));
         if (controller.signal.aborted || !input.available()) throw new Error('diary.interrupted');
-        const fresh = collect();
-        if (JSON.stringify(material) !== JSON.stringify(fresh)) throw new Error('diary.contextChanged');
+        if (approved !== JSON.stringify(collect())) throw new Error('diary.contextChanged');
         const minecraft = material.minecraft;
         // This factual heading is fixed by local events; a model cannot omit or invent the day span.
         const heading = minecraft ? `今天在 MC 里过了第 ${minecraft.firstGameDay} 天到第 ${minecraft.lastGameDay} 天。\n\n` : '';

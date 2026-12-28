@@ -12,6 +12,7 @@ export class DomainRepository {
   #mutationQueue: Promise<void> = Promise.resolve();
   #commitUncertain = false;
   readonly #suppressedMemoryRecall = new Set<string>();
+  #suppressionChanges = 0; #commits = 0; #counted: PersistentState | null = null;
 
   constructor(path: string, vault: VaultKeyProvider) {
     this.#store = new EncryptedJsonStore({ path, schema: persistentStateSchema, defaultValue: createDefaultState, vault });
@@ -53,6 +54,13 @@ export class DomainRepository {
     return copy;
   }
 
+  /** Counts every commit and suppression, so a caller that checks often can tell that nothing changed since. */
+  version(): string {
+    const state = this.#current();
+    if (state !== this.#counted) { this.#counted = state; this.#commits++; }
+    return `${this.#commits}:${this.#suppressionChanges}`;
+  }
+
   /** Clone only the requested collection/value, never expose mutable authority. */
   read<K extends keyof PersistentState>(key: K): PersistentState[K] { return structuredClone(this.#current()[key]); }
 
@@ -73,8 +81,8 @@ export class DomainRepository {
   }
 
   /** Process-local privacy boundary after a requested deletion cannot be confirmed. */
-  suppressMemoryRecall(ids: readonly string[]): void { for (const id of ids) this.#suppressedMemoryRecall.add(id); }
-  clearMemoryRecallSuppression(ids: readonly string[]): void { for (const id of ids) this.#suppressedMemoryRecall.delete(id); }
+  suppressMemoryRecall(ids: readonly string[]): void { for (const id of ids) this.#suppressedMemoryRecall.add(id); this.#suppressionChanges++; }
+  clearMemoryRecallSuppression(ids: readonly string[]): void { for (const id of ids) this.#suppressedMemoryRecall.delete(id); this.#suppressionChanges++; }
   isMemoryRecallSuppressed(id: string): boolean { return this.#suppressedMemoryRecall.has(id); }
   memoryRecallSuppressionIds(): ReadonlySet<string> { return new Set(this.#suppressedMemoryRecall); }
 

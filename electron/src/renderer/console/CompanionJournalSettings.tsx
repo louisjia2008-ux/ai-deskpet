@@ -123,7 +123,7 @@ export const CompanionJournalSettings = ({ zh, part }: { zh: boolean; part: 'del
     <section id="diary-options" hidden={!settings} aria-label={zh ? '日记设置' : 'Diary settings'} className="diary-options">
       <div className="diary-options-body">
         <label className="check-row"><input type="checkbox" disabled={busy} checked={preferences.diaryEnabled} onChange={event => configure({ diaryEnabled: event.target.checked })} />{zh ? '每晚写日记' : 'Write a nightly diary'}</label>
-        <p>{zh ? '当前云端模型每晚用允许云端处理的主人私聊、记忆和本机 Minecraft 世界里当天的要事写日记。如果写作超时，下一晚会自动补写一次。日记加密保存在本机。编辑后的日记只用于本地模型。' : 'The current cloud model writes each night using cloud-allowed owner chats, memories and the day’s events in her local Minecraft world. If writing times out, it retries once the following night. Diaries are encrypted locally. Edited diaries are used only by local models.'}</p>
+        <p>{zh ? '当前云端模型每晚用允许云端处理的主人私聊、记忆和本机 Minecraft 世界里当天的要事写日记。没写成的日记之后会自动补写。日记加密保存在本机。编辑后的日记只用于本地模型。' : 'The current cloud model writes each night using cloud-allowed owner chats, memories and the day’s events in her local Minecraft world. A diary that could not be written is made up for later. Diaries are encrypted locally. Edited diaries are used only by local models.'}</p>
         {failures.length > 0 && <ul className="diary-failures">{failures.map(item => <li key={item.date}>
           <button type="button" className="text-button" disabled={busy} onClick={() => choose(item.date)}>{item.date}</button><span>{reason(item.code)}</span>
         </li>)}</ul>}

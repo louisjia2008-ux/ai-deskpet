@@ -259,7 +259,7 @@ it('makes at most one catch-up attempt across concurrent ticks and restart, incl
   expect(f.complete).toHaveBeenCalledOnce(); // missed dates are never replayed as a burst
 });
 
-it('retries a timed-out diary once the next local night without taking the new day’s slot', async () => {
+it('retries a timed-out diary after a pause without taking the new day’s slot', async () => {
   const f = await fixture();
   f.complete.mockRejectedValueOnce(new Error('provider.timeout'));
   const input = { ...f.input, timezone: 'Asia/Shanghai', now: Date.parse('2026-11-15T03:01:00+08:00') };
@@ -267,7 +267,7 @@ it('retries a timed-out diary once the next local night without taking the new d
   const retry = f.journal.failures(input.timezone)[0]!;
   const reopened = new CompanionJournal(f.path, vault); await reopened.initialize();
   const next = { ...input, now: Date.parse('2026-11-16T03:00:00+08:00') };
-  expect(await reopened.tick({ ...next, now: next.now - 1 })).toBe('stale');
+  expect(await reopened.tick({ ...input, now: input.now + 59 * 60_000 })).toBe('stale');
   expect(await reopened.tick({ ...next, available: () => false })).toBe('unavailable');
   expect(f.complete).toHaveBeenCalledOnce();
   f.state.chatMessages.push({ ...f.message, id: randomUUID(), createdAt: '2026-11-15T03:00:00Z' });
@@ -321,15 +321,65 @@ it('bounds repeat timeouts across restart and ages out the warning while retaini
   expect(reopened.failures('UTC')).toEqual([]);
 });
 
-it('drops a stale timeout from health even if the next night was missed, without replaying the backlog', async () => {
+it('drops a stale timeout from health and leaves an old night to the owner', async () => {
   const f = await fixture();
   f.complete.mockRejectedValueOnce(new Error('provider.timeout'));
   await f.journal.tick(f.input);
-  const later = { ...f.input, now: f.input.now + 3 * 86_400_000 };
+  const later = { ...f.input, now: f.input.now + 16 * 86_400_000 };
   expect(await f.journal.tick(later)).toBe('no-material');
   expect(f.journal.status(later.now, 'UTC').errorCode).toBeNull();
   expect(f.journal.failures('UTC')).toEqual([{ date, revision: 1, code: 'diary.timeout' }]);
   expect(f.complete).toHaveBeenCalledOnce();
+});
+
+it('makes up for recent missed nights on its own, oldest first, with a pause after a failure and a limit', async () => {
+  const f = await fixture(), day = 86_400_000, nights = [0, 1, 2].map(offset => new Date(Date.parse(stamp) + offset * day).toISOString());
+  f.state.chatMessages.push(...nights.slice(1).map(createdAt => ({ ...f.message, id: randomUUID(), createdAt })));
+  f.complete.mockRejectedValue(new Error('provider.network'));
+  for (const offset of [0, 1, 2]) for (const minute of [0, 1]) await f.journal.tick({ ...f.input, now: f.input.now + offset * day + minute * 60_000 });
+  // The pause after a failure keeps an outage from using every attempt up at once.
+  expect(f.journal.failures('UTC')).toHaveLength(3); expect(f.complete).toHaveBeenCalledTimes(5);
+  f.complete.mockResolvedValue({ text: '补写的合成日记。', summary: '补写。' }); f.complete.mockClear();
+  const back = f.input.now + 2 * day + 2 * 3_600_000, written: string[] = [];
+  for (let minute = 0; minute < 6; minute++) {
+    await f.journal.tick({ ...f.input, now: back + minute * 60_000 });
+    for (const entry of f.journal.list()) if (!written.includes(entry.date)) written.push(entry.date);
+  }
+  expect(written).toEqual(nights.map(value => value.slice(0, 10)));
+  expect(f.complete).toHaveBeenCalledTimes(3); expect(f.journal.failures('UTC')).toEqual([]); expect(f.journal.status(back, 'UTC').errorCode).toBeNull();
+});
+
+it('gives up on one night after five attempts, at most one an hour', async () => {
+  const f = await fixture(); f.complete.mockRejectedValue(new Error('provider.timeout'));
+  for (let minutes = 0; minutes < 240; minutes += 10) await f.journal.tick({ ...f.input, now: f.input.now + minutes * 60_000 });
+  expect(f.complete).toHaveBeenCalledTimes(4);
+  for (let offset = 1; offset < 8; offset++) await f.journal.tick({ ...f.input, now: f.input.now + offset * 86_400_000 });
+  expect(f.complete).toHaveBeenCalledTimes(5);
+  expect(f.journal.failures('UTC')).toEqual([{ date, revision: 5, code: 'diary.timeout' }]);
+});
+
+it('reads the whole history again only when something changed, however many words the model writes', async () => {
+  const f = await fixture(); let version = 1;
+  const state = vi.fn(() => f.state), words = vi.fn();
+  f.complete.mockImplementation((async (_material: string, _signal: AbortSignal, assertCurrent: () => void) => {
+    for (let word = 0; word < 300; word++) { assertCurrent(); words(); }
+    return { text: '合成日记。', summary: '合成。' };
+  }) as never);
+  const input = { ...f.input, state, version: () => version };
+  expect(await f.journal.tick(input)).toBe('written');
+  expect(words).toHaveBeenCalledTimes(300); expect(state.mock.calls.length).toBeLessThanOrEqual(4);
+
+  // A withdrawal in the middle still stops the very next word.
+  const g = await fixture(); words.mockClear();
+  g.complete.mockImplementation((async (_material: string, _signal: AbortSignal, assertCurrent: () => void) => {
+    for (let word = 0; word < 300; word++) {
+      if (word === 20) { g.session.historyPrivacy = 'local-only'; version++; }
+      assertCurrent(); words();
+    }
+    return { text: '不该保存。', summary: '不该保存。' };
+  }) as never);
+  expect(await g.journal.tick({ ...g.input, version: () => version })).toBe('failed');
+  expect(words).toHaveBeenCalledTimes(20); expect(g.journal.list()).toEqual([]);
 });
 
 it('rechecks permission before automatic recovery and never replays withdrawn material', async () => {
