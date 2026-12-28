@@ -317,9 +317,10 @@ test('background research delivers inspectable artifacts, reviewed methods compo
     await expect(page.locator('.message.assistant').filter({hasText:'USABILITY_EDIT_COMPLETE'})).toBeVisible({timeout:30_000});
     const editedReport=expectedReport+editSection;
     expect(await readFile(join(profile,'workspace',task!.reportPath),'utf8')).toBe(editedReport);
-    const editedTasks=await page.evaluate(id=>window.deskpet.chatWork.list(id),task!.sessionId!);
+    // The change is made in the conversation that asked for the report.
+    const editedTasks=await page.evaluate(id=>window.deskpet.chatWork.list(id),task!.origin!.sessionId);
     const editedTask=editedTasks.find(item=>item.artifacts.some(artifact=>artifact.path===task!.reportPath&&artifact.sha256===hash(editedReport)));
-    expect(editedTask).toMatchObject({sessionId:task!.sessionId,status:'completed'});
+    expect(editedTask).toMatchObject({sessionId:task!.origin!.sessionId,status:'completed'});
     const editedReceipt=editedTask!.artifacts.find(artifact=>artifact.path===task!.reportPath)!;
     expect(editedReceipt).toEqual({path:task!.reportPath,bytes:Buffer.byteLength(editedReport),sha256:hash(editedReport)});
     expect(editedTask!.id).not.toBe(artifacts.items.find(item=>item.path===task!.reportPath)!.taskId);
@@ -336,7 +337,9 @@ test('background research delivers inspectable artifacts, reviewed methods compo
     const skill=page.getByRole('region',{name:'Usability evidence method',exact:true});await skill.getByLabel('Enable skill').click();await expect(skill.getByLabel('Enable skill')).toBeChecked();await skill.getByRole('button',{name:'View skill',exact:true}).click();
     await page.getByRole('button',{name:'Review and approve public use',exact:true}).click();await expect(skill).toContainText('Approved for public research');
     await page.screenshot({path:info.outputPath('public-method.png')});
-    await page.evaluate(async()=>{await window.deskpet.chat.createSession({title:'Public method check',kind:'normal'});});await page.reload();
+    // The edit read a local file in an ordinary chat, so the recent-plans note is private now. With a model on this
+    // machine that note keeps the web out of later chats, which is its own rule and not what this step checks.
+    await page.evaluate(async()=>{await window.deskpet.companionRecent.clear();await window.deskpet.chat.createSession({title:'Public method check',kind:'normal'});});await page.reload();
     await nav.getByRole('button',{name:'Chat',exact:true}).click();
     await page.locator('.composer textarea').fill('PUBLIC_METHOD_TASK: use the approved public method and read the source.');await page.getByRole('button',{name:'Send',exact:true}).click();
     await expect(page.locator('.message.assistant').filter({hasText:'PUBLIC_METHOD_COMPLETE'})).toBeVisible({timeout:30000});
@@ -364,7 +367,7 @@ test('background research delivers inspectable artifacts, reviewed methods compo
     await application!.close(); application=undefined;
     page=await launch();
     expect(await readFile(join(profile,'workspace',task!.reportPath),'utf8')).toBe(editedReport);
-    expect((await page.evaluate(({sessionId,id})=>window.deskpet.chatWork.get(sessionId,id),{sessionId:task!.sessionId!,id:editedTask!.id}))?.artifacts).toContainEqual(editedReceipt);
+    expect((await page.evaluate(({sessionId,id})=>window.deskpet.chatWork.get(sessionId,id),{sessionId:task!.origin!.sessionId,id:editedTask!.id}))?.artifacts).toContainEqual(editedReceipt);
     expect((await researchTask(page!,resumed.id))?.status).toBe('cancelled');
     await page.evaluate(id=>window.deskpet.research!.resume({id,operationId:crypto.randomUUID()}),resumed.id);
     let continued:ResearchTask|undefined;

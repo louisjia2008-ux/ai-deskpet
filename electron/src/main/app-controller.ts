@@ -5994,7 +5994,7 @@ export class AppController {
         this.windows.send('console', 'chat:event', { type: 'failed', runId, messageId: assistant.id, errorCode } satisfies ChatEvent);
         this.windows.send('console', 'chat:sessions-changed', null);
         throw error;
-      } finally { writer.stop(); this.#chatInteractions.finish(runId); }
+      } finally { writer.stop(); this.#chatInteractions.finish(runId); this.#browser.finished(runId); }
     })();
     this.#chatRuns.set(runId, completion);
     void completion.then((outcome) => {

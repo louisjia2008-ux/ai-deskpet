@@ -100,6 +100,21 @@ describe('conversation actions', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Moved to Recently deleted');
   });
 
+  it('takes its good news away by itself and keeps a problem on screen', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.setPinned).mockResolvedValueOnce({ ...session, pinnedAt: '2026-10-23T00:00:00Z' }).mockRejectedValueOnce(new Error('disk'));
+      render(<Harness />);
+      const pin = async (): Promise<void> => { openMenu(); await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Pin conversation' })); }); };
+      await pin(); expect(screen.getByRole('status')).toHaveTextContent('Conversation updated.');
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.queryByText('Conversation updated.')).toBeNull();
+      await pin(); expect(screen.getByRole('alert')).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(screen.getByRole('alert')).toBeVisible();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('blocks duplicate pending changes and disables actions during a reply', async () => {
     let resolve!: (value: ChatSession) => void;
     vi.mocked(api.setPinned).mockImplementation(() => new Promise((done) => { resolve = done; }));
@@ -135,5 +150,25 @@ describe('conversation actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restore conversation' }));
     expect(onAction).toHaveBeenCalledWith('restore', expect.objectContaining({ id: session.id }));
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('tidies several at once, leaves out a busy one and a task’s notes, and keeps what failed selected', async () => {
+    const named = (id: string, title: string): ChatSession => ({ ...session, id, title });
+    vi.mocked(api.listSessions).mockResolvedValue([named('a', 'Old one'), named('b', 'Old two'), named('c', 'Busy one'), named('d', 'Task notes')]);
+    vi.mocked(api.setArchived).mockImplementation(async (id) => { if (id === 'b') throw new Error('chat.sessionBusy'); return named(id, 'x'); });
+    const onTidied = vi.fn();
+    render(<ConversationManager t={t} locale="en" busy={false} running={new Map([['c', {}]])} hidden={new Set(['d'])} onAction={vi.fn()} onSelect={vi.fn()} onTidied={onTidied} />);
+    await screen.findByRole('button', { name: 'Old one' });
+    expect(screen.queryByText('Task notes')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Select several' }));
+    expect(screen.getByRole('checkbox', { name: 'Select: Busy one' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(screen.getByText('2 selected')).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Archive conversation' })); });
+    expect(vi.mocked(api.setArchived).mock.calls).toEqual([['a', true], ['b', true]]);
+    expect(onTidied).toHaveBeenCalledExactlyOnceWith(['a']);
+    expect(screen.getByRole('alert')).toHaveTextContent('1 could not be changed');
+    expect(screen.getByRole('checkbox', { name: 'Select: Old two' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select: Old one' })).not.toBeChecked();
   });
 });

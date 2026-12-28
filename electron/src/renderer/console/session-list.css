@@ -1,0 +1,32 @@
+/* Conversations in the sidebar: what is going on in each, and room for its name. */
+.app-shell .sidebar-session-row { position: relative; }
+.app-shell .sidebar-session-row .conversation-menu-trigger { position: absolute; inset-block: 0; right: 5px; margin-block: auto; }
+/* The menu takes the place of the date only while the pointer or the keyboard is there. */
+.app-shell .sidebar-session-row:is(:hover, :focus-within) .session-item { padding-right: 32px; }
+.app-shell .sidebar-session-row:is(:hover, :focus-within) :is(.session-date, .session-state) { display: none; }
+.app-shell .session-item .session-title { flex: 1 1 auto; }
+/* The app's own slim scrollbar instead of the system one. */
+.app-shell .sidebar-sessions { scrollbar-width: auto; }
+.app-shell .sidebar-session-heading button.session-manage { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; width: auto; padding: 0 9px; white-space: nowrap; }
+.session-manage > small { font-size: 12px; font-weight: 500; }
+@media (max-width: 900px) { .app-shell .sidebar-session-heading button.session-manage { width: 26px; padding: 0; } .session-manage > small { display: none; } }
+.session-run { width: 8px; height: 8px; border-radius: 50%; background: var(--bow); }
+[data-run=running] .session-run { box-sizing: border-box; width: 11px; height: 11px; border: 2px solid var(--control-selection); border-top-color: var(--bow); background: none; animation: session-working .9s linear infinite; }
+[data-run=waiting] .session-run { background: var(--gold); }
+[data-run=unread] .session-title, [data-run=waiting] .session-title { color: var(--strong); font-weight: 600; }
+.app-shell .session-state { flex: 0 0 auto; color: var(--gold); font-size: 11px; font-weight: 600; }
+.app-shell .session-state.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@keyframes session-working { to { rotate: 1turn; } }
+.app-shell .sidebar-sessions .conversation-manage-link { width: 100%; margin: 2px 0 0; padding: 7px 10px 7px 38px; border-radius: 12px; font-size: 12px; }
+/* A task's steps are steered from its card, in the place of the composer. */
+.app-shell .composer-region > .research-card { width: 100%; margin: 0 0 6px; }
+.conversation-tidy { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 36px; margin-block: 4px 6px; }
+.conversation-tidy [role=status] { margin-right: auto; color: var(--muted); font-size: 13px; }
+.conversation-tidy [role=alert] { flex-basis: 100%; margin: 0; color: var(--error); font-size: 13px; }
+.app-shell .conversation-tidy .text-button { color: var(--bow-deep); }
+.app-shell .conversation-tidy .danger-text { color: var(--error); }
+.conversation-row > input[type=checkbox] { flex: 0 0 auto; width: 17px; height: 17px; margin: 0; }
+@media (prefers-reduced-motion: reduce) { [data-run=running] .session-run { animation: none; } }
+/* A name in the list is a link to its conversation, not a button with an edge. */
+.app-shell .conversation-row button.conversation-open:not(:disabled) { background: none; box-shadow: none; }
+.app-shell .conversation-search input[type=search], .app-shell .conversation-search input[type=search]:focus { border: 0; background: none; box-shadow: none; }

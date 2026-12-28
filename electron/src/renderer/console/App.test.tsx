@@ -250,8 +250,8 @@ describe('memory search conversation bridge', () => {
     expect(f.api.chat.send).toHaveBeenCalledOnce();
   });
 });
-const sendQuestion = (): void => {
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message your companion…' }), { target: { value: 'Synthetic question' } });
+const sendQuestion = (content = 'Synthetic question'): void => {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message your companion…' }), { target: { value: content } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 };
 
@@ -489,13 +489,14 @@ describe('chat interaction regressions', () => {
     await act(async () => { emit({ type: 'progress', runId, messageId: assistantId, progress: { phase: 'tool', toolId: 'web.search' } }); });
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
-  it('keeps a real chat subscribed while visiting another page and blocks session changes during a run', async () => {
+  it('keeps a real chat subscribed while visiting another page and locks only the menu of that chat during a run', async () => {
     const { api, emit, persisted } = chatFixture();
     await openChat();
     sendQuestion();
     await screen.findByRole('button', { name: 'Stop' });
-    expect(screen.getByRole('button', { name: 'Existing chat' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'New chat' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Existing chat\s*Working$/u })).toBeEnabled();
+    expect(screen.getByRole('combobox', { name: 'New chat' })).toBeEnabled();
+    for (const menu of screen.getAllByRole('button', { name: 'Conversation actions: Existing chat' })) expect(menu).toBeDisabled();
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Schedules' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Focus' }));
     await act(async () => {
@@ -810,10 +811,132 @@ it('restores the stop control when opening a reply started by an independent plu
   await openChat();
   fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Settings' }));
   act(() => fixture.emit({ type: 'started', sessionId: analysisId, runId, messageId: assistantId }));
-  fireEvent.click(screen.getByRole('button', { name: /^REA workbench$/u }));
+  // The row says she is working there.
+  fireEvent.click(screen.getByRole('button', { name: /^REA workbench\s*Working$/u }));
   const stop = await screen.findByRole('button', { name: 'Stop' });
   fireEvent.click(stop);
   expect(fixture.api.chat.cancel).toHaveBeenCalledExactlyOnceWith(runId);
+});
+
+describe('several conversations at once', () => {
+  const otherId = '31234567-89ab-4def-8123-456789abcdef';
+  const row = (title: string, state = '') => screen.getByRole('button', { name: new RegExp(`^${title}\\s*${state}$`, 'u') });
+  const open = async () => {
+    const f = chatFixture(), other: ChatMessage[] = [{ ...chatMessage('user', 'Older words'), sessionId: otherId }];
+    vi.spyOn(f.api.chat, 'listSessions').mockResolvedValue([
+      { id: sessionId, title: 'Existing chat', kind: 'normal', createdAt: timestamp, updatedAt: timestamp },
+      { id: otherId, title: 'Other chat', kind: 'normal', createdAt: timestamp, updatedAt: timestamp },
+    ]);
+    // What the disk has so far lags behind what she has said.
+    vi.spyOn(f.api.chat, 'listMessages').mockImplementation(async id => structuredClone(id === otherId ? other : f.persisted));
+    vi.spyOn(f.api.chat, 'getInteraction').mockImplementation(async id => id === sessionId && f.persisted.at(-1)?.status === 'streaming' ? interactionState({ progress: { phase: 'responding' } }) : null);
+    await openChat(); sendQuestion();
+    await screen.findByRole('button', { name: 'Stop' });
+    return { ...f, other };
+  };
+
+  it('lets the owner talk elsewhere while she works, and shows every word on coming back', async () => {
+    const f = await open();
+    act(() => f.emit({ type: 'delta', runId, messageId: assistantId, text: 'First half, ' }));
+    fireEvent.click(row('Other chat'));
+    expect(await screen.findByText('Older words')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.queryByText(/First half/u)).toBeNull();
+    act(() => f.emit({ type: 'delta', runId, messageId: assistantId, text: 'second half' }));
+    expect(screen.queryByText(/second half/u)).toBeNull();
+
+    // A second reply runs next to the first.
+    const secondRun = crypto.randomUUID(), secondMessage = crypto.randomUUID();
+    vi.spyOn(f.api.chat, 'send').mockImplementation(async ({ sessionId: target }) => {
+      f.emit({ type: 'started', runId: secondRun, sessionId: target, messageId: secondMessage }); return { runId: secondRun };
+    });
+    sendQuestion();
+    await waitFor(() => expect(f.api.chat.send).toHaveBeenCalledWith(expect.objectContaining({ sessionId: otherId })));
+    expect(row('Existing chat', 'Working')).toBeEnabled(); expect(row('Other chat', 'Working')).toBeEnabled();
+
+    fireEvent.click(row('Existing chat', 'Working'));
+    expect(await screen.findByText('First half, second half')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    act(() => f.emit({ type: 'finished', runId: secondRun, message: { ...chatMessage('assistant', 'Done there'), id: secondMessage, sessionId: otherId, status: 'complete' } }));
+    expect(row('Other chat', 'New reply')).toBeVisible();
+    expect(screen.queryByText('Done there')).toBeNull();
+    fireEvent.click(row('Other chat', 'New reply'));
+    expect(await screen.findByText('Older words')).toBeVisible();
+    expect(row('Other chat')).toBeVisible();
+  });
+
+  it('marks the conversation that waits for a yes, and leaves the others free to tidy', async () => {
+    const f = await open();
+    fireEvent.click(row('Other chat'));
+    act(() => f.emit({ type: 'interaction', state: interactionState({ approval: approvalRequest(), progress: { phase: 'awaiting-approval' } }) }));
+    expect(row('Existing chat', 'Needs your OK')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Conversation actions: Existing chat' })).toBeDisabled();
+    for (const menu of screen.getAllByRole('button', { name: 'Conversation actions: Other chat' })) expect(menu).toBeEnabled();
+    fireEvent.click(row('Existing chat', 'Needs your OK'));
+    act(() => f.emit({ type: 'interaction', state: interactionState({ approval: approvalRequest(), progress: { phase: 'awaiting-approval' } }) }));
+    expect(await screen.findByRole('button', { name: 'Allow once' })).toBeEnabled();
+  });
+
+  it('puts words that could not be sent back where they were written', async () => {
+    const f = chatFixture(); let refuse!: (error: Error) => void;
+    vi.spyOn(f.api.chat, 'listSessions').mockResolvedValue([
+      { id: sessionId, title: 'Existing chat', kind: 'normal', createdAt: timestamp, updatedAt: timestamp },
+      { id: otherId, title: 'Other chat', kind: 'normal', createdAt: timestamp, updatedAt: timestamp },
+    ]);
+    vi.spyOn(f.api.chat, 'send').mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    await openChat(); sendQuestion('Do not lose this');
+    await waitFor(() => expect(f.api.chat.send).toHaveBeenCalledOnce());
+    fireEvent.click(row('Other chat'));
+    await act(async () => refuse(new Error('offline')));
+    const box = screen.getByRole('textbox', { name: 'Message your companion…' });
+    expect(box).toHaveValue(''); expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(row('Existing chat'));
+    await waitFor(() => expect(box).toHaveValue('Do not lose this'));
+  });
+
+  it('opens a conversation without flashing a message, and says so when it really takes long', async () => {
+    const f = chatFixture(); let deliver!: (items: ChatMessage[]) => void;
+    vi.spyOn(f.api.chat, 'listMessages').mockImplementation(() => new Promise(resolve => { deliver = resolve; }));
+    await openChat();
+    expect(screen.queryByText('Loading the conversation…')).toBeNull();
+    expect(await screen.findByText('Loading the conversation…')).toBeVisible();
+    await act(async () => deliver([{ ...chatMessage('user', 'Here it is') }]));
+    expect(screen.getByText('Here it is')).toBeVisible(); expect(screen.queryByText('Loading the conversation…')).toBeNull();
+  });
+
+  it('does not leave an accepted follow-up behind as a draft', async () => {
+    const f = await open(); let accept!: () => void;
+    act(() => f.emit({ type: 'interaction', state: interactionState() }));
+    vi.spyOn(f.api.chat, 'followup').mockImplementation(async ({ content }) => { await new Promise<void>(resolve => { accept = resolve; }); return chatMessage('user', content); });
+    const box = screen.getByRole('textbox', { name: 'Message your companion…' });
+    fireEvent.change(box, { target: { value: 'One more thing' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add instruction' }));
+    await waitFor(() => expect(f.api.chat.followup).toHaveBeenCalledOnce());
+    fireEvent.click(row('Other chat')); expect(box).toHaveValue('');
+    await act(async () => accept());
+    fireEvent.click(row('Existing chat', 'Working'));
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeEnabled(); expect(box).toHaveValue('');
+  });
+
+  it('shows a task’s steps with its card instead of a box that takes no words, and keeps it out of the list', async () => {
+    const f = chatFixture(), taskSession = crypto.randomUUID();
+    vi.spyOn(f.api.chat, 'listSessions').mockResolvedValue([
+      { id: sessionId, title: 'Existing chat', kind: 'normal', createdAt: timestamp, updatedAt: timestamp },
+      { id: taskSession, title: 'Look up the weather', kind: 'normal', createdAt: timestamp, updatedAt: timestamp },
+    ]);
+    f.persisted.push({ ...chatMessage('user', 'Weather?') }, { ...chatMessage('assistant', 'On it.'), status: 'complete' });
+    f.api.research = { list: vi.fn(async () => [{ id: crypto.randomUUID(), sessionId: taskSession, status: 'running', input: { goal: 'Look up the weather' }, origin: { sessionId, messageId: assistantId },
+      attempts: [], sources: [], artifacts: [], notes: [], reportPath: 'report.md', errorCode: null, live: null }]), pause: vi.fn(), resume: vi.fn(), cancel: vi.fn(), openResult: vi.fn(), onChanged: () => () => undefined } as unknown as NonNullable<typeof f.api.research>;
+    await openChat();
+    const navigation = screen.getByRole('navigation');
+    fireEvent.click(await screen.findByRole('button', { name: 'See the steps' }));
+    expect(await screen.findByRole('button', { name: 'Back to chat' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Message your companion…' })).toBeNull();
+    expect(within(navigation).queryByRole('button', { name: 'Look up the weather' })).toBeNull();
+    expect(within(navigation).getByRole('button', { name: 'Existing chat' })).toHaveClass('current');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    expect(await screen.findByRole('textbox', { name: 'Message your companion…' })).toBeVisible();
+  });
 });
 
 describe('console layout', () => {

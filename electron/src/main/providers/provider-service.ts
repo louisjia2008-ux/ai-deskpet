@@ -11,9 +11,10 @@ import { assertProviderRequestBinding, normalizedProviderBaseUrl, prepareProvide
 import { InferenceAdmission } from './inference-admission';
 import { chatRequestLimits } from './chat-request-policy';
 
-/** Aliases of a local server share a slot, across models and provider records.
- * Remote origins stay independent; no endpoint gains additional concurrency. */
+/** Aliases of a local server share one slot, across models and provider records: two models at once would not fit in memory.
+ * Each remote origin takes a few at a time, so one long reply does not hold up another conversation. */
 const LOCAL_MODEL_POOL = 'local-machine';
+const REMOTE_CAPACITY = 3;
 const inferenceResourceKey = (provider: ProviderConfig): string => {
   const endpoint = normalizedProviderBaseUrl(provider);
   const hostname = endpoint.hostname.replace(/^\[|\]$/gu, '').toLowerCase();
@@ -234,7 +235,8 @@ export class ProviderService {
       ...captured,
       adapter: {
         async *streamChat(request, signal, options) {
-          const release = await admission.acquire(request.executionMode === 'background-text' ? 'background' : 'foreground', signal, { ...options, resourceKey });
+          const release = await admission.acquire(request.executionMode === 'background-text' ? 'background' : 'foreground', signal,
+            { ...options, resourceKey, capacity: resourceKey === LOCAL_MODEL_POOL ? 1 : REMOTE_CAPACITY });
           let preparedRecord: Parameters<ProviderDispatchHooks['prepared']>[0] | undefined;
           let adapterEntered = false;
           try {

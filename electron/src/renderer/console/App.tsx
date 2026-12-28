@@ -15,7 +15,7 @@ import type {
   CharacterState,
   ChatMessage,
   ChatProgress,
-  ChatInteractionState,
+  ChatEvent, ChatInteractionState,
   ChatApprovalDecision,
   ChatApprovalRequest,
   ChatSession,
@@ -95,6 +95,10 @@ import { ScheduleOverview } from './ScheduleOverview';
 import { PersonalSources } from './PersonalSources';
 import { BrowserData } from './BrowserData';
 import { ApprovalPreview } from './ApprovalPreview';
+import { useChatRuns } from './use-chat-runs';
+import type { ChatRun } from './use-chat-runs';
+import { useSlow } from './use-slow';
+import './session-list.css';
 import { CalendarReceiptCard } from './CalendarReceiptCard';
 import { TimerList } from './TimerList';
 import { ConversationManager, ConversationMenu, useConversationActions } from './ConversationManagement';
@@ -171,7 +175,6 @@ const MainConsoleApp = (): JSX.Element => {
   const [companionTab, setCompanionTab] = useState<CompanionTab>('look');
   const [attentionTarget, setAttentionTarget] = useState<AttentionTarget | null>(null);
   const [attentionNavigationRevision, setAttentionNavigationRevision] = useState(0);
-  const [attentionNavigationBlocked, setAttentionNavigationBlocked] = useState(false);
   useEffect(() => window.deskpet.attention.onOpenRequested(() => setView('attention')), []);
   const [settingsTab, setSettingsTab] = useState<SettingsEntry>('general');
   const [healthIssues, setHealthIssues] = useHealthIssues(window.deskpet.attention);
@@ -209,29 +212,33 @@ const MainConsoleApp = (): JSX.Element => {
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const t = useCallback((key: string): string => chatInteractionCopy[locale][key] ?? consoleCopy[locale][key] ?? messages[locale][key as MessageKey] ?? key, [locale]);
   const activeSessions = snapshot?.sessions.filter((session) => !session.archivedAt && !session.deletedAt) ?? [];
-  // Her working notes for a background task open from its card; they are not a conversation to pick up again.
-  const researchSessions = new Set(research.tasks.map(task => task.sessionId));
-  const ownSessions = activeSessions.filter(session => !isChannelSession(session) && (!researchSessions.has(session.id) || session.id === selectedChat));
+  // Her working notes for a background task open from its card; they are not a conversation to pick up again or to tidy.
+  const researchSessions = new Set(research.tasks.flatMap(task => task.sessionId ? [task.sessionId] : []));
+  const ownSessions = activeSessions.filter(session => !isChannelSession(session) && !researchSessions.has(session.id));
   const channelSessions = activeSessions.filter(isChannelSession);
   // Open on the owner's own latest chat; a channel conversation opens only when chosen.
   const activeSessionId = selectedChat ?? ownSessions[0]?.id ?? '';
+  // While the owner looks at a task's steps, the list keeps showing the conversation it came from.
+  const listedSessionId = research.tasks.find(task => task.sessionId === activeSessionId)?.origin?.sessionId ?? activeSessionId;
+  const { runs, unread, observe } = useChatRuns(view === 'chat' ? activeSessionId : null);
   // Opening a channel conversation by other means reveals where it lives; the toggle stays free after that.
   const activeIsChannel = channelSessions.some(session => session.id === activeSessionId);
   useEffect(() => { if (activeIsChannel) setChannelsOpen(true); }, [activeIsChannel, activeSessionId]);
   const memorySession = activeSessions.find(session => session.id === activeSessionId && !session.channelBindingId && !session.analysisSource);
   useEffect(() => { if (selectedChat === null && activeSessionId) setSelectedChat(activeSessionId); }, [selectedChat, activeSessionId]);
   useEffect(() => window.deskpet.chat.onOpenRequested?.((sessionId) => {
-    if (!chatBusy) { setSelectedChat(sessionId); setView('chat'); }
-  }), [chatBusy]);
+    setSelectedChat(sessionId); setView('chat');
+  }), []);
   const onConversationChanged = useCallback(async (session: ChatSession): Promise<void> => {
     if (session.id === activeSessionId && (session.deletedAt || session.archivedAt)) setSelectedChat('');
     await refresh();
   }, [activeSessionId, refresh]);
   const conversations = useConversationActions(t, onConversationChanged);
-  const conversationBusy = chatBusy || conversations.pending !== null;
+  // A reply in one conversation never holds up the others. Only a rename, archive or delete in progress does, for a moment.
+  const navigationBusy = conversations.pending !== null;
+  const conversationBusy = chatBusy || navigationBusy;
   const openAttentionTarget = (target: AttentionTarget): void => {
-    if (target.sessionId && target.sessionId !== activeSessionId && conversationBusy) { setAttentionNavigationBlocked(true); return; }
-    setAttentionNavigationBlocked(false); setAttentionTarget(target); setAttentionNavigationRevision(value => value + 1);
+    setAttentionTarget(target); setAttentionNavigationRevision(value => value + 1);
     if (target.sessionId) setSelectedChat(target.sessionId);
     setView(target.kind === 'background-job' ? 'jobs' : target.kind === 'delegation' || target.kind === 'method' ? 'chat' : 'memory');
   };
@@ -250,11 +257,13 @@ const MainConsoleApp = (): JSX.Element => {
   }
 
   const name = snapshot.relationship.nickname.trim() || snapshot.character.modelName || t('nav.companion');
-  const selectChat = (id: string): void => { if (!conversationBusy) { setSelectedChat(id); setView('chat'); } };
+  const selectChat = (id: string): void => { if (!navigationBusy) { setSelectedChat(id); setView('chat'); } };
   const continueArtifact = (reference: ChatArtifactReference): void => {
-    if (conversationBusy) return;
-    setSelectedChat(reference.sessionId); setView('chat');
-    setArtifactDraftRequest(current => ({ reference, revision: (current?.revision ?? 0) + 1 }));
+    if (navigationBusy) return;
+    // A background report is changed where it was asked for, not in her working notes.
+    const sessionId = taskHome(research.tasks.find(task => task.sessionId === reference.sessionId), snapshot.sessions) ?? reference.sessionId;
+    setSelectedChat(sessionId); setView('chat');
+    setArtifactDraftRequest(current => ({ reference: { ...reference, sessionId }, revision: (current?.revision ?? 0) + 1 }));
   };
   const continueMemoryQuery = (query: string): void => {
     if (conversationBusy || !memorySession) return;
@@ -319,11 +328,21 @@ const MainConsoleApp = (): JSX.Element => {
   // Two rows with the same title get their start date, so they can be told apart at a glance.
   const titleCounts = new Map<string, number>();
   for (const session of [...ownSessions.slice(0, 8), ...channelSessions]) titleCounts.set(session.title, (titleCounts.get(session.title) ?? 0) + 1);
-  const sessionDate = (session: ChatSession): string => { const date = new Date(session.createdAt); return Number.isNaN(date.getTime()) ? '' : `${date.getMonth() + 1}/${date.getDate()}`; };
-  const sessionRow = (session: ChatSession): JSX.Element => <div className="sidebar-session-row" key={session.id} data-session-id={session.id}>
-    <button type="button" disabled={conversationBusy} className={activeSessionId === session.id && view === 'chat' ? 'session-item current' : 'session-item'} onClick={() => selectChat(session.id)} title={session.title}><span className="session-mark">{session.pinnedAt ? <PushPin size={12} weight="fill" aria-label={t('conversation.pinned')} /> : <span className="session-indicator" />}</span><span className="session-title">{session.title}</span>{(titleCounts.get(session.title) ?? 0) > 1 && sessionDate(session) && <small className="session-date">{sessionDate(session)}</small>}</button>
-    <ConversationMenu session={session} disabled={conversationBusy} t={t} onAction={conversations.act} />
-  </div>;
+  const sessionDate = (session: ChatSession): string => { const date = new Date(session.createdAt); return Number.isNaN(date.getTime()) ? ''
+    : date.toDateString() === new Date().toDateString() ? `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}` : `${date.getMonth() + 1}/${date.getDate()}`; };
+  const sessionRow = (session: ChatSession): JSX.Element => {
+    const run = runs.get(session.id), fresh = unread.has(session.id) && !isChannelSession(session);
+    const mark = run?.waiting ? { state: 'waiting', label: zh ? '等你确认' : 'Needs your OK' } : run ? { state: 'running', label: zh ? '正在做' : 'Working' }
+      : fresh ? { state: 'unread', label: zh ? '有新回复' : 'New reply' } : null;
+    const date = (titleCounts.get(session.title) ?? 0) > 1 ? sessionDate(session) : '';
+    return <div className="sidebar-session-row" key={session.id} data-session-id={session.id} data-run={mark?.state}>
+      <button type="button" disabled={navigationBusy} className={listedSessionId === session.id && view === 'chat' ? 'session-item current' : 'session-item'} onClick={() => selectChat(session.id)} title={session.title}>
+        <span className="session-mark">{mark ? <span className="session-run" /> : session.pinnedAt ? <PushPin size={12} weight="fill" aria-label={t('conversation.pinned')} /> : <span className="session-indicator" />}</span>
+        <span className="session-title">{session.title}</span>
+        {mark ? <small className={mark.state === 'waiting' ? 'session-state' : 'session-state visually-hidden'}>{mark.label}</small> : date && <small className="session-date">{date}</small>}</button>
+      <ConversationMenu session={session} disabled={navigationBusy || run !== undefined} t={t} onAction={conversations.act} />
+    </div>;
+  };
   const navButton = (item: NavEntry): JSX.Element => {
     const label = item.label ?? t(item.key!);
     const current = item.group ? item.group.includes(view) : view === item.id;
@@ -336,10 +355,11 @@ const MainConsoleApp = (): JSX.Element => {
       <aside className="sidebar" aria-label="Primary navigation">
         <button type="button" className="brand" aria-label={name} title={name} onClick={() => setView('chat')}><CompanionAvatar name={name} /><strong>{name}</strong></button>
         <nav>
-          <button type="button" className="new-chat-button" disabled={conversationBusy} aria-label={t('ui.newSession')} title={t('ui.newSession')} onClick={() => selectChat('')}><Plus size={15} weight="bold" /><span>{t('ui.newSession')}</span></button>
+          <button type="button" className="new-chat-button" disabled={navigationBusy} aria-label={t('ui.newSession')} title={t('ui.newSession')} onClick={() => selectChat('')}><Plus size={15} weight="bold" /><span>{t('ui.newSession')}</span></button>
           <div className="primary-navigation">{primary.map(navButton)}</div>
-          <div className="sidebar-session-heading"><span>{t('ui.recent')}</span><button type="button" className={view === 'conversations' ? 'icon-button active' : 'icon-button'} aria-label={t('conversation.manage')} title={t('conversation.manage')} aria-current={view === 'conversations' ? 'page' : undefined} onClick={() => setView('conversations')}><MagnifyingGlass size={14} /></button></div>
+          <div className="sidebar-session-heading"><span>{t('ui.recent')}</span><button type="button" className={view === 'conversations' ? 'icon-button session-manage active' : 'icon-button session-manage'} aria-label={t('conversation.manage')} title={t('conversation.manage')} aria-current={view === 'conversations' ? 'page' : undefined} onClick={() => setView('conversations')}><MagnifyingGlass size={14} /><small>{zh ? '管理' : 'Manage'}</small></button></div>
           <div className="sidebar-sessions">{ownSessions.slice(0, 8).map(sessionRow)}
+            {ownSessions.length > 8 && <button type="button" className="conversation-manage-link" onClick={() => setView('conversations')}><span>{zh ? `全部 ${ownSessions.length} 个对话` : `All ${ownSessions.length} conversations`}</span></button>}
             {channelSessions.length > 0 && <>
               <button type="button" className="channel-toggle" aria-expanded={channelsOpen} onClick={() => setChannelsOpen(!channelsOpen)}><span className="session-mark"><CaretRight className="channel-caret" size={12} /></span><span>{zh ? '渠道' : 'Channels'}</span><small>{channelSessions.length}</small></button>
               {channelsOpen && channelSessions.map(sessionRow)}
@@ -353,22 +373,22 @@ const MainConsoleApp = (): JSX.Element => {
       </aside>
       <main className="content" id="main-content">
         {(error || snapshotError) && <div className="error-banner app-error" role="alert">{t('common.error')} <button type="button" onClick={() => { setError(false); void refresh(); }}>{t('common.retry')}</button></div>}
-        <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => { setMinecraftEntry('companion'); setView('minecraft'); }} /><ChatPage researchTasks={research.tasks} memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
+        <div className="chat-view" hidden={view !== 'chat'}><MinecraftCompanionChatStatus locale={locale} onOpenConfiguration={() => { setMinecraftEntry('companion'); setView('minecraft'); }} /><ChatPage researchTasks={research.tasks} memoryDraftRequest={memoryDraftRequest} artifactDraftRequest={artifactDraftRequest} onContinueArtifact={continueArtifact} snapshot={snapshot} t={t} refresh={refresh} sessionId={activeSessionId} selectSession={setSelectedChat} onBusyChange={setChatBusy} name={name} companionOpen={companionOpen} setCompanionOpen={setCompanionOpen} narrow={narrow} focusDelegationRevision={attentionNavigationRevision} focusDelegationId={attentionTarget?.kind === 'delegation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} conversationBusy={conversationBusy} navigationBusy={navigationBusy} running={runs} onRunEvent={observe} onConversationAction={conversations.act} managePermissions={() => { setSettingsTab('permissions'); setView('settings'); }} manageMemory={() => setView('memory')} manageMedia={openMedia} manageCompanion={() => { setCompanionOpen(!narrow); openCompanion('look'); }} /></div>
         {view !== 'chat' && <div ref={pageScroll} className={tabs ? 'page-scroll grouped' : 'page-scroll'}>
         {group && <header className="page-header"><h1>{[...primary, ...secondary].find(item => item.group === GROUPS[group])?.label}</h1></header>}
         {tabs && <TabStrip className="memory-tabs page-tabs" selection={tabView}>{tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tabView === tab.id} onClick={() => go(tab.id)}>{tab.label}</button>)}</TabStrip>}
         <div className="route-content" key={view}>
-        {view === 'artifacts' && <ArtifactsPanel api={window.deskpet.chatWork} locale={locale} navigationBusy={conversationBusy} onOpenSession={selectChat} onContinue={continueArtifact} />}
+        {view === 'artifacts' && <ArtifactsPanel api={window.deskpet.chatWork} locale={locale} navigationBusy={navigationBusy} onOpenSession={selectChat} onContinue={continueArtifact} />}
         {view === 'media' && <MediaLibraryPage api={window.deskpet.media} wechat={window.deskpet.wechat} providers={snapshot.providers} locale={locale} sessionId={activeSessionId} onAttached={() => setView(current => current === 'media' ? 'chat' : current)} createSession={conversationBusy ? undefined : async () => { const session = await window.deskpet.chat.createSession({ title: zh ? '图片对话' : 'Image conversation', kind: 'normal' }); setSelectedChat(session.id); await refresh(); return session.id; }}
           discardSession={async id => { await window.deskpet.chat.removeSession(id); setSelectedChat(''); await refresh(); }} />}
-        {view === 'conversations' && <ConversationManager t={t} locale={locale} busy={conversationBusy} onSelect={selectChat} onAction={conversations.act} />}
+        {view === 'conversations' && <ConversationManager t={t} locale={locale} busy={navigationBusy} running={runs} hidden={researchSessions} onSelect={selectChat} onAction={conversations.act} onTidied={(ids) => { if (ids.includes(activeSessionId)) setSelectedChat(''); void refresh(); }} />}
         {view === 'companion' && <CompanionPage tab={companionTab} setTab={setCompanionTab} snapshot={snapshot} name={name} t={t} refresh={refresh} />}
         {view === 'minecraft' && <MinecraftPage key={minecraftEntry} initialTab={minecraftEntry} locale={locale} t={t} onDedicatedSettings={openDedicatedSettings} />}
         {view === 'focus' && <FocusPage snapshot={snapshot} t={t} refresh={refresh} />}
         {view === 'memory' && <MemoryPage conversationBusy={conversationBusy} onUseQuery={continueMemoryQuery} currentSessionTitle={memorySession?.title ?? ''} items={snapshot.memories} t={t} refresh={refresh} providers={snapshot.providers} activeProviderId={snapshot.app.activeProviderId ?? null} openBatchId={attentionTarget?.kind === 'consolidation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} currentSessionId={memorySession?.id ?? ''} locale={snapshot.app.resolvedLocale} onStartSession={async () => { if (conversationBusy) throw new Error('chat.busy'); const session = await window.deskpet.chat.createSession({ title: snapshot.app.resolvedLocale === 'zh-CN' ? '记忆审阅' : 'Memory review', kind: 'normal' }); setSelectedChat(session.id); await refresh(); }} />}
         {view === 'day' && window.deskpet.personal && <PersonalSources api={window.deskpet.personal} locale={snapshot.app.resolvedLocale} onOpenCare={() => openCompanion('care')} />}
         {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} mac={snapshot.app.platform === 'darwin'} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
-        {view === 'attention' && <>{attentionNavigationBlocked && <p role="alert">{locale === 'zh-CN' ? '请等待当前对话完成后再打开其他会话的结果。' : 'Wait for the current conversation to finish before opening another session.'}</p>}<AttentionCenter api={window.deskpet.attention} locale={locale} onOpen={openAttentionTarget} /></>}
+        {view === 'attention' && <AttentionCenter api={window.deskpet.attention} locale={locale} onOpen={openAttentionTarget} />}
         {view === 'usage' && <UsagePage api={window.deskpet.usage} providers={snapshot.providers} providerApi={window.deskpet.providers} locale={snapshot.app.resolvedLocale} />}
         {view === 'jobs' && <>{window.deskpet.research && <ResearchTasks state={research} api={window.deskpet.research} locale={locale} onAsk={() => selectChat('')} onOpenSession={selectChat} />}
           <details className="settings-more text-jobs" open={attentionTarget?.kind === 'background-job' || undefined}><summary>{zh ? '只写一段文字（不上网）' : 'Text only, no web'}</summary><BackgroundJobs openJobId={attentionTarget?.kind === 'background-job' ? attentionTarget.id : undefined} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></details></>}
@@ -504,12 +524,17 @@ const ChatApprovalCard = ({ approval, disabled, t, decide }: {
   </section>;
 };
 
-const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onContinueArtifact, snapshot, t, refresh, sessionId, selectSession, onBusyChange, name, companionOpen, setCompanionOpen, narrow, manageCompanion, managePermissions, manageMemory, manageMedia, conversationBusy, onConversationAction, focusDelegationId, focusDelegationRevision }: {
+/** The conversation a background task was asked for in, if the owner can still write there. */
+const taskHome = (task: ResearchTaskView | undefined, sessions: ChatSession[]): string | undefined =>
+  sessions.find(session => session.id === task?.origin?.sessionId && !session.deletedAt && !session.archivedAt && !session.wechatTranscript)?.id;
+
+const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onContinueArtifact, snapshot, t, refresh, sessionId, selectSession, onBusyChange, name, companionOpen, setCompanionOpen, narrow, manageCompanion, managePermissions, manageMemory, manageMedia, conversationBusy, navigationBusy, running: busyConversations, onRunEvent, onConversationAction, focusDelegationId, focusDelegationRevision }: {
   researchTasks: ResearchTaskView[]; memoryDraftRequest: { sessionId: string; query: string; revision: number } | null;
   artifactDraftRequest: { reference: ChatArtifactReference; revision: number } | null; onContinueArtifact(reference: ChatArtifactReference): void;
   snapshot: Snapshot; t: Translator; refresh(): Promise<void>; sessionId: string; selectSession(id: string): void; onBusyChange(busy: boolean): void;
   name: string; companionOpen: boolean; setCompanionOpen(open: boolean): void; narrow: boolean; manageCompanion(): void; managePermissions(): void; manageMemory(): void; manageMedia(): void;
-  focusDelegationRevision: number; focusDelegationId?: string | undefined; conversationBusy: boolean; onConversationAction(action: ConversationAction, session: ChatSession): void;
+  focusDelegationRevision: number; focusDelegationId?: string | undefined; conversationBusy: boolean; navigationBusy: boolean;
+  running: ReadonlyMap<string, ChatRun>; onRunEvent(event: ChatEvent): void; onConversationAction(action: ConversationAction, session: ChatSession): void;
 }): JSX.Element => {
   const [delegationDraft, setDelegationDraft] = useState<DelegationDraft | null>(null);
   const [delegationsOpen, setDelegationsOpen] = useState(false);
@@ -596,6 +621,12 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
   const activeRun = useRef<string | null>(null);
   // Plugin workspaces can start an analysis reply before its chat is opened.
   const sessionRuns = useRef(new Map<string, { runId: string; messageId: string }>());
+  // What she has written so far in every reply under way, so coming back to one never shows a gap.
+  const liveText = useRef(new Map<string, string>());
+  const withLiveText = useCallback((items: ChatMessage[]): ChatMessage[] => items.map(item => {
+    const text = item.status === 'streaming' ? liveText.current.get(item.id) ?? '' : '';
+    return text.length > item.content.length ? { ...item, content: text } : item;
+  }), []);
   const sending = useRef(false);
   const messageList = useRef<ComponentRef<'div'> | null>(null);
   const followOutput = useRef(true);
@@ -607,6 +638,10 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
   const effectiveChatProvider = provider && modelSelection?.model ? { ...provider, model: modelSelection.model } : provider;
   const archived = Boolean(selectedConversation?.archivedAt);
   const wechatTranscript = selectedConversation?.wechatTranscript;
+  // The steps of a background task: read here, steered from its card. One without a conversation to go back to stays an ordinary chat.
+  const taskShown = sessionId ? researchTasks.find(task => task.sessionId === sessionId && taskHome(task, snapshot.sessions)) : undefined;
+  // Opening a conversation takes a moment; only a wait that is felt is worth a line of text.
+  const slowLoad = useSlow(sessionId !== '' && loadedSession !== sessionId), slowRestore = useSlow(restoringInteraction && !slowLoad);
   useEffect(() => { onBusyChange(submitting || running !== null || restoringInteraction); }, [submitting, running, restoringInteraction, onBusyChange]);
   useLayoutEffect(() => {
     if (selectedSession.current !== sessionId) {
@@ -673,8 +708,9 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
     activeRun.current = state.runId; setRunning(state.runId); setLiveMessageId(state.messageId);
     sessionRuns.current.set(state.sessionId, { runId: state.runId, messageId: state.messageId });
     setProgress(current => ({ ...current, [state.messageId]: state.progress }));
+    const written = liveText.current.get(state.messageId) ?? '';
     setMessages(items => items.some(item => item.id === state.messageId) ? items : [...items, {
-      id: state.messageId, sessionId: state.sessionId, role: 'assistant', content: '',
+      id: state.messageId, sessionId: state.sessionId, role: 'assistant', content: written,
       createdAt: new Date().toISOString(), status: 'streaming', errorCode: null,
     }]);
   }, []);
@@ -710,7 +746,7 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
     const load = (): void => {
       if (!sessionId) return;
       const currentRead = ++sequence;
-      void window.deskpet.chat.listMessages(sessionId).then((loaded) => {
+      void window.deskpet.chat.listMessages(sessionId).then(withLiveText).then((loaded) => {
         if (!cancelled && currentRead === sequence && selectedSession.current === sessionId) {
           setMessages((current) => wechatTranscript ? loaded : reconcileChatMessages(loaded, current));
           setLoadedSession(sessionId); setHistoryRead(sessionId);
@@ -720,8 +756,12 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
     load();
     const unsubscribe = wechatTranscript ? window.deskpet.chat.onSessionsChanged(load) : undefined;
     return () => { cancelled = true; unsubscribe?.(); };
-  }, [sessionId, wechatTranscript]);
+  }, [sessionId, wechatTranscript, withLiveText]);
   useEffect(() => window.deskpet.chat.onEvent((event) => {
+    onRunEvent(event);
+    if (event.type === 'started') liveText.current.set(event.messageId, '');
+    if (event.type === 'delta' && liveText.current.has(event.messageId)) liveText.current.set(event.messageId, liveText.current.get(event.messageId)! + event.text);
+    if (event.type === 'finished' || event.type === 'failed') liveText.current.delete(event.type === 'finished' ? event.message.id : event.messageId);
     if (event.type === 'unfinished-topic' && selectedSession.current === event.sessionId && document.visibilityState === 'visible'
       && composerForm.current && !composerForm.current.closest('[hidden]')) {
       void window.deskpet.chat.claimUnfinishedTopic?.(event.sessionId, event.greetingId).then(topic => {
@@ -789,14 +829,13 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
       }
       void refresh();
     }
-  }), [refresh, applyInteraction]);
+  }), [refresh, applyInteraction, onRunEvent]);
   const ensureSession = async (content: string): Promise<string> => {
     if (selectedSession.current.length > 0) return selectedSession.current;
     const session = await window.deskpet.chat.createSession({ title: conversationTitle(content), kind: 'normal' });
     // The new chat's unsent draft moves with it when it gets its real id.
-    createdFromDraft.current = session.id;
-    selectedSession.current = session.id;
-    selectSession(session.id);
+    // An owner who has already moved on stays where they are.
+    if (selectedSession.current === '') { createdFromDraft.current = session.id; selectedSession.current = session.id; selectSession(session.id); }
     void refresh();
     return session.id;
   };
@@ -818,7 +857,7 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
       if (selectedSession.current === operation.sessionId) {
         setMessages(items => insertChatFollowup(items, message, state.messageId));
         setDraft(current => current.trim() === content ? '' : current);
-      }
+      } else if (drafts.current.get(operation.sessionId)?.trim() === content) drafts.current.delete(operation.sessionId);
       if (pendingFollowup.current === operation) pendingFollowup.current = null;
     } catch (failure) {
       if (selectedSession.current !== operation.sessionId) return;
@@ -838,11 +877,11 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
     if (interactionRef.current?.approval?.id === approval.id) await restoreInteraction();
   };
   const stop = async (): Promise<void> => {
-    const runId = activeRun.current;
+    const runId = activeRun.current, stopped = selectedSession.current;
     if (!runId || cancellingRun !== null) return;
     setCancellingRun(runId);
     try { await window.deskpet.chat.cancel(runId); }
-    catch { setSendError(true); setCancellingRun(null); }
+    catch { if (selectedSession.current === stopped) { setSendError(true); setCancellingRun(null); } }
   };
   const send = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -855,29 +894,31 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
     setSubmitting(true);
     setSendError(false);
     setDraft('');
-    let submitted = false;
+    let submitted = false, target = selectedSession.current;
     try {
-      const activeSession = await ensureSession(content);
+      const activeSession = target = await ensureSession(content);
       if (parseDelegationCommand(content) !== null) {
         const review = await window.deskpet.delegations.openDraft({ sessionId: activeSession, command: content });
-        setDelegationDraft(review); setDelegationsOpen(true); return;
+        setDelegationDraft(review);
+        if (selectedSession.current === activeSession) setDelegationsOpen(true);
+        return;
       }
       const result = await window.deskpet.chat.send({ sessionId: activeSession, content });
       submitted = true;
       // A fast provider can finish before the IPC send promise resolves.
-      if (!completedRuns.current.has(result.runId)) { activeRun.current = result.runId; setRunning(result.runId); }
+      if (!completedRuns.current.has(result.runId) && selectedSession.current === activeSession) { activeRun.current = result.runId; setRunning(result.runId); }
       const reload = async (): Promise<void> => {
-        const loaded = await window.deskpet.chat.listMessages(activeSession);
+        const loaded = withLiveText(await window.deskpet.chat.listMessages(activeSession));
         // A read that succeeds after a failed first one becomes the baseline; later messages still come in.
         if (selectedSession.current === activeSession) { setMessages((current) => reconcileChatMessages(loaded, current)); setLoadedSession(activeSession); setHistoryRead(activeSession); }
       };
       // The message is already accepted; a failed reload is retried quietly, then offered as a reload, never as a resend.
       await reload().catch(() => new Promise<void>(resolve => window.setTimeout(resolve, 1_000)).then(reload)).catch(() => setReloadFailed(activeSession));
     } catch {
-      if (!submitted) {
+      if (!submitted && selectedSession.current === target) {
         setSendError(true);
         setDraft((current) => current.length === 0 ? content : current);
-      }
+      } else if (!submitted) drafts.current.set(target, content);
     } finally {
       sending.current = false;
       setSubmitting(false);
@@ -886,13 +927,14 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
   const retry = async (messageId: string): Promise<void> => {
     if (archived || conversationBusy || sending.current || activeRun.current !== null || provider === undefined || modelSaving) return;
     sending.current = true; setSubmitting(true); setSendError(false); followOutput.current = true;
+    const retried = selectedSession.current;
     try {
       const result = await window.deskpet.chat.retry(messageId);
+      if (selectedSession.current !== retried) return;
       if (!completedRuns.current.has(result.runId)) { activeRun.current = result.runId; setRunning(result.runId); }
-      const retried = selectedSession.current, loaded = await window.deskpet.chat.listMessages(retried);
-      setMessages((current) => reconcileChatMessages(loaded, current));
-      if (selectedSession.current === retried) { setLoadedSession(retried); setHistoryRead(retried); }
-    } catch { setSendError(true); }
+      const loaded = withLiveText(await window.deskpet.chat.listMessages(retried));
+      if (selectedSession.current === retried) { setMessages((current) => reconcileChatMessages(loaded, current)); setLoadedSession(retried); setHistoryRead(retried); }
+    } catch { if (selectedSession.current === retried) setSendError(true); }
     finally { sending.current = false; setSubmitting(false); }
   };
   const forgetMemory = async (message: ChatMessage, memoryId: string): Promise<void> => {
@@ -937,16 +979,16 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
       <header className="chat-header"><div className="conversation-heading"><span className="eyebrow">{t('ui.chatWith')}</span><h1>{selectedTitle}</h1></div><div className="header-actions">
         <button type="button" className="icon-button" disabled={archived || Boolean(wechatTranscript)} aria-label={snapshot.app.resolvedLocale === 'zh-CN' ? '委派文本任务' : 'Delegate text task'} title={snapshot.app.resolvedLocale === 'zh-CN' ? '委派文本任务' : 'Delegate text task'} onClick={() => void openDelegation()}><TreeStructure size={17} /></button>
         <button type="button" className="icon-button" aria-expanded={delegationsOpen} aria-label={snapshot.app.resolvedLocale === 'zh-CN' ? '委派状态' : 'Delegation status'} title={snapshot.app.resolvedLocale === 'zh-CN' ? '委派状态' : 'Delegation status'} onClick={() => setDelegationsOpen(!delegationsOpen)}><ListChecks size={17} /></button>
-        <div className="session-control"><ClockCounterClockwise size={18} /><select aria-label={t('chat.new')} title={t('ui.recent')} value={sessionId} disabled={conversationBusy} onChange={(event) => selectSession(event.target.value)}><option value="">{t('chat.new')}</option>{snapshot.sessions.filter((session) => !session.deletedAt && (!session.archivedAt || session.id === sessionId)).map((session) => <option key={session.id} value={session.id}>{session.title}</option>)}</select></div>
-        {selectedConversation && <ConversationMenu session={selectedConversation} disabled={conversationBusy} t={t} onAction={onConversationAction} />}
+        <div className="session-control"><ClockCounterClockwise size={18} /><select aria-label={t('chat.new')} title={t('ui.recent')} value={sessionId} disabled={navigationBusy} onChange={(event) => selectSession(event.target.value)}><option value="">{t('chat.new')}</option>{snapshot.sessions.filter((session) => !session.deletedAt && (session.id === sessionId || !researchTasks.some(task => task.sessionId === session.id)) && (!session.archivedAt || session.id === sessionId)).map((session) => <option key={session.id} value={session.id}>{session.title}</option>)}</select></div>
+        {selectedConversation && !taskShown && <ConversationMenu session={selectedConversation} disabled={navigationBusy || submitting || running !== null || busyConversations.has(sessionId)} t={t} onAction={onConversationAction} />}
         <button ref={companionToggle} type="button" className="icon-button" aria-label={t(companionOpen ? 'ui.hideCompanion' : 'ui.showCompanion')} title={t(companionOpen ? 'ui.hideCompanion' : 'ui.showCompanion')} aria-controls="chat-companion" aria-expanded={companionOpen} onClick={() => setCompanionOpen(!companionOpen)}><SidebarSimple size={18} /></button>
-        <button type="button" className="icon-button" disabled={conversationBusy} aria-label={t('ui.newSession')} title={t('ui.newSession')} onClick={() => selectSession('')}><Plus size={18} /></button>
+        <button type="button" className="icon-button" disabled={navigationBusy} aria-label={t('ui.newSession')} title={t('ui.newSession')} onClick={() => selectSession('')}><Plus size={18} /></button>
       </div></header>
       {delegationsOpen && !wechatTranscript && <div className="delegation-chat-panel"><Delegations focusRevision={focusDelegationRevision} focusBatchId={focusDelegationId} key={sessionId} sessionId={sessionId} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} draft={delegationDraft?.sessionId === sessionId ? delegationDraft : null} onDraftChange={setDelegationDraft} /></div>}
       <div className="message-list" ref={messageList} aria-live="polite" onScroll={(event) => {
         const list = event.currentTarget;
         followOutput.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 40;
-      }}><div className="transcript-inner">{messagesState.length === 0 && sessionId && loadedSession !== sessionId ? <p className="chat-loading muted" role="status">{t('chat.loadingHistory')}</p> : messagesState.length === 0 ? wechatTranscript ? <p className="muted">{t('conversation.wechatEmpty')}</p> : !snapshot.providers.some((provider) => provider.enabled) ? <QuickSetup locale={snapshot.app.resolvedLocale} refresh={refresh} /> : <div className="chat-welcome"><CompanionAvatar name={name} large /><h2>{t('ui.emptyTitle')}</h2><p>{t('ui.emptyDetail')}</p>{!draft.trim() && <div className="prompt-list">{['ui.promptHello', 'ui.promptDay', 'ui.promptFocus'].map((key) => <button type="button" key={key} onClick={() => setDraft(t(key))}>{t(key)}<ArrowUp size={14} /></button>)}</div>}</div> : messagesState.map((message) => <article key={message.id} className={`message ${message.role}${arriving.has(message.id) ? ' is-arriving' : ''}`} data-status={message.status} data-followup-to={message.followupToMessageId}
+      }}><div className="transcript-inner">{messagesState.length === 0 && sessionId && loadedSession !== sessionId ? slowLoad && <p className="chat-loading muted" role="status">{t('chat.loadingHistory')}</p> : messagesState.length === 0 ? wechatTranscript ? <p className="muted">{t('conversation.wechatEmpty')}</p> : !snapshot.providers.some((provider) => provider.enabled) ? <QuickSetup locale={snapshot.app.resolvedLocale} refresh={refresh} /> : <div className="chat-welcome"><CompanionAvatar name={name} large /><h2>{t('ui.emptyTitle')}</h2><p>{t('ui.emptyDetail')}</p>{!draft.trim() && <div className="prompt-list">{['ui.promptHello', 'ui.promptDay', 'ui.promptFocus'].map((key) => <button type="button" key={key} onClick={() => setDraft(t(key))}>{t(key)}<ArrowUp size={14} /></button>)}</div>}</div> : messagesState.map((message) => <article key={message.id} className={`message ${message.role}${arriving.has(message.id) ? ' is-arriving' : ''}`} data-status={message.status} data-followup-to={message.followupToMessageId}
           onAnimationEnd={(event) => { if (event.target === event.currentTarget) arrived(message.id); }}>
         {message.role === 'assistant' ? <CompanionAvatar name={name} /> : null}<div className="message-body">{message.role !== 'user' ? <small className="speaker-name">{message.role === 'assistant' ? name : message.role}</small> : null}{wechatTranscript ? <>{message.role === 'user' && <small className="speaker-name">{message.wechatSender ?? t(wechatTranscript === 'private' ? 'conversation.wechatPrivate' : wechatTranscript === 'friend' ? 'conversation.wechatFriend' : 'conversation.wechatGroup')}</small>}<p className="wechat-message-text">{message.content}</p></> : message.role === 'assistant' ? <ChatReply message={message} progress={progressByMessage[message.id]} animate={message.id === liveMessageId} t={t} onReveal={followLatest} /> : <>{message.followupToMessageId && <small className="chat-followup-label">{t('chat.interaction.followup')}</small>}<p>{message.content}</p></>}<ChatImages attachments={message.attachments} />{interaction?.approval?.messageId === message.id && <ChatApprovalCard key={interaction.approval.id} approval={interaction.approval} disabled={cancellingRun !== null || running !== interaction.runId} t={t} decide={decideApproval} />}
         {message.timerReceipts?.map(receipt => <div className="timer-receipt" role="status" key={receipt.timerId}>
@@ -980,11 +1022,12 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
         {sendError && <p className="inline-error" role="alert">{t('common.error')}</p>}
         {reloadFailed === sessionId && <p className="inline-error" role="status">{snapshot.app.resolvedLocale === 'zh-CN' ? '消息已发出，但对话记录暂时没加载出来。' : 'Your message was sent, but the conversation did not reload.'} <button type="button" className="secondary" onClick={() => void window.deskpet.chat.listMessages(sessionId).then(loaded => { if (selectedSession.current === sessionId) setMessages(current => reconcileChatMessages(loaded, current)); setReloadFailed(null); }).catch(() => undefined)}>{snapshot.app.resolvedLocale === 'zh-CN' ? '重新加载对话' : 'Reload conversation'}</button></p>}
         {followupError && <p className="inline-error" role="alert">{t(followupError)}</p>}
-        {restoringInteraction && <p className="chat-interaction-note" role="status">{t('chat.interaction.restoring')}</p>}
+        {slowRestore && <p className="chat-interaction-note" role="status">{t('chat.interaction.restoring')}</p>}
         {interactionLoadFailed && <div className="inline-error" role="alert">{t('chat.interaction.restoreFailed')} <button type="button" className="secondary" onClick={() => void restoreInteraction()}>{t('common.retry')}</button></div>}
         {interaction && interaction.queuedFollowups > 0 && <p className="chat-interaction-note" role="status">{t('chat.interaction.followupWaiting')} ({interaction.queuedFollowups})</p>}
-        {interaction && (!interaction.canFollowup || !interaction.acceptingFollowups) && <p className="chat-interaction-note">{t('chat.interaction.followupPaused')}</p>}
-        {wechatTranscript ? <p className="chat-interaction-note">{t('conversation.wechatReadOnly')}</p> : <>
+        {interaction && !taskShown && (!interaction.canFollowup || !interaction.acceptingFollowups) && <p className="chat-interaction-note">{t('chat.interaction.followupPaused')}</p>}
+        {taskShown && window.deskpet.research ? <ResearchCard task={taskShown} api={window.deskpet.research} locale={snapshot.app.resolvedLocale} onOpenOrigin={selectSession} />
+        : wechatTranscript ? <p className="chat-interaction-note">{t('conversation.wechatReadOnly')}</p> : <>
         <form ref={composerForm} className="composer" onSubmit={(event) => void send(event)}>
           <textarea disabled={archived} aria-label={t('chat.placeholder')} aria-describedby="chat-composer-hint"
             placeholder={t(running === null ? 'chat.placeholder' : 'chat.interaction.followup')}

@@ -120,8 +120,8 @@ test('she works on a site in her own window, and the owner makes the last click'
     await expect(approval.first()).toContainText('booking.example.com');
     expect(await app.evaluate(() => (globalThis as { siteCalls?: string[] }).siteCalls)).toEqual([]);
     await expect(approval).toContainText('允许这个网站'); await expect(approval.locator('pre')).toHaveCount(0);
-    // The recents list is an invisible control over an icon; while she works it must stay invisible.
-    await expect(page.locator('.session-control select')).toBeDisabled(); await expect(page.locator('.session-control select')).toHaveCSS('opacity', '0');
+    // The recents list is an invisible control over an icon; it stays usable while she works, and stays invisible.
+    await expect(page.locator('.session-control select')).toBeEnabled(); await expect(page.locator('.session-control select')).toHaveCSS('opacity', '0');
     await page.screenshot({ path: info.outputPath('browser-approval.png'), animations: 'disabled' });
     await page.locator('.chat-approval').getByRole('button').first().click();
     await expect(said(page, '都填好了，“提交预约”留给你点。')).toBeVisible({ timeout: 60_000 });

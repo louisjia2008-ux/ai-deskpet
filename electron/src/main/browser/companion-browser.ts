@@ -18,7 +18,7 @@ const LOAD_LIMIT_MS = 20_000;
 const PAGE_LIMIT_MS = 8_000;
 
 export interface PageView { url: string; title: string; text: string; more?: { nextOffset: number; textLength: number }; elements: PageElement[]; elementsNotListed?: number }
-export type BrowserOutcome = PageView | { ok: false; reason: 'owner-step' | 'owner-using' | 'closed' | 'missing' | 'covered' | 'disabled' | 'not-text' | 'no-option' | 'load-failed' | 'silent'; step?: OwnerStep; name?: string };
+export type BrowserOutcome = PageView | { ok: false; reason: 'owner-step' | 'owner-using' | 'in-use' | 'closed' | 'missing' | 'covered' | 'disabled' | 'not-text' | 'no-option' | 'load-failed' | 'silent'; step?: OwnerStep; name?: string };
 
 export interface CompanionBrowserOptions { title(host: string): string; resolver?: HostResolver }
 
@@ -48,6 +48,12 @@ export class CompanionBrowser {
 
   /** The owner closed the window during this turn, so nothing will open again in it and there is nothing to ask. */
   stopped(runId: string): boolean { return this.#closedDuring === runId; }
+
+  /** The turn is over, so another conversation may use the window. */
+  finished(runId: string): void { if (this.#run === runId) this.#run = null; }
+
+  /** There is one window. While one conversation's turn uses it, another must not turn the page under it. */
+  #taken(runId: string): boolean { return this.#window !== null && this.#run !== null && this.#run !== runId; }
 
   #session(): Session {
     if (this.#prepared) return this.#prepared;
@@ -140,7 +146,8 @@ export class CompanionBrowser {
   }
 
   /** The window for this turn, or why she should leave it alone. */
-  #ready(runId: string): BrowserWindow | { ok: false; reason: 'closed' | 'owner-using' } {
+  #ready(runId: string): BrowserWindow | { ok: false; reason: 'closed' | 'owner-using' | 'in-use' } {
+    if (this.#taken(runId)) return { ok: false, reason: 'in-use' };
     this.#begin(runId);
     if (!this.#window) return { ok: false, reason: 'closed' };
     if (Date.now() - this.#ownerAt < OWNER_PAUSE_MS) return { ok: false, reason: 'owner-using' };
@@ -161,6 +168,7 @@ export class CompanionBrowser {
   }
 
   async goTo(runId: string, address: string, signal: AbortSignal): Promise<BrowserOutcome> {
+    if (this.#taken(runId)) return { ok: false, reason: 'in-use' };
     this.#begin(runId);
     // Closing the window is how the owner says stop.
     if (this.stopped(runId)) return { ok: false, reason: 'closed' };
@@ -260,6 +268,7 @@ export class CompanionBrowser {
 
   /** Brings the window forward for a step only the owner can do, such as signing in. */
   handOver(runId: string): boolean {
+    if (this.#taken(runId)) return false;
     this.#begin(runId);
     if (!this.#window) return false;
     this.#window.show(); this.#window.focus();

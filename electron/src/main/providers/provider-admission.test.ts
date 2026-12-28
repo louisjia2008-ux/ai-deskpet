@@ -96,6 +96,15 @@ describe('provider resource admission at dispatch', () => {
     f.finishes.get(f.alias.id)!.resolve(); await queued;
   });
 
+  it('answers several conversations of one cloud service side by side, and the fourth waits its turn', async () => {
+    const f = await fixture(), remote = await f.service.captureBinding(f.remote.id), states: string[] = [];
+    const runs = [1, 2, 3, 4].map(index => f.run(remote.adapter, remote.model, { onAdmissionState: state => states.push(`${index}:${state}`) }));
+    await expect.poll(() => f.sent.length).toBe(3);
+    expect(states).toEqual(['1:running', '2:running', '3:running', '4:queued']);
+    f.finishes.get(f.remote.id)!.resolve(); await Promise.all(runs);
+    expect(states.at(-1)).toBe('4:running'); expect(f.sent).toHaveLength(4);
+  });
+
   it.each(['endpoint', 'disabled', 'credential-reference'] as const)('revalidates a queued binding after %s changes', async mutation => {
     const f = await fixture();
     const first = await f.service.captureBinding(f.first.id);

@@ -22,7 +22,7 @@ it('flushes the whole response at provider completion without waiting for presen
 
 it.each([
   [{ phase: 'preparing' }, 'Preparing the request…'],
-  [{ phase: 'queued' }, 'Waiting for the current inference service…'],
+  [{ phase: 'queued' }, 'The model is busy with something else. Next in line…'],
   [{ phase: 'awaiting-approval' }, 'Waiting for your approval…'],
   [{ phase: 'recovering', toolId: 'web.search' }, 'Correcting the tool request…'],
 ] as Array<[ChatProgress, string]>)('shows the actual %j stage', (progress, text) => {

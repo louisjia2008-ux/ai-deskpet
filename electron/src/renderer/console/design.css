@@ -136,7 +136,7 @@
 .app-shell .chat-tool-button:hover:not(:disabled) { color: var(--strong); background: var(--tinted); }
 .app-shell .transcript-inner { gap: 20px; padding: 24px 28px 28px; }
 /* A short history read shows nothing; only a slow one says it is loading, so no welcome screen flashes in between. */
-.app-shell .chat-loading { margin: auto; animation: motion-fade-in var(--motion-enter) var(--motion-ease-out) 300ms backwards; }
+.app-shell .chat-loading { margin: auto; animation: motion-fade-in var(--motion-enter) var(--motion-ease-out) backwards; }
 /* Only a message that really just arrived comes in, from just below, where the conversation grows. */
 .app-shell .message.is-arriving { animation: motion-enter var(--motion-enter) var(--motion-ease-out) backwards; }
 .app-shell .message .companion-avatar { width: 34px; height: 34px; flex-basis: 34px; box-shadow: var(--shadow-sm); border-color: transparent; }

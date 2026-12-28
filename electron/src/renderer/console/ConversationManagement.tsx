@@ -51,6 +51,12 @@ export const useConversationActions = (t: Translator, onChanged: (session: ChatS
   };
   const shown = usePresence(request);
   const feedbackKey = (request === null ? error : null) ?? notice;
+  // Good news goes away by itself, so it never sits on top of a button. A problem stays until it is read.
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = setTimeout(() => setNotice(null), 4_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const feedback = usePresence(feedbackKey);
   const isError = feedback.value === 'conversation.busy' || feedback.value === 'conversation.failed';
   return {
@@ -130,8 +136,8 @@ export const ConversationMenu = ({ session, disabled, t, onAction }: {
   </div>;
 };
 
-export const ConversationManager = ({ t, locale, busy, onSelect, onAction }: {
-  t: Translator; locale: ResolvedLocale; busy: boolean; onSelect(id: string): void; onAction(action: ConversationAction, session: ChatSession): void;
+export const ConversationManager = ({ t, locale, busy, running = new Map(), hidden = new Set(), onSelect, onAction, onTidied }: {
+  t: Translator; locale: ResolvedLocale; busy: boolean; running?: ReadonlyMap<string, unknown>; hidden?: ReadonlySet<string>; onSelect(id: string): void; onAction(action: ConversationAction, session: ChatSession): void; onTidied?(ids: readonly string[]): void;
 }): JSX.Element => {
   const [scope, setScope] = useState<NonNullable<ChatSessionListOptions['scope']>>('active');
   const [query, setQuery] = useState('');
@@ -152,20 +158,52 @@ export const ConversationManager = ({ t, locale, busy, onSelect, onAction }: {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [scope, query, key]);
   const loading = result?.key !== key;
-  const items = result?.scope === scope ? result.items : [];
+  const items = (result?.scope === scope ? result.items : []).filter((session) => !hidden.has(session.id));
+  const zh = locale === 'zh-CN';
+  // Tidying several at once. What she is still working on stays out of it.
+  const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
+  const [tidying, setTidying] = useState(false);
+  const [leftOver, setLeftOver] = useState(0);
+  useEffect(() => { setChosen(null); setLeftOver(0); }, [scope]);
+  const tidyable = items.filter((session) => !running.has(session.id)), picked = tidyable.filter((session) => chosen?.has(session.id));
+  const tidy = async (action: 'archive' | 'unarchive' | 'delete' | 'restore'): Promise<void> => {
+    if (tidying || picked.length === 0) return;
+    setTidying(true); setLeftOver(0);
+    const failed = new Set<string>();
+    for (const session of picked) {
+      try {
+        if (action === 'delete') await window.deskpet.chat.removeSession(session.id);
+        else if (action === 'restore') await window.deskpet.chat.restoreSession(session.id);
+        else await window.deskpet.chat.setArchived(session.id, action === 'archive');
+      } catch { failed.add(session.id); }
+    }
+    setTidying(false); setLeftOver(failed.size); setChosen(failed.size > 0 ? failed : null); reload();
+    onTidied?.(action === 'archive' || action === 'delete' ? picked.filter((session) => !failed.has(session.id)).map((session) => session.id) : []);
+  };
   return <section className="conversation-manager">
     <header className="page-header"><span>{t('nav.chat')}</span><h1>{t('conversation.manage')}</h1><p>{t('conversation.detail')}</p></header>
     <div className="conversation-search"><MagnifyingGlass size={18} /><input type="search" aria-label={t('conversation.search')} placeholder={t('conversation.search')} value={query} maxLength={240} onChange={(event) => setQuery(event.target.value)} /></div>
     <TabStrip className="conversation-tabs" selection={scope} label={t('conversation.scope')}>{(['active', 'archived', 'deleted'] as const).map((value) => <button type="button" role="tab" aria-selected={scope === value} aria-controls="conversation-list" key={value} onClick={() => setScope(value)}>{t(`conversation.${value}`)}</button>)}</TabStrip>
     {scope !== 'active' && <p className="conversation-scope-note">{t(scope === 'archived' ? 'conversation.archivedDetail' : 'conversation.deletedDetail')}</p>}
-    {busy && <p className="muted">{t('conversation.busy')}</p>}
+    <div className="conversation-tidy" role="group" aria-label={zh ? '整理' : 'Tidy up'}>
+      {chosen === null ? <button type="button" className="secondary" disabled={busy || tidyable.length === 0} onClick={() => setChosen(new Set())}>{zh ? '批量整理' : 'Select several'}</button> : <>
+        <button type="button" className="text-button" disabled={tidying} onClick={() => setChosen(picked.length === tidyable.length ? new Set() : new Set(tidyable.map((session) => session.id)))}>{picked.length === tidyable.length ? (zh ? '全不选' : 'Select none') : zh ? '全选' : 'Select all'}</button>
+        <span role="status">{zh ? `已选 ${picked.length} 个` : `${picked.length} selected`}</span>
+        {scope === 'deleted' ? <button type="button" className="secondary" disabled={tidying || picked.length === 0} onClick={() => void tidy('restore')}>{t('conversation.restore')}</button> : <>
+          <button type="button" className="secondary" disabled={tidying || picked.length === 0} onClick={() => void tidy(scope === 'archived' ? 'unarchive' : 'archive')}>{t(scope === 'archived' ? 'conversation.unarchive' : 'conversation.archive')}</button>
+          <button type="button" className="secondary danger-text" disabled={tidying || picked.length === 0} onClick={() => void tidy('delete')}>{zh ? '移到已删除' : 'Move to deleted'}</button></>}
+        <button type="button" className="text-button" disabled={tidying} onClick={() => setChosen(null)}>{zh ? '完成' : 'Done'}</button></>}
+      {leftOver > 0 && <p role="alert">{zh ? `有 ${leftOver} 个没整理成，再试一次。` : `${leftOver} could not be changed. Try again.`}</p>}
+    </div>
     <div id="conversation-list" role="tabpanel" aria-label={t(`conversation.${scope}`)} aria-busy={loading && !error}>
       {error ? <p role="alert">{t('conversation.loadFailed')} <button type="button" onClick={reload}>{t('common.retry')}</button></p> : items.length === 0 ? loading ? <p role="status">{t('common.loading')}</p> : <div className="empty-state">{t(query.trim() ? 'conversation.noMatches' : 'conversation.empty')}</div> : <ul className="conversation-list" inert={loading}>{items.map((session) => <li key={session.id} className="conversation-row" aria-label={session.title}>
+        {chosen !== null && <input type="checkbox" aria-label={`${zh ? '选择' : 'Select'}: ${session.title}`} disabled={tidying || running.has(session.id)} checked={chosen.has(session.id) && !running.has(session.id)}
+          onChange={() => setChosen((current) => { const next = new Set(current); if (!next.delete(session.id)) next.add(session.id); return next; })} />}
         <div className="conversation-row-main">{session.deletedAt ? <strong>{session.title}</strong> : <button type="button" className="conversation-open" disabled={busy} onClick={() => onSelect(session.id)}>{session.pinnedAt && <PushPin size={14} weight="fill" aria-label={t('conversation.pinned')} />}<span>{session.title}</span></button>}
           <time dateTime={session.deletedAt ?? session.archivedAt ?? session.updatedAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(session.deletedAt ?? session.archivedAt ?? session.updatedAt))}</time>
         </div>
         {session.deletedAt && <button type="button" className="secondary" disabled={busy} onClick={() => onAction('restore', session)}>{t('conversation.restore')}</button>}
-        <ConversationMenu session={session} disabled={busy} t={t} onAction={onAction} />
+        {chosen === null && <ConversationMenu session={session} disabled={busy || running.has(session.id)} t={t} onAction={onAction} />}
       </li>)}</ul>}
     </div>
   </section>;

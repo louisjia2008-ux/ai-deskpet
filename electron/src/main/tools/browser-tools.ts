@@ -13,6 +13,7 @@ export const browserHost = (input: unknown): string | null => {
 const HINTS: Record<Exclude<BrowserOutcome, { url: string }>['reason'], string> = {
   'owner-step': 'Not clicked or typed. This step belongs to the owner: paying, sending, submitting, agreeing, signing in, deleting and passwords always do. It is outlined in the browser window, which is now in front. Tell the owner in one sentence what is ready and which button is theirs, then end your turn. Do not look for another way to do it.',
   'owner-using': 'The owner is using the browser window right now. Leave it alone, say you will continue when they are done, and end your turn.',
+  'in-use': 'Your browser is busy with another conversation of the owner right now. Leave it alone, say you will do this once that is finished, and end your turn.',
   closed: 'The browser window is closed. If the owner closed it, they want you to stop: do not open it again unless they ask.',
   missing: 'That element is gone. Look at the page again and use a new ref.',
   covered: 'Something covers that element or it cannot take focus. Look at the page again; a notice may need closing first.',

@@ -53,4 +53,21 @@ describe('inference admission resource pools', () => {
     expect(states).toEqual(['queued']);
     (await admission.acquire('foreground'))();
   });
+
+  it('runs several at once where the resource allows it, and keeps the last slot from background work', async () => {
+    const admission = new InferenceAdmission(), states: string[] = [];
+    const ask = (name: string, priority: 'foreground' | 'background') => admission.acquire(priority, undefined, { resourceKey: 'cloud', capacity: 3, onAdmissionState: state => states.push(`${name}:${state}`) });
+    const first = await ask('b1', 'background'), second = await ask('b2', 'background');
+    const third = ask('b3', 'background');
+    const chat = await ask('c1', 'foreground');
+    const waiting = ask('c2', 'foreground');
+    expect(states).toEqual(['b1:running', 'b2:running', 'b3:queued', 'c1:running', 'c2:queued']);
+    chat(); const next = await waiting;
+    expect(states.at(-1)).toBe('c2:running');
+    // The free slot is the owner's: the third background request waits for another background one to end.
+    next(); await Promise.resolve(); expect(states).not.toContain('b3:running');
+    first(); (await third)(); second();
+    expect(states.at(-1)).toBe('b3:running');
+    (await ask('c3', 'foreground'))();
+  });
 });
