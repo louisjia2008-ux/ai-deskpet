@@ -255,6 +255,14 @@ const api: DeskPetApi = {
     search: input => invoke('memory-recall:search', input),
     cancel: input => invoke('memory-recall:cancel', input),
   },
+  browser: { clear: () => invoke('browser:clear', {}) },
+  ...(process.platform === 'darwin' ? { personal: {
+    status: () => invoke('personal:status', {}),
+    connect: source => invoke('personal:connect', { source }), disconnect: source => invoke('personal:disconnect', { source }),
+    openSystemSettings: source => invoke('personal:open-settings', { source }),
+    undoEvent: (messageId, eventId) => invoke('personal:undo-event', { messageId, eventId }),
+    onChanged: listener => on('personal:changed', listener),
+  } } : {}),
   research: {
     list: () => invoke('research:list', {}),
     pause: id => invoke('research:pause', {id}),

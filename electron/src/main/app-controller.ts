@@ -1,3 +1,4 @@
+import type { CalendarReceipt } from '../shared/personal-sources';
 import { registerResearchArtifactTools } from './tools/research-artifact-tools';
 import { BACKGROUND_TASK_TOOL, registerBackgroundTaskTool } from './tools/background-task-tools';
 import { operationUuid } from './domain/operation-uuid';
@@ -5,6 +6,12 @@ import { MinecraftWorldService } from './minecraft/world-service';
 import { captureMinecraftMap, minecraftMapReady } from './minecraft/world-map-snapshot';
 import { readMinecraftDiaryEvents, readMinecraftWorldState } from './minecraft/world-events';
 import { macSystemTimers } from './macos-timer';
+import { macCalendar } from './personal/mac-calendar';
+import { MacMail } from './personal/mac-mail';
+import { PersonalSources } from './personal/personal-sources';
+import { CompanionBrowser } from './browser/companion-browser';
+import { BROWSER_OPEN_TOOL, browserHost, isBrowserTool, registerBrowserTools } from './tools/browser-tools';
+import { CALENDAR_ADD_TOOL, MAIL_TOOL_IDS, PERSONAL_TOOL_IDS, registerPersonalTools } from './tools/personal-tools';
 import { LocalMemoryRecall } from './domain/memory-semantic-recall';
 import { MemoryRecallService } from './domain/memory-recall-service';
 import { ResearchTaskService } from './domain/research-task-service';
@@ -188,6 +195,7 @@ import { importPersonaSeed } from './domain/persona-import';
 import { VoiceService } from './voice/voice-service';
 import { SpeechInputService } from './voice/speech-input-service';
 import { birthdayPrompt, characterPrompt, localDay, momentPrompt } from '../shared/character';
+import { proactiveMode } from '../shared/automation';
 import { assertProactiveContext, proactiveContext } from './domain/proactive-context';
 import { CareMoments, contextualCareMoment } from './domain/care-moments';
 import { claimUnfinishedTopic, isConversationOpening, noteUnfinishedTopic } from './domain/unfinished-topic';
@@ -275,7 +283,7 @@ const localNotesBinding = ({ provider, model, inspection }: CapturedProviderBind
 
 const LOCAL_READ_TOOL_IDS: readonly string[] = ['workspace.read', 'workspace.list', 'workspace.search', 'system.summary', 'shell.run', 'minecraft.connect', 'minecraft.start', 'minecraft.status', 'minecraft.cancel', 'minecraft.disconnect'];
 // The sandbox shell can reach the internet, so it is held to the same privacy rules as web tools.
-const externalResearchTool = (id: string) => id === BACKGROUND_TASK_TOOL || id.startsWith('web.') || id.startsWith('mcp.') || id === VM_SHELL_TOOL;
+const externalResearchTool = (id: string) => id === BACKGROUND_TASK_TOOL || isBrowserTool(id) || id.startsWith('web.') || id.startsWith('mcp.') || id === VM_SHELL_TOOL;
 const RESEARCH_CAPABILITIES = new Set(['web.search','web.read','workspace.read','workspace.write','task.records','math.calculate','time.read']);
 const RESEARCH_TOOL_IDS = new Set(['web.search','web.read','math.calculate','time.current','task.update','workspace.write','research.read']);
 const STEP_LIMIT_PROMPT = 'The host has stopped tool use at a task limit (step budget, repeated failures, or web allowance) and no tools are available. Do not plan further actions. In the user\'s language, report what was completed with any file paths and source URLs, what was not completed, and the next step. Never present unfinished work as done.';
@@ -339,6 +347,8 @@ export class AppController {
   readonly #extensions: DesktopExtensions;
   readonly #recommendedExtensions: RecommendedExtensions;
   readonly #playwrightMcp: PlaywrightMcpService;
+  readonly #personal: PersonalSources;
+  readonly #browser: CompanionBrowser;
   readonly #mcpBridgeVault: SafeStorageVault;
   #preparingPlaywright:Promise<void>|null = null;
   readonly #webPlugins: LocalWebPlugins;
@@ -658,6 +668,8 @@ export class AppController {
     });
     this.#chatInteractions = new ChatInteractionService(this.#chat, this.#permissions, [...PERMISSION_DESCRIPTORS,
       { capabilityId: 'mcp.publicRead', titleCode: 'permission.mcpPublicRead', detailCode: 'permission.mcpPublicRead.detail', risk: 'medium' },
+      { capabilityId: 'browser.use', titleCode: 'permission.browser', detailCode: 'permission.browser.detail', risk: 'medium' },
+      { capabilityId: 'calendar.write', titleCode: 'permission.calendarAdd', detailCode: 'permission.calendarAdd.detail', risk: 'medium' },
       { capabilityId: 'mcp.connector', titleCode: 'permission.mcpConnector', detailCode: 'permission.mcpConnector.detail', risk: 'high' }],
       (event) => { this.windows.send('console', 'chat:event', event); this.#talk?.observe(event); this.#announceMinecraftApproval(event); });
     this.#utility = new ProviderUtilityClient();
@@ -828,7 +840,8 @@ export class AppController {
       proactiveContext: job => {
         const state = this.#repository.snapshot();
         return assertProactiveContext(job.material, { state, policy: state.proactivePolicy, journal: this.#journal,
-          identity: this.#proactiveIdentity(), suppressed: id => this.#repository.isMemoryRecallSuppressed(id) });
+          identity: this.#proactiveIdentity(), suppressed: id => this.#repository.isMemoryRecallSuppressed(id),
+          agendaAllowed: this.#personal.connected('calendar') || this.#personal.connected('mail') });
       },
       suppressMessage: (id) => this.#chat.suppressMessage(id),
       checkInTitle: () => this.#resolvedLocale() === 'zh-CN' ? '主动问候' : 'Event check-ins',
@@ -898,14 +911,28 @@ export class AppController {
           busy: this.#closing || this.#profileMaintenance || this.#speechInputToken !== null || this.#chatStarts.size > 0 || this.#chatRuns.size > 0 || this.#imports.active || this.#rea.active,
           visible: this.#journal.preferences().destination !== 'desktop' || (this.windows.overlayWindow()?.isVisible() ?? false) || (this.windows.consoleWindow()?.isVisible() ?? false),
           fullscreen: this.#screenBusy, lastInteractionAt: this.#characterSheet.state().lastOwnerTurnAt ?? '1970-01-01T00:00:00.000Z', permission };
-      }, changed: () => this.#automaticTasks.changed(), character: () => this.#proactiveIdentity(), context: policy => {
+      }, changed: () => this.#automaticTasks.changed(), character: () => this.#proactiveIdentity(), context: (policy, eventId) => {
         const state = this.#repository.snapshot();
-        return { ...proactiveContext({ state, policy, journal: this.#journal, identity: this.#proactiveIdentity(), now: Date.now(),
+        const agenda = /^care:.*:(?:morning|deadline)$/u.test(eventId) ? this.#personal.agenda() : null;
+        return { ...(agenda ? { agenda } : {}), ...proactiveContext({ state, policy, journal: this.#journal, identity: this.#proactiveIdentity(), now: Date.now(),
           suppressed: id => this.#repository.isMemoryRecallSuppressed(id) }), mood: this.#characterSheet.state().mood };
       },
     });
     this.#rea = new ReaService(this.#dataRoot, join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'rea-runtime-config.json'), {
       assertSession: (id) => this.#assertReaSession(id), lease: () => this.#permissions.consume('rea.analyze'),
+    });
+    const mac = process.platform === 'darwin';
+    this.#browser = new CompanionBrowser({ title: host => {
+      const name = this.#persona.get().name || 'DeskPet';
+      return (this.#resolvedLocale() === 'zh-CN' ? `${name}的浏览器` : `${name}’s browser`) + (host ? ` — ${host}` : '');
+    } });
+    this.#personal = new PersonalSources({
+      calendar: mac ? macCalendar(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'migration', 'bin')) : null,
+      mail: mac ? new MacMail() : null,
+      settings: { get: () => this.#settings.get().personalSources, set: async personalSources => { await this.#settings.update({ personalSources }); } },
+      morning: () => proactiveMode(this.#proactive.getPolicy()) !== 'auto' ? 'off' : this.#journal.preferences().destination === 'desktop' ? 'desktop' : 'wechat',
+      timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+      changed: () => this.windows.send('console', 'personal:changed', undefined),
     });
     this.#mcpBridgeVault = new SafeStorageVault(join(this.#dataRoot,'stdio-bridge-vault'),safeStorage);
     this.#playwrightMcp = new PlaywrightMcpService({runtimeRoot:join(app.isPackaged?process.resourcesPath:app.getAppPath(),'playwright-mcp-runtime'),profileRoot:join(this.#dataRoot,'playwright-mcp')});
@@ -1160,6 +1187,8 @@ export class AppController {
       read: (path, destination, signal) => this.#knowledge.readNoteForTool(path, destination, signal),
       save: (input, origin, destination, signal, assertAuthorized) => this.#knowledge.saveNote(input, origin, destination, signal, assertAuthorized),
     });
+    registerPersonalTools(this.#tools, this.#personal);
+    registerBrowserTools(this.#tools, this.#browser);
     registerChatMcpTools(this.#tools, { extensions: this.#extensions, servers: () => this.#repository.snapshot().desktopExtensions.servers });
     registerMinecraftCompanionTools(this.#tools, {
       service: {
@@ -1497,6 +1526,7 @@ export class AppController {
       this.#screenBusy = await foregroundCoversDisplay(screen.getAllDisplays().map(display => display.bounds));
       if (this.#proactiveError === 'proactive.screenUnknown' || this.#proactiveError === 'proactive.schedulerFailed') this.#proactiveError = null;
     } catch { this.#screenBusy = true; this.#proactiveError = 'proactive.screenUnknown'; this.#proactiveFailureAt = new Date().toISOString(); }
+    if (!this.#suspended && !this.#screenLocked && this.#personal.stale(10 * 60_000)) await this.#personal.refresh().catch(() => undefined);
     const { timezone } = this.#proactive.getPolicy(), now = Date.now(), day = proactiveDayKey(now, timezone);
     const input = { now, day, idleSeconds: powerMonitor.getSystemIdleTime(), locked: this.#screenLocked || this.#sessionInactive || this.#suspended, minuteOfDay: proactiveMinuteOfDay(now, timezone) };
     const state = this.#repository.snapshot(), policy = this.#proactive.getPolicy();
@@ -1504,7 +1534,8 @@ export class AppController {
       suppressed: id => this.#repository.isMemoryRecallSuppressed(id) });
     const notes = context.diary;
     const moment = this.#careMoments.next(input) ?? contextualCareMoment({ now, minuteOfDay: input.minuteOfDay,
-      lastOwnerTurnAt: this.#characterSheet.state().lastOwnerTurnAt, ...(notes[0] ? { diary: notes[0] } : {}), ...(context.reminder ? { reminder: context.reminder } : {}) });
+      lastOwnerTurnAt: this.#characterSheet.state().lastOwnerTurnAt, ...(notes[0] ? { diary: notes[0] } : {}), ...(context.reminder ? { reminder: context.reminder } : {}),
+      ...(this.#personal.deadlineSoon() && !state.proactiveEvents.some(event => event.id === `care:${day}:deadline`) ? { deadline: true } : {}) });
     if (moment === null || !this.#proactive.wouldAdmitNow('explicit-check-in')) return;
     const id = `care:${day}:${moment.key}`;
     if (!this.#repository.snapshot().proactiveEvents.some(event => event.id === id)) {
@@ -2975,6 +3006,26 @@ export class AppController {
     const artifacts = this.#artifacts;
     this.#ipc.register('memory-recall:search', consoleOnly, input => this.#memoryRecallService.search(input));
     this.#ipc.register('memory-recall:cancel', consoleOnly, input => this.#memoryRecallService.cancel(input));
+    this.#ipc.register('personal:status', consoleOnly, () => {
+      if (this.#personal.stale(60_000)) void this.#personal.refresh().catch(() => undefined);
+      return this.#personal.status();
+    });
+    this.#ipc.register('browser:clear', consoleOnly, () => this.#browser.clear());
+    this.#ipc.register('personal:connect', consoleOnly, ({ source }) => this.#personal.connect(source));
+    this.#ipc.register('personal:disconnect', consoleOnly, ({ source }) => this.#personal.disconnect(source));
+    this.#ipc.register('personal:open-settings', consoleOnly, async ({ source }) => {
+      if (process.platform === 'darwin') await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${source === 'calendar' ? 'Privacy_Calendars' : 'Privacy_Automation'}`);
+    });
+    this.#ipc.register('personal:undo-event', consoleOnly, async ({ messageId, eventId }) => {
+      const receipt = this.#chat.calendarReceipt(messageId, eventId);
+      if (!receipt || receipt.undone) return 'missing';
+      const result = await this.#personal.removeEvent({ id: receipt.eventId, title: receipt.title, start: receipt.start });
+      if (result === 'removed') {
+        const undone = await this.#chat.calendarReceiptUndone(messageId, eventId);
+        if (undone) this.windows.send('console', 'chat:event', { type: 'calendar-changed', runId: messageId, messageId, receipt: undone } satisfies ChatEvent);
+      }
+      return result;
+    });
     this.#ipc.register('research:list', consoleOnly, async () => (await this.#research.list()).map(task => this.#researchView(task)));
     this.#ipc.register('research:pause', consoleOnly, ({id}) => this.#research.pause(id));
     this.#ipc.register('research:resume', consoleOnly, input => this.#research.resume(input));
@@ -4949,6 +5000,9 @@ export class AppController {
     }
     // Only what the owner has just typed or said here can start background work.
     const backgroundAllowed = careOwner === 'desktop' && !analysisSession && !this.#minecraftGameRun;
+    // The calendar and mail answer only the owner at this computer. Asking again for a reply counts as asking.
+    const personalAllowed = backgroundAllowed || (retryMessageId !== undefined && channel.origin === 'desktop' && interactive && !scheduled && !research
+      && !illustrative && !managedMinecraft && !workerIdentity && !analysisSession && !this.#minecraftGameRun);
     this.#workContexts.set(runId, {sessionId,providerId,model,modelSelection: requestedModel ?? null,destination:'unknown',channel, ...(careOwner ? { careOwner } : {})});
     if (this.#closing) throw new Error('chat.interrupted');
     const displayContent = research ? research.task.input.goal + (research.task.input.material ? '\n\n' + research.task.input.material : '') : content;
@@ -5396,6 +5450,7 @@ export class AppController {
         if (managedMinecraft || bodyChat) requestTools = requestTools?.filter(tool => minecraftToolAllowed(tool.name));
         if (!todoAllowed) requestTools = requestTools?.filter(tool => tool.name !== 'todo.create');
         if (!backgroundAllowed) requestTools = requestTools?.filter(tool => tool.name !== BACKGROUND_TASK_TOOL);
+        if (!personalAllowed) requestTools = requestTools?.filter(tool => !PERSONAL_TOOL_IDS.includes(tool.name) && !isBrowserTool(tool.name));
         const state = this.#repository.snapshot();
         const session = state.chatSessions.find((item) => item.id === sessionId)!;
         const turnMessages = bodyChat ? [{ role: 'system' as const, content: [
@@ -5645,6 +5700,10 @@ export class AppController {
       ? (() => { try { return this.#skillTools.list(runId, 'public').skills; } catch { return []; } })() : [];
     // Tool calls that returned in this run, for her offer to keep the way of working.
     const runToolIds: string[] = [];
+    // Anyone can write to the inbox. Once some of it is in this turn, nothing may leave through the web.
+    const mailInTurn = (): boolean => runToolIds.some(id => MAIL_TOOL_IDS.includes(id));
+    // A page behind the owner's sign-in is private too, so from then on only the browser itself may be used.
+    const privateInTurn = (toolId: string): boolean => externalTool(toolId) && (mailInTurn() || !isBrowserTool(toolId) && runToolIds.some(isBrowserTool));
     const completion = (async () => {
       try {
         if (skillChoice) {
@@ -5668,6 +5727,13 @@ export class AppController {
             this.#assertResearchLive(runId);
             const work = this.#chatWork.current(runId);
             if (work) await research.control.recordProgress({summary:work.notes,artifacts:work.artifacts,sources:work.sources.map(source => ({url:source.url,title:source.title}))});
+          }
+          if (toolId === CALENDAR_ADD_TOOL && output && typeof output === 'object' && 'added' in output && output.added === true) {
+            const saved = output as unknown as { eventId: string; title: string; startsAt: string; endsAt: string; allDay?: boolean; calendar: string };
+            const receipt: CalendarReceipt = { eventId: saved.eventId, title: saved.title, start: saved.startsAt, end: saved.endsAt, allDay: saved.allDay === true,
+              calendar: saved.calendar, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+            await this.#chat.addCalendarReceipt(assistant.id, receipt);
+            this.windows.send('console', 'chat:event', { type: 'calendar-changed', runId, messageId: assistant.id, receipt } satisfies ChatEvent);
           }
           if (toolId !== 'timer.create') return;
           const { timerId, label, seconds, dueAt, timeZone, delivery } = output as TimerCreationResult;
@@ -5700,6 +5766,8 @@ export class AppController {
             if (tool.id === 'task.delegate' && (!wechatStickerRun?.delegation || cron)) throw new ToolFailure('tool.channelBlocked');
             if (tool.id === 'todo.create' && !todoAllowed) throw new ToolFailure('tool.channelBlocked');
             if (tool.id === BACKGROUND_TASK_TOOL && !backgroundAllowed) throw new ToolFailure('tool.channelBlocked');
+            if ((PERSONAL_TOOL_IDS.includes(tool.id) || isBrowserTool(tool.id)) && !personalAllowed) throw new ToolFailure('tool.channelBlocked');
+            if (privateInTurn(tool.id)) throw new ToolFailure('tool.contextPrivacyBlocked');
             if (bodyChat && tool.id === 'minecraft.start' && runToolIds.includes('minecraft.start'))
               throw new ToolFailure('tool.invalidArguments');
             if (!minecraftToolAllowed(tool.id)) throw new ToolFailure('tool.channelBlocked');
@@ -5791,10 +5859,22 @@ export class AppController {
             } } : isQqChannel(channel) ? { requiresApproval: tool => NOTES_TOOL_IDS.includes(tool.id), authorizeTool: (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0]) => QQ_AUTO_APPROVE_CAPABILITIES.has(tool.capabilityId)
               ? Promise.resolve(this.#permissions.authorizeOperation(tool.capabilityId, this.#permissions.revision(tool.capabilityId)))
               : Promise.resolve(undefined) } : interactive && !illustrative ? {
-                requiresApproval: (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0], input: unknown) => tool.id === BACKGROUND_TASK_TOOL || tool.id === 'care.setFrequency' || tool.id === 'todo.create' || tool.id === 'notes.save' || tool.id === 'shell.run' || tool.id === VM_SHELL_TOOL || tool.id.startsWith('mcp.') || (disclosesLocalReads && privateToolCall(tool.id, input)),
+                requiresApproval: (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0], input: unknown) => tool.id === BACKGROUND_TASK_TOOL || PERSONAL_TOOL_IDS.includes(tool.id) || isBrowserTool(tool.id) || tool.id === 'care.setFrequency' || tool.id === 'todo.create' || tool.id === 'notes.save' || tool.id === 'shell.run' || tool.id === VM_SHELL_TOOL || tool.id.startsWith('mcp.') || (disclosesLocalReads && privateToolCall(tool.id, input)),
                 authorizeTool: async (tool: Parameters<NonNullable<AgentRunControls['authorizeTool']>>[0], input: unknown, signal: AbortSignal) => {
                   // The owner's own words asked for it, it only reads public pages, and its card can stop it at once.
                   if (tool.id === BACKGROUND_TASK_TOOL) return this.#permissions.authorizeOperation(tool.capabilityId, this.#permissions.revision(tool.capabilityId));
+                  // Connecting the source was the permission. An addition is asked about only when the details may come from mail or a web page.
+                  if (PERSONAL_TOOL_IDS.includes(tool.id) && !(tool.id === CALENDAR_ADD_TOOL && runToolIds.some(id => MAIL_TOOL_IDS.includes(id) || externalTool(id))))
+                    return this.#permissions.authorizeOperation(tool.capabilityId, this.#permissions.revision(tool.capabilityId));
+                  if (isBrowserTool(tool.id)) {
+                    // One yes per site, for as long as the window stays open. The rest happens in plain sight.
+                    const host = tool.id === BROWSER_OPEN_TOOL ? browserHost(input) : null;
+                    if (tool.id !== BROWSER_OPEN_TOOL || this.#browser.stopped(runId) || (host && this.#browser.sites.has(host)))
+                      return this.#permissions.authorizeOperation(tool.capabilityId, this.#permissions.revision(tool.capabilityId));
+                    const lease = await this.#chatInteractions.requestApproval(runId, tool, input, signal);
+                    if (lease && host) this.#browser.sites.add(host);
+                    return lease;
+                  }
                   const discloses = disclosesLocalReads && privateToolCall(tool.id, input);
                   const preview = tool.id === 'care.setFrequency' ? careFrequencyPreview(input, this.#resolvedLocale()) : tool.id.startsWith('mcp.') ? chatMcpApprovalInput(tool.id, input, this.#repository.snapshot().desktopExtensions.servers) : input;
                   // An in-game order is answered from the companion's status, and its danger
@@ -5820,7 +5900,9 @@ export class AppController {
             priorSources: research.task.sources.map(source => source.url) } : { id: assistant.id, goal: retry?.original ?? content, followups: retry?.followups ?? [] },
           wrapUpOnLimit: !scheduled,
           retryModelCall: (error) => !fallbackAttempted && !modelCallHadOutput && providerFailureCode(error, 'chat.runFailed') === 'provider.streamInterrupted',
-          refuseCall: (call) => privacyRefusedCalls.has(call.id) || (externalTool(call.toolId) && this.#repository.snapshot().chatWorkTasks.some(v=>v.runId===runId && v.privacy==='local-only'))
+          refuseCall: (call) => privateInTurn(call.toolId)
+            ? { failure: new ToolFailure('tool.contextPrivacyBlocked'), message: 'Web access is off for the rest of this turn because it includes the owner’s mail or a page from the browser window. This call was not made. Answer with what you have, and say the owner can ask for the web part in the next message.' }
+            : privacyRefusedCalls.has(call.id) || (externalTool(call.toolId) && this.#repository.snapshot().chatWorkTasks.some(v=>v.runId===runId && v.privacy==='local-only'))
             ? { failure: new ToolFailure('tool.contextPrivacyBlocked'), message: 'External research is off for the rest of this task because it includes private material. This call was not made. Continue with what you have, and report anything you could not look up.' } : undefined,
           onFinishing: () => this.#chatInteractions.finishing(runId),
         });
@@ -6058,6 +6140,7 @@ export class AppController {
     await this.#minecraftCompanion.dispose().catch(() => undefined);
     await Promise.all([dedicatedStop, managedCoreStop]);
     this.#vm.dispose();
+    this.#browser.close();
     this.#extensions.dispose();
     const playwrightStop = this.#playwrightMcp.stop().then(()=>null,error=>error);
     this.#knowledge.dispose();

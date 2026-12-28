@@ -1,3 +1,4 @@
+import type { CalendarReceipt } from '../../shared/personal-sources';
 import { messageDigest } from './rolling-context';
 import { chatImageAttachmentSchema } from '../../shared/media';
 import type { ChatImageAttachment } from '../../shared/media';
@@ -509,6 +510,30 @@ export class ChatService {
       if (message === undefined) throw new Error('Assistant message does not exist.');
       message.timerReceipts ??= [];
       if (!message.timerReceipts.some((item) => item.timerId === receipt.timerId)) message.timerReceipts.push(receipt);
+    });
+  }
+
+  async addCalendarReceipt(messageId: string, receipt: CalendarReceipt): Promise<void> {
+    await this.repository.transaction((state) => {
+      const message = state.chatMessages.find((item) => item.id === messageId && item.role === 'assistant');
+      if (message === undefined) throw new Error('Assistant message does not exist.');
+      message.calendarReceipts ??= [];
+      if (!message.calendarReceipts.some((item) => item.eventId === receipt.eventId)) message.calendarReceipts.push(receipt);
+    });
+  }
+
+  /** Only an event she added from this reply can be named here. */
+  calendarReceipt(messageId: string, eventId: string): CalendarReceipt | null {
+    const receipt = this.repository.snapshot().chatMessages.find((item) => item.id === messageId)?.calendarReceipts?.find((item) => item.eventId === eventId);
+    return receipt ? structuredClone(receipt) : null;
+  }
+
+  async calendarReceiptUndone(messageId: string, eventId: string): Promise<CalendarReceipt | null> {
+    return this.repository.transaction((state) => {
+      const receipt = state.chatMessages.find((item) => item.id === messageId)?.calendarReceipts?.find((item) => item.eventId === eventId);
+      if (!receipt) return null;
+      receipt.undone = true;
+      return structuredClone(receipt);
     });
   }
 }

@@ -139,9 +139,11 @@ const systemContext = (input: ChatContextInput, useStyle: boolean): ModelTurnMes
 
 const historyMessage = (message: ChatMessage): ModelTurnMessage => {
   const receipts = message.timerReceipts?.map((item) => `Confirmed timer: ${JSON.stringify({ label: item.label, seconds: item.seconds, localDueAt: formatTimerDeadline(item.dueAt, item.timeZone), deliveryAtCreation: item.delivery ?? 'app' })}`).join('\n') ?? '';
+  const events = message.calendarReceipts?.map(item => `${item.undone ? 'Calendar event the owner took back' : 'Confirmed calendar event'}: ${JSON.stringify({ title: item.title,
+    localStart: item.allDay ? new Date(item.start).toLocaleDateString('en-CA', { timeZone: item.timeZone }) : formatTimerDeadline(item.start, item.timeZone) })}`).join('\n') ?? '';
   const content = message.role === 'assistant' && !message.content && message.attachments?.length
     ? '[Sticker reply]' : message.content;
-  return { role: message.role as 'user' | 'assistant', content: receipts ? `${content}\n${receipts}` : content };
+  return { role: message.role as 'user' | 'assistant', content: [content, receipts, events].filter((part, index) => index === 0 || part).join('\n') };
 };
 
 const memoryMessage = (memories: readonly MemoryItem[]): ModelTurnMessage[] => memories.length === 0 ? [] : [{

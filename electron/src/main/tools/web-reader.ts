@@ -44,7 +44,7 @@ const isPrivateIpv4 = (address: string): boolean => {
   );
 };
 
-const isPrivateAddress = (address: string): boolean => {
+export const isPrivateAddress = (address: string): boolean => {
   if (isIP(address) === 4) return isPrivateIpv4(address);
   if (isIP(address) !== 6) return true;
   const normalized = new URL(`http://[${address}]/`).hostname.slice(1, -1).toLowerCase();

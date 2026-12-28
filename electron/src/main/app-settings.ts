@@ -6,6 +6,8 @@ import { AtomicJsonStore } from './persistence';
 import { DEFAULT_GLASS_TRANSPARENCY, defaultHotkeyForPlatform, glassTransparencySchema } from '../shared';
 import { defaultPluginSettings, pluginSettingsSchema } from '../shared/plugins';
 import type { PluginSettings } from '../shared/plugins';
+import { personalSourceSettingsSchema } from '../shared/personal-sources';
+import type { PersonalSourceSettings } from '../shared/personal-sources';
 
 export const settingsSchema = z
   .object({
@@ -18,6 +20,8 @@ export const settingsSchema = z
     activeProviderId: z.string().uuid().nullable().default(null),
     modelRouting: modelRoutingSchema.optional(),
     plugins: pluginSettingsSchema.default(defaultPluginSettings),
+    // Written only once the owner connects something, so older builds still read an untouched file.
+    personalSources: personalSourceSettingsSchema.optional(),
   })
   .strict();
 
@@ -46,7 +50,7 @@ export class AppSettingsService {
     return structuredClone(this.#settings);
   }
 
-  async update(patch: Partial<{ locale: Locale; theme: Theme; glassTransparency: number; hotkey: string; autoLaunch: boolean; overlayVisible: boolean; activeProviderId: string | null; plugins: PluginSettings; modelRouting: ModelRouting }>): Promise<AppSettings> {
+  async update(patch: Partial<{ locale: Locale; theme: Theme; glassTransparency: number; hotkey: string; autoLaunch: boolean; overlayVisible: boolean; activeProviderId: string | null; plugins: PluginSettings; personalSources: PersonalSourceSettings; modelRouting: ModelRouting }>): Promise<AppSettings> {
     // Freeze the caller's intent now; merge it with the latest committed state
     // only when this update reaches the front of the queue.
     const frozen = structuredClone(patch);

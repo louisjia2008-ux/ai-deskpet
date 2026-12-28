@@ -1,3 +1,4 @@
+import { personalSourceSchema } from './personal-sources';
 import { codingTaskIdSchema, codingTaskStartSchema } from './coding-tasks';
 import { mediaAssetIdSchema, mediaGenerateSchema, mediaSettingsSchema, mediaUpdateSchema } from './media';
 import { memoryRecallInputs } from './memory-recall';
@@ -122,6 +123,12 @@ export const invokePayloadSchemas = {
   ...extensionInputs,
   ...methodProposalInputs,
   ...memoryRecallInputs,
+  'browser:clear': emptySchema,
+  'personal:status': emptySchema,
+  'personal:connect': z.object({ source: personalSourceSchema }).strict(),
+  'personal:disconnect': z.object({ source: personalSourceSchema }).strict(),
+  'personal:open-settings': z.object({ source: personalSourceSchema }).strict(),
+  'personal:undo-event': z.object({ messageId: idSchema, eventId: z.string().min(1).max(512) }).strict(),
   'research:list': emptySchema,
   'research:pause': z.object({id:idSchema}).strict(),
   'research:resume': researchTaskResumeSchema,
@@ -496,6 +503,7 @@ export const eventChannels = [
   'consolidation:changed',
   'jobs:changed',
   'research:changed',
+  'personal:changed',
   'delegations:changed',
   'memory:changed',
   'companion-recent:changed',

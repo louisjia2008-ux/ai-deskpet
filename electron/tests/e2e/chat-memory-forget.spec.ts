@@ -61,6 +61,8 @@ test('forgets from chat, preserves unrelated memories and choices across restart
       await window.deskpet.app.setLocale('zh-CN');
       await window.deskpet.providers.upsert({ id: crypto.randomUUID(), kind: 'ollama', name: 'Forget acceptance', model: 'fixture', baseUrl, enabled: true, supportsTools: false, localExecutionConfirmed: true, contextWindowTokens: 32768, maxOutputTokens: 512 });
       await window.deskpet.permissions.request({ capabilityId: 'web.read', duration: 'always' });
+      // Off by default; this test needs a summary that has really carried the secret.
+      await window.deskpet.companionRecent.setModelSummary(true);
     }, `http://127.0.0.1:${address.port}/v1`);
     await newChat(); await send(`请记住：${secret}`); await send(`请记住：${retained}`);
     expect(requests).toHaveLength(0); const beforeDelete = await memories();

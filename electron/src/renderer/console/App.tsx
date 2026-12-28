@@ -92,6 +92,10 @@ import { ProviderSettings } from './ProviderSettings';
 import { PermissionSettings } from './PermissionSettings';
 import { PersistentSchedules } from './PersistentSchedules';
 import { ScheduleOverview } from './ScheduleOverview';
+import { PersonalSources } from './PersonalSources';
+import { BrowserData } from './BrowserData';
+import { ApprovalPreview } from './ApprovalPreview';
+import { CalendarReceiptCard } from './CalendarReceiptCard';
 import { TimerList } from './TimerList';
 import { ConversationManager, ConversationMenu, useConversationActions } from './ConversationManagement';
 import type { ConversationAction } from './ConversationManagement';
@@ -105,11 +109,11 @@ import { GlassSetting } from './GlassSetting';
 import { LiquidGlassDefinitions } from './LiquidGlassDefinitions';
 import { TabStrip } from './TabStrip';
 
-type View = 'artifacts' | 'media' | 'attention' | 'health' | 'doctor' | 'usage' | 'jobs' | 'coding' | 'chat' | 'conversations' | 'companion' | 'minecraft' | 'focus' | 'memory' | 'schedules' | 'activity' | 'wechat-digests' | 'wechat-followup' | 'settings';
+type View = 'artifacts' | 'media' | 'attention' | 'health' | 'doctor' | 'usage' | 'jobs' | 'coding' | 'chat' | 'conversations' | 'companion' | 'minecraft' | 'focus' | 'memory' | 'schedules' | 'day' | 'activity' | 'wechat-digests' | 'wechat-followup' | 'settings';
 interface NavEntry { id: View; key?: MessageKey; label?: string; icon: JSX.Element; count?: number; group?: readonly View[] }
 // Pages that share one sidebar entry and switch by tabs at the top of the page.
 const GROUPS = {
-  schedules: ['schedules', 'focus'],
+  schedules: ['schedules', 'day', 'focus'],
   updates: ['attention', 'health', 'doctor', 'activity', 'wechat-digests', 'wechat-followup'],
   tools: ['jobs', 'coding', 'artifacts', 'media', 'usage', 'minecraft'],
 } as const satisfies Record<string, readonly View[]>;
@@ -295,6 +299,7 @@ const MainConsoleApp = (): JSX.Element => {
   const group = groupOf(view);
   const tabs: Array<{ id: View; label: string }> | null = group === 'schedules' ? [
     { id: 'schedules', label: t('nav.schedules') },
+    ...(window.deskpet.personal ? [{ id: 'day' as const, label: zh ? '日历与邮件' : 'Calendar and mail' }] : []),
     { id: 'focus', label: t('nav.focus') },
   ] : group === 'updates' ? [
     { id: 'attention', label: zh ? '待处理' : 'To do' },
@@ -361,6 +366,7 @@ const MainConsoleApp = (): JSX.Element => {
         {view === 'minecraft' && <MinecraftPage key={minecraftEntry} initialTab={minecraftEntry} locale={locale} t={t} onDedicatedSettings={openDedicatedSettings} />}
         {view === 'focus' && <FocusPage snapshot={snapshot} t={t} refresh={refresh} />}
         {view === 'memory' && <MemoryPage conversationBusy={conversationBusy} onUseQuery={continueMemoryQuery} currentSessionTitle={memorySession?.title ?? ''} items={snapshot.memories} t={t} refresh={refresh} providers={snapshot.providers} activeProviderId={snapshot.app.activeProviderId ?? null} openBatchId={attentionTarget?.kind === 'consolidation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} currentSessionId={memorySession?.id ?? ''} locale={snapshot.app.resolvedLocale} onStartSession={async () => { if (conversationBusy) throw new Error('chat.busy'); const session = await window.deskpet.chat.createSession({ title: snapshot.app.resolvedLocale === 'zh-CN' ? '记忆审阅' : 'Memory review', kind: 'normal' }); setSelectedChat(session.id); await refresh(); }} />}
+        {view === 'day' && window.deskpet.personal && <PersonalSources api={window.deskpet.personal} locale={snapshot.app.resolvedLocale} onOpenCare={() => openCompanion('care')} />}
         {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} mac={snapshot.app.platform === 'darwin'} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
         {view === 'attention' && <>{attentionNavigationBlocked && <p role="alert">{locale === 'zh-CN' ? '请等待当前对话完成后再打开其他会话的结果。' : 'Wait for the current conversation to finish before opening another session.'}</p>}<AttentionCenter api={window.deskpet.attention} locale={locale} onOpen={openAttentionTarget} /></>}
         {view === 'usage' && <UsagePage api={window.deskpet.usage} providers={snapshot.providers} providerApi={window.deskpet.providers} locale={snapshot.app.resolvedLocale} />}
@@ -484,12 +490,12 @@ const ChatApprovalCard = ({ approval, disabled, t, decide }: {
   return <section className="chat-approval" aria-label={t('chat.interaction.approval')} aria-busy={pending}>
     <div className="chat-approval-heading"><h3>{t('chat.interaction.approval')}</h3><small>{t(`chat.interaction.risk.${approval.risk}`)}</small></div>
     <strong>{t(approval.titleCode)}</strong><p>{t(approval.detailCode)}</p>
-    <details open><summary>{t('chat.interaction.inputPreview')}</summary><pre>{approval.inputPreview}</pre></details>
+    <ApprovalPreview approval={approval} label={t('chat.interaction.inputPreview')} zh={/[\u4e00-\u9fff]/u.test(t('chat.interaction.approval'))} />
     {approval.inputTruncated && <p className="chat-approval-truncated">{t('chat.interaction.inputTruncated')}</p>}
     {approval.disclosure && <p className="chat-approval-disclosure" role="note">{t(`chat.interaction.disclosure.${approval.disclosure.destination}`).replace('{provider}', approval.disclosure.providerName).replace('{model}', approval.disclosure.model)}</p>}
-    <p className="chat-approval-scope">{t(approval.capabilityId==='chat.cron'?'chat.interaction.cronScope':approval.allowRun?'chat.interaction.runScope':'chat.interaction.approvalScope')}</p>
+    {approval.capabilityId !== 'browser.use' && <p className="chat-approval-scope">{t(approval.capabilityId==='chat.cron'?'chat.interaction.cronScope':approval.allowRun?'chat.interaction.runScope':'chat.interaction.approvalScope')}</p>}
     {expired ? <p role="status">{t('chat.interaction.approvalExpired')}</p> : submitted ? <p role="status">{t('chat.interaction.approvalSubmitted')}</p> : <div className="button-row">
-      <button type="button" disabled={disabled || pending} onClick={() => void respond('allow-once')}>{t(approval.capabilityId==='chat.cron'?'chat.interaction.confirmCron':'chat.interaction.allowOnce')}</button>
+      <button type="button" disabled={disabled || pending} onClick={() => void respond('allow-once')}>{t(approval.capabilityId==='chat.cron'?'chat.interaction.confirmCron':approval.capabilityId==='browser.use'?'chat.interaction.allowSite':'chat.interaction.allowOnce')}</button>
       {approval.allowRun && <button type="button" className="secondary" disabled={disabled || pending} onClick={() => void respond('allow-run')}>{t('chat.interaction.allowRun')}</button>}
       <button type="button" className="secondary" disabled={disabled || pending} onClick={() => void respond('deny')}>{t('chat.interaction.deny')}</button>
     </div>}
@@ -750,6 +756,11 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
       if (event.text.length > 0) setProgress((current) => ({ ...current, [event.messageId]: { phase: 'responding' } }));
       setMessages((items) => items.map((item) => item.id === event.messageId ? { ...item, content: item.content + event.text } : item));
     }
+    if (event.type === 'calendar-changed') {
+      setMessages((items) => items.map((item) => item.id !== event.messageId ? item : {
+        ...item, calendarReceipts: [...(item.calendarReceipts ?? []).filter((receipt) => receipt.eventId !== event.receipt.eventId), event.receipt],
+      }));
+    }
     if (event.type === 'timer-created') {
       setMessages((items) => items.map((item) => item.id === event.messageId ? {
         ...item, timerReceipts: [...(item.timerReceipts ?? []).filter((receipt) => receipt.timerId !== event.receipt.timerId), event.receipt],
@@ -943,6 +954,7 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
           <time dateTime={receipt.dueAt}>{formatTimerDeadline(receipt.dueAt, receipt.timeZone)}</time>
           <small>{t(`timer.${receipt.delivery ?? 'app'}`)}</small>
         </div>)}
+        {message.calendarReceipts?.map(receipt => <CalendarReceiptCard key={receipt.eventId} receipt={receipt} messageId={message.id} api={window.deskpet.personal} locale={snapshot.app.resolvedLocale} />)}
         {message.memoryReceipts?.map((receipt) => <div className="memory-receipt" role="status" key={receipt.memoryId}><strong>{t(receipt.expiresAt ? 'memory.temporarySaved' : receipt.scope?.kind === 'session' ? 'memory.sessionSaved' : receipt.reused ? 'memory.alreadySaved' : 'memory.saved')}</strong><p>{receipt.text}</p><button type="button" className="secondary" onClick={manageMemory}>{t('memory.view')}</button></div>)}{message.memoryForget && <ChatMemoryForget message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => forgetMemory(message, memoryId)} view={manageMemory} />}{message.memoryEdit && <ChatMemoryEdit message={message} disabled={archived || conversationBusy || submitting || running !== null} t={t} select={(memoryId) => editMemory(message, memoryId)} view={manageMemory} />}{message.role === 'assistant' && <ChatContextReceipts message={message} t={t} />}{message.status === 'failed' ? <small className="message-error" role="alert">{t(CHAT_ERROR_KEYS[message.errorCode ?? ''] ?? 'chat.runFailed')}</small> : null}{message.status === 'failed' && message.errorCode?.startsWith('tool.permission') ? <button type="button" className="secondary" onClick={managePermissions}>{t('tool.openPermissions')}</button> : null}{message.status === 'cancelled' ? <small className="message-note">{t('ui.stopped')}</small> : null}{message.role === 'assistant' && (message.status === 'failed' || message.status === 'cancelled') ? <button type="button" className="secondary" disabled={archived || conversationBusy || submitting || running !== null || modelSaving || provider === undefined} onClick={() => void retry(message.id)}>{t('chat.retry')}</button> : null}{message.role === 'assistant' && message.status === 'complete' && message.content.length > 0 ? <span className="copy-slot"><button type="button" className={copied?.id === message.id && !copied.failed ? 'copy-message is-copied' : 'copy-message'} onClick={() => void copy(message)}>{copied?.id === message.id && !copied.failed ? <Check key="done" size={12} className="copy-icon" /> : <Copy key="copy" size={12} className="copy-icon" />}{t(copied?.id === message.id && !copied.failed ? 'ui.copied' : 'ui.copy')}</button>{copied?.id === message.id && copied.failed ? <small className="copy-error" role="alert">{t('ui.copyFailed')}</small> : null}</span> : null}</div>
         {message.role === 'assistant' && window.deskpet.research && researchTasks.filter(task => task.origin?.sessionId === sessionId && (task.origin.resultMessageId ?? task.origin.messageId) === message.id).map(task => <ResearchCard key={task.id} task={task} api={window.deskpet.research!} locale={snapshot.app.resolvedLocale} onOpenSession={selectSession} />)}
         {message.role === 'assistant' && !wechatTranscript && window.deskpet.chatWork && methodOffers.filter(offer => offer.assistantMessageId === message.id).map(offer => <MethodOffer key={offer.id} offer={offer} api={window.deskpet.chatWork} extensions={window.deskpet.plugins.extensions} locale={snapshot.app.resolvedLocale} />)}
@@ -1225,7 +1237,7 @@ const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { sna
     {tab === 'qq' && <QqSettings providers={snapshot.providers} locale={snapshot.app.resolvedLocale} />}
     {tab === 'wechat' && <WeChatSettings api={window.deskpet.wechat} locale={snapshot.app.resolvedLocale} />}
     {tab === 'permissions' && <PermissionSettings permissions={snapshot.permissions} t={t} refresh={refresh} />}
-    {tab === 'privacy' && <><DataSettings directory={snapshot.app.dataDirectory} t={t} /><details className="settings-more"><summary>{zh ? '从旧版 DeskPet 导入' : 'Import from the older DeskPet'}</summary><MigrationSettings t={t} refresh={refresh} /></details></>}
+    {tab === 'privacy' && <><DataSettings directory={snapshot.app.dataDirectory} t={t} />{window.deskpet.browser && <BrowserData clear={window.deskpet.browser.clear} locale={snapshot.app.resolvedLocale} />}<details className="settings-more"><summary>{zh ? '从旧版 DeskPet 导入' : 'Import from the older DeskPet'}</summary><MigrationSettings t={t} refresh={refresh} /></details></>}
     {tab === 'advanced' && <div><h2>{t('diagnostics.title')}</h2><button type="button" className="secondary" onClick={() => void window.deskpet.app.getDiagnostics().then(setDiagnostics)}>{t('diagnostics.refresh')}</button>{diagnostics === null ? null : <details className="settings-more"><summary>{snapshot.app.resolvedLocale === 'zh-CN' ? '诊断详情（技术信息）' : 'Diagnostic details (technical)'}</summary><pre>{JSON.stringify(diagnostics, null, 2)}</pre></details>}</div>}
   </div></div></section>;
 };

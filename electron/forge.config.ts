@@ -27,13 +27,14 @@ const pinnedCertificate = /^[0-9a-f]{40}$/iu.test(signingIdentity);
 const macSigning: MacSigning = {
   identity: signingIdentity, identityValidation: signingIdentity !== '-' && !pinnedCertificate, type: 'development', continueOnError: false,
   preAutoEntitlements: false,
-  optionsForFile: () => ({ entitlements: ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.disable-library-validation', 'com.apple.security.device.audio-input'] }),
+  optionsForFile: () => ({ entitlements: ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.disable-library-validation', 'com.apple.security.device.audio-input',
+    'com.apple.security.personal-information.calendars', 'com.apple.security.automation.apple-events'] }),
 };
 
 const config: ForgeConfig = {
   hooks: {
     prePackage: async (_config, platform, arch) => {
-      if (platform === 'darwin') execFileSync(process.execPath, [join(__dirname, 'scripts/build-timer-notifications.mjs'), arch], { stdio: 'inherit' });
+      if (platform === 'darwin') execFileSync(process.execPath, [join(__dirname, 'scripts/build-native-addons.mjs'), arch], { stdio: 'inherit' });
     },
     postPackage: async (_config, result) => {
       if (result.platform !== 'darwin') return;
@@ -52,7 +53,11 @@ const config: ForgeConfig = {
     // The packager adds .icns or .ico by platform. Regenerate with scripts/generate-app-icon.cjs.
     icon: './resources/icon/deskpet',
     appBundleId: validationCandidate ? 'com.deskpet.companion.electron.validation' : 'com.deskpet.companion.electron',
-    extendInfo: { DeskPetArtifactMode: buildMode, NSMicrophoneUsageDescription: '仅在你主动录音时使用麦克风，语音在本机识别。DeskPet uses the microphone only when you record a message. Speech is recognised locally on this Mac.' },
+    extendInfo: { DeskPetArtifactMode: buildMode,
+      NSCalendarsFullAccessUsageDescription: '连接后，她能看你的日程，并在你开口时添加日程。Once connected, she can read your schedule and add events when you ask.',
+      NSCalendarsUsageDescription: '连接后，她能看你的日程，并在你开口时添加日程。Once connected, she can read your schedule and add events when you ask.',
+      NSAppleEventsUsageDescription: '连接“邮件”后，她能读收件箱里的新邮件。她不会发送、修改或删除邮件。Once Mail is connected, she can read new inbox messages. She never sends, changes or deletes mail.',
+      NSMicrophoneUsageDescription: '仅在你主动录音时使用麦克风，语音在本机识别。DeskPet uses the microphone only when you record a message. Speech is recognised locally on this Mac.' },
     appCategoryType: 'public.app-category.productivity',
     asar: true,
     // Local macOS installation: seal the final bundle and nested Electron code.
@@ -67,7 +72,7 @@ const config: ForgeConfig = {
       './.minecraft-package/minecraft-companion-runtime',
       './.minecraft-package/minecraft-dedicated',
       './.minecraft-package/node_modules',
-      ...(process.platform === 'darwin' ? ['./migration/bin/DeskPetMigrationHelper', './migration/bin/deskpet-timer.node'] : []),
+      ...(process.platform === 'darwin' ? ['./migration/bin/DeskPetMigrationHelper', './migration/bin/deskpet-timer.node', './migration/bin/deskpet-calendar.node'] : []),
     ],
   },
   rebuildConfig: {},

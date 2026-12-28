@@ -4,13 +4,14 @@ import { providerToolNames } from '../providers/tool-names';
 import { ToolRegistry } from './tool-registry';
 import type { ToolDescriptor } from './tool-registry';
 
-const baseGroups = ['schedules', 'records', 'skills', 'minecraft'] as const;
+const baseGroups = ['schedules', 'records', 'skills', 'browser', 'minecraft'] as const;
 type ToolGroup = typeof baseGroups[number] | 'mcp';
 const groups = new Map<string, ToolGroup>([
   ['cron.list', 'schedules'], ['cron.history', 'schedules'], ['cron.update', 'schedules'],
   ['cron.pause', 'schedules'], ['cron.resume', 'schedules'], ['cron.cancel', 'schedules'],
   ['task.list', 'records'], ['task.get', 'records'],
   ['skills.list', 'skills'], ['skills.read', 'skills'],
+  ['browser.open', 'browser'], ['browser.look', 'browser'], ['browser.click', 'browser'], ['browser.type', 'browser'], ['browser.handover', 'browser'],
   ['minecraft.connect', 'minecraft'], ['minecraft.start', 'minecraft'], ['minecraft.status', 'minecraft'],
   ['minecraft.cancel', 'minecraft'], ['minecraft.disconnect', 'minecraft'], ['minecraft.policy', 'minecraft'],
 ]);
@@ -29,7 +30,7 @@ export class DesktopToolCatalog {
     const inputSchema = z.object({ group: z.enum(mcpAvailable ? [...baseGroups, 'mcp'] as const : baseGroups) }).strict();
     this.#metadata.register({
       id: DISCOVER_TOOLS, title: 'Load more tools', capabilityId: DISCOVER_TOOLS, risk: 'low', sideEffect: false,
-      description: 'Choose schedules to inspect or manage recurring tasks, records to list and read saved tasks, skills to find reusable methods (list scope public for methods approved for web research), or minecraft to connect, start a basic task, inspect progress or cancel.'
+      description: 'Choose schedules to inspect or manage recurring tasks, records to list and read saved tasks, skills to find reusable methods (list scope public for methods approved for web research), browser to work on a real site in your own visible browser window, such as filling in a form or using a site the owner signed in to there, or minecraft to connect, start a basic task, inspect progress or cancel.'
         + (mcpAvailable ? ' Choose mcp for connectors the owner enabled, such as Microsoft Learn, DeepWiki, public GitHub repository search and tools added from their own MCP servers.' : '')
         + ' Use the newly declared tools on the next turn.',
       inputSchema,

@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const EXPOSED_DOMAINS = ['app', 'attention', 'autoMemory', 'automation', 'backup', 'character', 'chat', 'chatWork', 'coding', 'companionRecent', 'consolidation', 'delegations', 'imports', 'jobs', 'journal', 'knowledge', 'media', 'memory', 'memoryRecall', 'memorySleep', 'migration', 'minecraftCompanion', 'minecraftDedicated', 'permissions', 'persona', 'plugins', 'proactive', 'providers', 'qq', 'rea', 'recovery', 'relationship', 'research', 'speech', 'tasks', 'telegram', 'timers', 'usage', 'vmSandbox', 'wechat', 'wechatDigests', 'wechatFollowup', 'wechatInbox'];
+const EXPOSED_DOMAINS = ['app', 'attention', 'autoMemory', 'automation', 'backup', 'browser', 'character', 'chat', 'chatWork', 'coding', 'companionRecent', 'consolidation', 'delegations', 'imports', 'jobs', 'journal', 'knowledge', 'media', 'memory', 'memoryRecall', 'memorySleep', 'migration', 'minecraftCompanion', 'minecraftDedicated', 'minecraftWorld', 'permissions', 'persona', ...(process.platform === 'darwin' ? ['personal'] : []), 'plugins', 'proactive', 'providers', 'qq', 'rea', 'recovery', 'relationship', 'research', 'speech', 'tasks', 'telegram', 'timers', 'usage', 'vmSandbox', 'wechat', 'wechatDigests', 'wechatFollowup', 'wechatInbox'];
 
 
 let application: ElectronApplication;
@@ -116,7 +116,7 @@ test('switches language, surfaces capabilities, and keeps preload narrow', async
   // Every domain is a deliberate part of the renderer's surface; a new one must be added here on purpose.
   expect(exposed.domains).toEqual(EXPOSED_DOMAINS);
   expect(exposed.sleepMethods).toEqual(['configure', 'runNow', 'status', 'undo']);
-  expect(exposed.journalMethods).toEqual(['configure', 'edit', 'list', 'preferences', 'remove']);
+  expect(exposed.journalMethods).toEqual(['configure', 'edit', 'failures', 'list', 'preferences', 'remove', 'retry']);
   expect(exposed.speechMethods).toEqual(['cancel', 'configure', 'prepare', 'status', 'transcribe']);
   expect(exposed.knowledgeMethods).toEqual(['ask', 'chooseVault', 'detach', 'getState', 'listFolders', 'reindex', 'search',
     'setAutoIndex', 'setDiarySync', 'setEmbeddingModel', 'setFolderSharing', 'setWritableFolders']);
@@ -124,6 +124,9 @@ test('switches language, surfaces capabilities, and keeps preload narrow', async
   await expect(overlay.evaluate(() => window.deskpet.knowledge.listFolders())).rejects.toThrow();
   await expect(overlay.evaluate(() => window.deskpet.knowledge.setDiarySync({ enabled: true, folder: '日记' }))).rejects.toThrow();
   await expect(overlay.evaluate(() => window.deskpet.journal!.list())).rejects.toThrow();
+  // Calendar, mail and her browser answer to the console only.
+  await expect(overlay.evaluate(() => window.deskpet.browser!.clear())).rejects.toThrow();
+  if (process.platform === 'darwin') await expect(overlay.evaluate(() => window.deskpet.personal!.status())).rejects.toThrow();
   // The bubble's voice reply records from the overlay: it may read status and record, never change speech settings.
   await expect(overlay.evaluate(() => window.deskpet.speech!.status())).resolves.toBeTruthy();
   await expect(overlay.evaluate(() => window.deskpet.speech!.configure({ mode: 'hold', autoSend: false }))).rejects.toThrow();

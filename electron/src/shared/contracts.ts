@@ -1,3 +1,4 @@
+import type { CalendarReceipt, PersonalSourcesApi } from './personal-sources';
 import type { MemoryRecallAPI } from './memory-recall';
 import type { ResearchTasksApi } from './research-tasks';
 import type { AutoMemoryAPI } from './auto-memory';
@@ -207,6 +208,7 @@ export interface ChatMessage {
   /** Read-only WeChat friend transcript excluded from the owner's memory and context. */
   wechatFriend?: true | undefined;
   timerReceipts?: TimerReceipt[] | undefined;
+  calendarReceipts?: CalendarReceipt[] | undefined;
   memoryReceipts?: MemoryReceipt[] | undefined;
   memoryForget?: MemoryForgetResult | undefined;
   memoryEdit?: MemoryEditResult | undefined;
@@ -288,6 +290,7 @@ export type ChatEvent =
   | { type: 'progress'; runId: string; messageId: string; progress: ChatProgress }
   | { type: 'delta'; runId: string; messageId: string; text: string }
   | { type: 'timer-created'; runId: string; messageId: string; receipt: TimerReceipt }
+  | { type: 'calendar-changed'; runId: string; messageId: string; receipt: CalendarReceipt }
   | { type: 'memory-saved'; runId: string; messageId: string; receipt: MemoryReceipt }
   | { type: 'tool'; runId: string; taskId: string; toolId: string; status: TaskRunStatus }
   | { type: 'finished'; runId: string; message: ChatMessage }
@@ -588,6 +591,9 @@ export interface DeskPetApi {
   vmSandbox: VmSandboxAPI;
   memoryRecall?: MemoryRecallAPI;
   research?: ResearchTasksApi;
+  personal?: PersonalSourcesApi;
+  /** Her own browser window: forgets its sign-ins, cookies and cache. */
+  browser?: { clear(): Promise<void> };
   media?: MediaAPI;
   coding?: {
     pickRepository(): Promise<{ selectionId: string; path: string } | null>;

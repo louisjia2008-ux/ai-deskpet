@@ -19,6 +19,14 @@ const toolLabels: Record<string, MessageKey> = {
   'workspace.write': 'chat.progress.writingFiles',
   'timer.create': 'chat.progress.creatingTimer',
   'time.current': 'chat.progress.checkingTime',
+  'calendar.list': 'chat.progress.readingCalendar',
+  'calendar.add': 'chat.progress.addingEvent',
+  'mail.list': 'chat.progress.readingInbox',
+  'mail.read': 'chat.progress.readingMail',
+  'browser.open': 'chat.progress.openingPage',
+  'browser.look': 'chat.progress.lookingAtPage',
+  'browser.click': 'chat.progress.usingPage',
+  'browser.type': 'chat.progress.fillingPage',
 };
 
 interface ReplyProps {

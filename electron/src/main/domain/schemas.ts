@@ -1,3 +1,4 @@
+import { calendarReceiptSchema } from '../../shared/personal-sources';
 import { defaultNightlyStore, nightlyStoreSchema } from '../../shared/nightly-memory';
 import { desktopExtensionsSchema } from '../../shared/desktop-extensions';
 import { methodProposalSchema } from '../../shared/method-proposals';
@@ -179,6 +180,7 @@ export const chatMessageSchema = z
     followupToMessageId: id.optional(),
     requestReceipts: z.array(chatRequestReceiptSchema).max(128).optional(),
     timerReceipts: z.array(z.object({ timerId: id, label: z.string().max(240), seconds: z.number().int().min(1).max(86400), dueAt: timestamp, timeZone: z.string().min(1).max(128), delivery: z.enum(['system', 'app', 'unconfirmed']).optional() }).strict()).max(1024).optional(),
+    calendarReceipts: z.array(calendarReceiptSchema).max(64).optional(),
     memoryReceipts: z.array(z.object({ memoryId: id, text: z.string().min(1).max(2000), savedAt: timestamp, reused: z.boolean(), scope: contextScopeSchema.optional(), expiresAt: timestamp.nullable().optional() }).strict()).max(1).optional(),
     memoryForget: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('deleted'), memoryId: id, text: z.string().max(32_000), deletedAt: timestamp }).strict(),
