@@ -86,6 +86,7 @@ export class Live2DHost {
   #frameTimer = 0;
   #frameRequest = 0;
   #probe: { x: number; y: number; report(inside: boolean): void } | null = null;
+  #hovered: { x: number; y: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement, private readonly onLayout?: (box: ModelBox) => void) {
     this.#canvas = canvas;
@@ -203,7 +204,8 @@ export class Live2DHost {
     // The frame just drawn is still in the buffer here, so a hover test costs no second drawing.
     if (probe !== null) {
       const inside = this.#opaqueAt(probe.x, probe.y);
-      if (inside) this.#stir(400);
+      if (inside && (probe.x !== this.#hovered?.x || probe.y !== this.#hovered.y)) this.#stir(400);
+      this.#hovered = inside ? { x: probe.x, y: probe.y } : null;
       probe.report(inside);
     }
     this.#nextFrame();
@@ -488,6 +490,7 @@ export class Live2DHost {
     this.#lastFrameAt = -Infinity;
     this.#livelyUntil = 0;
     this.#probe = null;
+    this.#hovered = null;
     this.#reactionRequest += 1;
     this.#reaction = null;
     this.#lastReactionAt = -Infinity;

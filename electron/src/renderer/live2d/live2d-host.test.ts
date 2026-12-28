@@ -298,17 +298,18 @@ describe('Live2D host', () => {
       const frames = async (ms: number): Promise<number> => { ticker.update.mockClear(); await vi.advanceTimersByTimeAsync(ms); return ticker.update.mock.calls.length; };
       const calm = await frames(2_000);
       expect(calm).toBeGreaterThanOrEqual(56); expect(calm).toBeLessThanOrEqual(61);
-      host.touch('head', 100);
-      const lively = await frames(1_000);
-      expect(lively).toBeGreaterThanOrEqual(56); expect(lively).toBeLessThanOrEqual(61);
-      await frames(1_000);
       host.setAudience('away');
       const away = await frames(2_000);
       expect(away).toBeGreaterThanOrEqual(28); expect(away).toBeLessThanOrEqual(31);
-      host.touch('head', 100); expect(await frames(1_000)).toBeGreaterThanOrEqual(56);
       host.setAudience('gone'); expect(await frames(5_000)).toBe(0);
       host.setAudience('here'); const back = await frames(2_000);
       expect(back).toBeGreaterThanOrEqual(56); expect(back).toBeLessThanOrEqual(61);
+      // A pointer resting on her asks again every second. Only one that moves speeds her up.
+      const rest = async (x: number) => { host.probe({ x, y: 100 }, () => undefined); return frames(1_000); };
+      expect(await rest(100)).toBeGreaterThan(38); expect(await rest(100)).toBeLessThanOrEqual(31); expect(await rest(101)).toBeGreaterThan(38);
+      host.touch('head', 100);
+      const lively = await frames(1_000);
+      expect(lively).toBeGreaterThanOrEqual(56); expect(lively).toBeLessThanOrEqual(61);
       await host.destroy();
       host.setAudience('away');
       expect(await frames(1_000)).toBe(0);
