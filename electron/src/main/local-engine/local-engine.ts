@@ -132,6 +132,7 @@ export class LocalEngine {
   #restMs = IDLE_MS;
   /** This model does not start with the faster settings. */
   #plain = false;
+  #mode: EngineMode = 'whole';
   #idle: ReturnType<typeof setTimeout> | null = null;
   #tail: Promise<unknown> = Promise.resolve();
   #disposed = false;
@@ -153,7 +154,7 @@ export class LocalEngine {
   status(): LocalEngineStatus {
     const state: LocalEngineStatus['state'] = this.#ready ? 'awake' : this.#starting ? 'waking'
       : this.#installed === null ? 'missing' : this.#problem !== null ? 'error' : 'asleep';
-    return { ...this.#settings, state, problem: this.#problem, model: this.#installed?.name ?? null };
+    return { ...this.#settings, state, problem: this.#problem, model: this.#installed?.name ?? null, light: this.#ready && this.#mode === 'light' };
   }
 
   /** Null once the owner removes this model from the list. */
@@ -400,7 +401,7 @@ export class LocalEngine {
       const healthy = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${this.#port}/health`, { redirect: 'error', signal: AbortSignal.timeout(2_000) })
         .then(async response => { await response.arrayBuffer(); return response.ok; }, () => false);
       // Something else may already answer at this address; only her own engine knows the key.
-      if (healthy && !gone && await this.#owns()) { this.#ready = true; this.#problem = null; return 'ready'; }
+      if (healthy && !gone && await this.#owns()) { this.#ready = true; this.#mode = mode; this.#problem = null; return 'ready'; }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     if (gone) return 'quit';

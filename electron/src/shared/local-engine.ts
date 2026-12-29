@@ -24,4 +24,6 @@ export type LocalEngineStatus = LocalEngineSettings & {
   problem: LocalEngineProblem | null;
   /** The model file's name without its ending. */
   model: string | null;
+  /** Awake with only the busiest part of the model in memory, because the Mac is short of it. */
+  light: boolean;
 };

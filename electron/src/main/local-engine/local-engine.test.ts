@@ -172,6 +172,7 @@ describe('LocalEngine', () => {
     const first = await engineWith(roomy); await first.prepare(request('rules', 'a')); await first.dispose();
     const second = await engineWith(tight, 60_000, 1024 ** 3); await second.prepare(request('rules', 'a'));
     expect(args(roomy)).not.toContain('--cpu-moe');
+    expect(second.status()).toMatchObject({ state: 'awake', light: true });
     expect(args(tight)).toEqual(expect.arrayContaining(['--cpu-moe', '--moe-cache-mib', '--no-repack']));
   });
 
