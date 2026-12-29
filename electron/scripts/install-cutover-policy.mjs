@@ -580,6 +580,15 @@ const ownerCommandsRuntime = {
   mainSHA256: 'e16a9eb8ad8d1446f7fd955362f3fc31ac9784508e8c5234430fc4b3d5163445',
   asarSHA256: '49d21a97e274c70bb7fdb6d2afd520f4ebf2d61a7df633cd4dd4781ec23d9324',
 };
+// Owner-approved 2026-12-29 build (claude/boundaries-20261229): four conversations at once on her own engine, group talk
+// without being called, one page for who may do what, and her browser and new videos from the owner's WeChat, over the
+// owner commands build. WeChat resources change: replies are written in parallel, group lines are followed, and a picture
+// of her browser can be sent to the owner.
+const boundariesRuntime = {
+  sourceSHA256: '92252735f488bb2d1b5134b9ec95d5c1a51c3d4656f24c6a2b3e61ee37700d53',
+  mainSHA256: '126e3ee39dd031467d9a306ce3e589ac74f26f65e8b861562f5bb55f18996953',
+  asarSHA256: '1b5d72dfba06d95bb5cdf8c0c49b0fece829ef67e9ec0adf3c265b2b39d0b5d8',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -792,6 +801,7 @@ const reviewedRuntimeManifest = [
   { runtime: steadyCareRuntime, previous: freeSwitchingRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: localFirstRuntime, previous: steadyCareRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: ownerCommandsRuntime, previous: localFirstRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: boundariesRuntime, previous: ownerCommandsRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
