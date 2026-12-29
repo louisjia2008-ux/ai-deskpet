@@ -15,7 +15,7 @@ const siteName = (text: string): string => text.replace(/(?:今早|今天|更新
   .replace(/^(?:和|及|与|and\b|[\s、，,;；&|·—-])+|[\s、，,;；&|·—-]+$/giu, '');
 /** A closing line that names several sources. Text that is more than names is left for the rules below. */
 const citedSites = (all: string, cited: string, before: string, videoLinks: boolean): string => {
-  const parts = cited.split(/https?:\/\/[^\s<>）)]+/u);
+  const parts = cited.split(/https?:\/\/[^\s<>）)、，。；]+/u);
   if (parts.some(part => /[。！？!?]/u.test(part) || [...part].length > 60)) return all;
   const names = [...new Set(parts.map(siteName).filter(Boolean))];
   // A video the text only names here is still what the owner asked for.
