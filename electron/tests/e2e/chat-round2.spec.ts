@@ -231,7 +231,13 @@ require(${JSON.stringify(entry)});
     await expect(page.locator('.message.assistant').last()).toHaveAttribute('data-status', 'complete');
     await expect(page.locator('.message.assistant').last()).toContainText('ROUND2_CRON_COMPLETE');
     const schedules = await page.evaluate((id) => window.deskpet.chatWork.listCron(id), researchSession);
-    expect(schedules).toHaveLength(1); expect(schedules[0]).toMatchObject({ sessionId: researchSession, expression: '* * * * *', timezone: 'UTC', allowedCapabilities: ['math.calculate', 'workspace.write'], enabled: true, cancelledAt: null });
+    expect(schedules).toHaveLength(1); expect(schedules[0]).toMatchObject({ sessionId: researchSession, expression: '* * * * *', timezone: 'UTC', allowedCapabilities: ['math.calculate', 'workspace.write'], enabled: true, cancelledAt: null, trial: true });
+    // It writes a file, so it stays on trial until the owner trusts it on the schedules page.
+    await page.locator('nav').getByRole('button', { name: 'Schedules', exact: true }).click();
+    await page.getByRole('button', { name: 'Let it run by itself', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Let it run by itself', exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('schedule-trusted.png') });
+    await page.locator('nav').getByRole('button', { name: 'Chat', exact: true }).click();
     const panel = page.locator('.chat-work-panel'); if (!await panel.getAttribute('open').then((value) => value !== null)) await page.getByText('Tasks, history & schedules', { exact: true }).click();
     const cron = page.locator(`[data-cron-id="${schedules[0]!.id}"]`); await expect(cron).toBeVisible();
     await expect(panel).toContainText('they do not run after the app exits');

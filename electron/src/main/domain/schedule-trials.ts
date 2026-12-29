@@ -39,10 +39,12 @@ export class ScheduleTrials {
   note(schedule: ChatCronSchedule, zh: boolean): string | null {
     const trial = this.controls.get().trials[schedule.id];
     if (!trial) return null;
+    // QQ and Telegram may not decide this, so a result that also goes there says where the answer counts.
+    const elsewhere = schedule.qqDelivery || schedule.telegramDelivery, where = !elsewhere ? '' : zh ? '在桌面或微信里' : ' on the desktop or in WeChat';
     if (!writes(schedule)) {
-      return trial.shown > 0 ? null : zh ? '（这是新任务的第一次结果。不想要了就说「停掉」。）' : '(First result of a new task. Say “stop this task” if you do not want it.)';
+      return trial.shown > 0 ? null : zh ? `（这是新任务的第一次结果。不想要了就${where}说「停掉」。）` : `(First result of a new task. Say “stop this task”${where} if you do not want it.)`;
     }
-    return zh ? '（试做，没有保存文件。满意就说「以后直接做」，不要了就说「停掉」。）' : '(Trial run; no file was saved. Say “do it automatically” to let it save, or “stop this task”.)';
+    return zh ? `（试做，没有保存文件。满意就${where}说「以后直接做」，不要了就说「停掉」。）` : `(Trial run; no file was saved. Say “do it automatically”${where} to let it save, or “stop this task”.)`;
   }
 
   async shown(schedule: ChatCronSchedule): Promise<void> {

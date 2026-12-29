@@ -36,6 +36,13 @@ it('lets a task that only reports run by itself after a few results, and says so
   expect(trials.active(news)).toBe(false);
 });
 
+it('says where to answer when the result also goes to a place that may not decide', async () => {
+  const trials = new ScheduleTrials(controls, () => [report], vi.fn()), away = { ...report, qqDelivery: { bindingId: 'b', revision: 1 } } as unknown as ChatCronSchedule;
+  await trials.begin(report);
+  expect(trials.note(report, true)).not.toContain('在桌面或微信里'); expect(trials.note(away, true)).toContain('满意就在桌面或微信里说「以后直接做」');
+  expect(splitTrialNote(`结果\n\n${trials.note(away, false)}`).result).toBe('结果');
+});
+
 it('stops the task the owner names and never guesses between two', async () => {
   const cancel = vi.fn(async () => undefined), trials = new ScheduleTrials(controls, () => [report, news], cancel);
   await trials.begin(report); await trials.begin(news); await trials.shown(report); await trials.shown(news);

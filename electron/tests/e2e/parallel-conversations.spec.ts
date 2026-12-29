@@ -87,6 +87,8 @@ test('the owner can leave a reply, talk elsewhere, tidy up and come back to ever
     await expect(row(seeded.fast)).toHaveAttribute('data-run', 'unread');
     await open(seeded.fast); await expect(answer).toContainText('答：你好'); await expect(row(seeded.fast)).not.toHaveAttribute('data-run', /./u);
 
+    // The owner asked to be asked before anything is looked up.
+    await page.evaluate(() => window.deskpet.owner!.set({ setting: 'ask-before-web', value: 'on' }));
     // One waits for a yes and says so from the list, while another is being written.
     await open(seeded.web); await say('读个网页'); await expect(page.locator('.chat-approval')).toBeVisible();
     await open(seeded.slow); await box.fill(''); await say('慢慢讲第二个故事'); await expect(answer.last()).toContainText('前半句，');

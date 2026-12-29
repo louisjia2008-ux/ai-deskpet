@@ -105,13 +105,15 @@ test('desktop cron delivers only its opted-in occurrence and suppresses its queu
         .poll(
           async () =>
             page.evaluate(
-              ({ id, answer }) =>
+              ({ id, answer, first }) =>
                 window.deskpet.chat
                   .listMessages(id)
                   .then((messages) =>
-                    messages.some((m) => m.role === 'assistant' && m.status === 'complete' && m.content === answer),
+                    messages.some((m) => m.role === 'assistant' && m.status === 'complete'
+                      // Only the first result of a new schedule carries the app's own line about it.
+                      && (first ? m.content.startsWith(answer + '\n\n') : m.content === answer)),
                   ),
-              { id: session.id, answer: 'Fixture scheduled result ' + n },
+              { id: session.id, answer: 'Fixture scheduled result ' + n, first: n === 1 },
             ),
           { timeout: 20_000 },
         )

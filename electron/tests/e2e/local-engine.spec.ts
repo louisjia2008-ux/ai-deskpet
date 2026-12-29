@@ -59,7 +59,7 @@ test('her own model wakes for a message, reads the next one ahead word for word,
     await page.locator('nav').getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('tab', { name: '模型服务', exact: true }).click();
     const panel = page.getByRole('region', { name: '她自己的本机模型' });
-    await expect(panel.getByText('请选择文件夹，或接上它所在的硬盘。')).toBeVisible();
+    await expect(panel.getByPlaceholder('还没有选择文件夹')).toBeVisible();
     await panel.getByRole('button', { name: '选择文件夹' }).click();
     await expect(panel.getByText('准备好了，现在不占内存')).toBeVisible();
     await expect(panel.getByText('模型: Fixture-Q4')).toBeVisible();

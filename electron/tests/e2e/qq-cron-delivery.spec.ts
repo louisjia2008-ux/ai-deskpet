@@ -97,11 +97,14 @@ test('a desktop schedule sends its result to the bound QQ private chat only whil
     const schedules = () => page.evaluate(id => window.deskpet.chatWork.listCron(id), session.id);
     await expect.poll(async () => (await schedules()).length).toBe(1);
     await expect.poll(async () => !(await interaction())).toBe(true);
+    const firstResult = '\n\n（这是新任务的第一次结果。不想要了就说「停掉」。）';
     const runNext = async (n: number) => {
       const due = (await schedules())[0]!.nextRunAt!;
       await app!.evaluate((_, ms) => (globalThis as unknown as { __fixtureCronClock: (time: number) => void }).__fixtureCronClock(ms), Date.parse(due) + 1000);
       await expect.poll(() => page.evaluate(({ id, answer }) => window.deskpet.chat.listMessages(id).then(messages =>
-        messages.some(message => message.role === 'assistant' && message.status === 'complete' && message.content === answer)), { id: session.id, answer: `Fixture scheduled result ${n}\n${source}` }), { timeout: 20_000 }).toBe(true);
+        messages.some(message => message.role === 'assistant' && message.status === 'complete' && message.content === answer)),
+      // Only the first result of a new schedule carries the app's own line about it.
+      { id: session.id, answer: `Fixture scheduled result ${n}\n${source}${n === 1 ? firstResult : ''}` }), { timeout: 20_000 }).toBe(true);
     };
     const delivered = (n: number) => texts().filter(text => text === `Fixture scheduled result ${n}\n（合成天气网说的）`);
 
