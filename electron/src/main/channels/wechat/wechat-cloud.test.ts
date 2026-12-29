@@ -989,3 +989,21 @@ it('plans normal owner chat bubbles after a daily brief, while other modes keep 
   expect(group).toMatchObject({ reply: lines.join(' ') });
   expect(group).not.toHaveProperty('parts');
 });
+
+it('writes to the owner and to a group at the same time, and answers a command meanwhile', async () => {
+  const waiting: Array<() => void> = [];
+  const slow = async () => { await new Promise<void>(resolve => waiting.push(resolve)); return { reply: '写好了。', sticker: false }; };
+  const f = await fixture({ assistant: slow, groupAssistant: slow, ownerCommand: async () => '现在有两条在写。' });
+  await f.bridge.configure({ private: f.route, groups: { [groupId]: f.route } });
+  const group = send(f.socket, request({ target: 'group', groupId, binding: groupBinding, history: [], speaker: 'member', ownerName: '阿明' }));
+  const owner = send(f.socket, request());
+  await vi.waitFor(() => expect(waiting).toHaveLength(2));
+  // One conversation still never gets two answers at once.
+  expect(await send(f.socket, request())).toEqual(failure);
+  expect(await send(f.socket, request({ ownerCommand: true, history: [], stickers: false }))).toEqual({ reply: '现在有两条在写。' });
+  for (const done of waiting) done();
+  expect(await Promise.all([group, owner])).toEqual([expect.objectContaining({ reply: '写好了。' }), expect.objectContaining({ reply: '写好了。' })]);
+  const again = send(f.socket, request());
+  await vi.waitFor(() => expect(waiting).toHaveLength(3)); waiting[2]!();
+  expect(await again).toMatchObject({ reply: '写好了。' });
+});

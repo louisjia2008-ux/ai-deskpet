@@ -202,7 +202,7 @@ def cloud_request_from_bytes(raw):
     return request
 
 
-def _host_reply(runtime, request, *, timeout, response_limit, wait_hook=None):
+def _host_reply(runtime, request, *, timeout, response_limit, wait_hook=None, beats=True):
     wire = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
     if "validateKnowledgeReply" in request:
         if set(request) != {"binding", "validateKnowledgeReply"} or any(
@@ -230,7 +230,7 @@ def _host_reply(runtime, request, *, timeout, response_limit, wait_hook=None):
             nonlocal beat
             if wait_hook is not None:
                 wait_hook()
-            if time.monotonic() >= beat:
+            if beats and time.monotonic() >= beat:
                 refresh_heartbeat(runtime)
                 beat = time.monotonic() + HEARTBEAT_SECONDS
 
@@ -434,8 +434,13 @@ def read_tool_plan(runtime, request):
     return {"reply": reply, "sticker": False}
 
 
-def article_reply_plan(runtime, request):
-    value = _host_reply(runtime, request, timeout=PRIVATE_REPLY_TIMEOUT, response_limit=CLOUD_RESPONSE_LIMIT)
+def drafting(stop):
+    """Waiting in a draft's thread: it can be withdrawn, and the listener itself says that it is alive."""
+    return {} if stop is None else {"wait_hook": stop, "beats": False}
+
+
+def article_reply_plan(runtime, request, *, stop=None):
+    value = _host_reply(runtime, request, timeout=PRIVATE_REPLY_TIMEOUT, response_limit=CLOUD_RESPONSE_LIMIT, **drafting(stop))
     if isinstance(value, dict) and "reply" in value:
         value["reply"] = clean_reply_text(value["reply"])
     if not isinstance(value, dict) or set(value) != {"reply"} or not valid_assistant_reply(value["reply"]):
@@ -443,8 +448,8 @@ def article_reply_plan(runtime, request):
     return {"reply": value["reply"], "sticker": False}
 
 
-def rich_reply_plan(runtime, request):
-    value = _host_reply(runtime, request, timeout=GROUP_REPLY_TIMEOUT, response_limit=CLOUD_RESPONSE_LIMIT)
+def rich_reply_plan(runtime, request, *, stop=None):
+    value = _host_reply(runtime, request, timeout=GROUP_REPLY_TIMEOUT, response_limit=CLOUD_RESPONSE_LIMIT, **drafting(stop))
     if isinstance(value, dict) and "reply" in value:
         value["reply"] = clean_reply_text(value["reply"])
     if not isinstance(value, dict) or set(value) != {"reply"} or not valid_assistant_reply(value["reply"]):
@@ -452,11 +457,11 @@ def rich_reply_plan(runtime, request):
     return value["reply"]
 
 
-def cloud_reply_plan(runtime, request, fingerprint, *, wait_hook=None):
+def cloud_reply_plan(runtime, request, fingerprint, *, stop=None):
     # The owner's private chat may run DeskPet's full chat loop with tools.
     private = request["target"] == "private"
     value = _host_reply(runtime, request, timeout=PRIVATE_REPLY_TIMEOUT if private else GROUP_REPLY_TIMEOUT,
-                        response_limit=CLOUD_RESPONSE_LIMIT, **({'wait_hook': wait_hook} if wait_hook is not None else {}))
+                        response_limit=CLOUD_RESPONSE_LIMIT, **drafting(stop))
     if isinstance(value, dict) and value == {"error": "reply.invalid"}:
         raise ReplyRejected("DeskPet 没有生成可发送的回复。")
     required = {"reply", "sticker", "routeFingerprint"}

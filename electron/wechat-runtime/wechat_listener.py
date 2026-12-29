@@ -26,6 +26,7 @@ from wechat_bubbles import owner_reply_parts, part_ends
 from wechat_db_channel import DatabaseReader, DatabaseUnavailable
 from wechat_db_guest import digest_group_id
 from wechat_db_intake import DbIntake, DbScope
+from wechat_drafts import ReplyDrafts
 from wechat_friend_replies import FriendReplyLane, authorize_friend
 from wechat_login_recovery import LoginRecovery
 from wechat_digest_groups import current_pins as digest_group_pins, digest_group_control
@@ -2069,21 +2070,24 @@ def authorize_moment_answer(state, settings, runtime, request, draft_id):
     return state.moment_answer_context(request["binding"], draft_id, event)
 
 
-def owner_turn_waiting(state, binding):
+def owner_turn_waiting(state, binding, drafts=None):
     queue = state.pending(binding)
     if any(database_queue_command(event.observation or {}) for event in queue):
         return True
+    if drafts is not None and drafts.writing(binding):
+        # DeskPet is still writing to the owner; meanwhile the others can be served.
+        return False
     if len(queue) == 1 and (queue[0].observation.get("owner_burst") or {}).get("hold"):
         return False
     return bool(queue) and not state.queue_paused(binding) and not state.uncertain(binding)
 
 
-def owner_priority_check(state, settings, runtime, binding, reader):
+def owner_priority_check(state, settings, runtime, binding, reader, drafts=None):
     next_poll = 0.0
 
     def check(*, force=False):
         nonlocal next_poll
-        if is_paused(runtime) or owner_turn_waiting(state, binding):
+        if is_paused(runtime) or owner_turn_waiting(state, binding, drafts):
             raise ReplyYielded()
         now = time.monotonic()
         if not force and now < next_poll:
@@ -2103,6 +2107,25 @@ def owner_priority_check(state, settings, runtime, binding, reader):
             raise ReplyYielded()
 
     return check
+
+
+OWNER_STOP = re.compile(r"[/／]stop|停|停下|停一下|别写了|别说了|不用回了", re.IGNORECASE)
+STOPPED_NOTICE = "好，停下了。"
+
+
+def stop_owner_reply(state, binding, drafts):
+    """The owner says stop while the reply is still being written: it is withdrawn, and never sent."""
+    if not drafts.writing(binding):
+        return False
+    head, *later = state.pending(binding) or (None,)
+    stop = next((event for event in later if event.status == "pending" and "text" in (event.observation or {})
+                 and OWNER_STOP.fullmatch(event.observation["text"].strip())), None)
+    if stop is None or not state.withdraw_until(binding, stop.id):
+        return False
+    drafts.drop(binding)
+    state.prepare(stop.id, STOPPED_NOTICE, presentation={"ownerInputNotice": True, "ephemeralReply": True})
+    log("delivery", target="private", outcome="stopped_by_owner")
+    return True
 
 
 def run(state, settings, path, runtime, *, state_path=None):
@@ -2136,6 +2159,7 @@ def run(state, settings, path, runtime, *, state_path=None):
     reader = DatabaseReader()
     guard = QueueGuard()
     friend_lane = FriendReplyLane()
+    drafts = ReplyDrafts()
     send_failures = {}
     announced = None
     prune_samples_after = 0.0
@@ -2166,6 +2190,7 @@ def run(state, settings, path, runtime, *, state_path=None):
                 except (ui.TestError, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
                     pass  # A failed watchdog must not stop normal replies.
             if paused:
+                drafts.keep(lambda *_: False)
                 write_status(runtime, "paused", friends=friend_lane.status(state, 'paused') or None)
                 time.sleep(ACTIVE_POLL)
                 continue
@@ -2230,8 +2255,14 @@ def run(state, settings, path, runtime, *, state_path=None):
                                 statuses[entry] = "send_preflight_blocked"
                             continue
                         if target == "private" and state.queue_paused(binding):
+                            drafts.drop(binding)
                             statuses[entry] = "queue_paused"
                             continue
+                        if target == "group" and drafts.ready(bindings["private"]) and statuses["private"] in ("ready", "queue_full"):
+                            # The owner's reply is there: it goes out before anything else is typed.
+                            continue
+                        if target == "private" and stop_owner_reply(state, binding, drafts):
+                            queue = state.pending(binding)
                         queue = drop_expired(state, binding, target, queue)
                         if not queue:
                             continue
@@ -2245,6 +2276,7 @@ def run(state, settings, path, runtime, *, state_path=None):
                                     announce_reply(runtime, binding)
                                 continue
                         head = event.id
+                        draft = drafts.find(binding, head)
                         if "database" not in event.observation or not database_event_allowed(state, settings, runtime, event):
                             if target == "group" and "group_social_trigger" in event.observation:
                                 # A queued voluntary turn may no longer qualify after a listener update.
@@ -2269,18 +2301,30 @@ def run(state, settings, path, runtime, *, state_path=None):
                                 if outcome in ("group_removed", "policy_changed"):
                                     state.skip(event.id)
                                 continue
-                            if (event.status == "pending"
+                            if (event.status == "pending" and draft is None
                                     and group_speaker(state, settings, bindings, target, event.observation).get("speaker") != "owner"
                                     and group_request_flooding(recent_requests, binding, event.observation, time.monotonic())):
                                 state.skip(event.id)
                                 log("delivery", target=target, outcome="rate_limited")
                                 continue
+                        if draft is not None and not draft.settled():
+                            head = None  # Still being written: neither done nor failed.
+                            continue
                         if event.status == "pending" and rich is not None:
                             request = {"target": target, "groupId": reply_group_id(target, active_settings), "binding": binding,
                                        "eventId": event.id, "text": asked, "history": [], "split": False, "stickers": False,
                                        "rich": rich}
                             try:
-                                reply = GIVE_UP_NOTICE if event.id in guard.notice_due else rich_reply_plan(runtime, request)
+                                if event.id in guard.notice_due:
+                                    reply = GIVE_UP_NOTICE
+                                else:
+                                    draft = draft or drafts.start(binding, event.id, lambda stop, request=request:
+                                                                  rich_reply_plan(runtime, request, stop=stop), guest=target != "private")
+                                    if draft is None or not draft.settled():
+                                        head = None
+                                        continue
+                                    drafts.take(binding)
+                                    reply = draft.future.result()
                             except (ui.TestError, OSError, ValueError, subprocess.SubprocessError):
                                 statuses[entry] = "rich_reply_unavailable"
                                 log("delivery", target=target, outcome=statuses[entry])
@@ -2321,6 +2365,9 @@ def run(state, settings, path, runtime, *, state_path=None):
                                                  and owner_command_candidate(event.observation["text"]))
                             try:
                                 owner = target == "private"
+                                if draft is not None:
+                                    # What was asked, and by which route, stays as it was when DeskPet began to write.
+                                    preferences, fingerprint, route, _, _, _, _ = draft.kept
                                 history = state.history(binding, for_cloud=fingerprint is not None, owner=owner)
                                 request = {"target": target, "groupId": group_id, "binding": binding,
                                            "eventId": event.id, "text": asked, "history": history,
@@ -2330,27 +2377,34 @@ def run(state, settings, path, runtime, *, state_path=None):
                                 plan = None
                                 command = False
                                 local_result_request = None
-                                if heard and not heard.get("heard"):
+                                write = None
+                                if draft is not None:
+                                    _, _, _, history, request, daily_digests, command = draft.kept
+                                elif heard and not heard.get("heard"):
                                     # Nothing to answer: ask again rather than guess at what was said.
                                     plan = {"reply": VOICE_UNHEARD_REPLY, "sticker": False}
                                     command = True
-                                if event.id in guard.notice_due:
+                                if draft is None and event.id in guard.notice_due:
                                     plan = {"reply": GIVE_UP_NOTICE, "sticker": False}
                                     command = True
-                                if plan is None and article is not None:
-                                    plan = article_reply_plan(runtime, {**request, "article": article, "history": []})
+                                asking = draft is None and plan is None
+                                if asking and article is not None:
+                                    def write(stop, request={**request, "article": article, "history": []}):
+                                        return article_reply_plan(runtime, request, stop=stop)
                                     command = True
-                                if plan is None and read_tool_candidate(request["text"], settings["account_name"], target):
+                                    asking = False
+                                if asking and read_tool_candidate(request["text"], settings["account_name"], target):
                                     plan = read_tool_plan(runtime, request)
                                     command = True
-                                if plan is None and candidate_command:
+                                if asking and plan is None and candidate_command:
                                     plan = owner_command_plan(runtime, {**request, "history": []})
                                     command = plan is not None
-                                daily_digests = state.daily_digest_context(binding) if plan is None and target == 'private' else None
+                                if draft is None:
+                                    daily_digests = state.daily_digest_context(binding) if plan is None and target == 'private' else None
                                 reference_context = {"quote": quote} if quote is not None else {}
                                 if daily_digests is not None:
                                     reference_context['dailyDigests'] = daily_digests
-                                if plan is None and fingerprint is None:
+                                if asking and plan is None and fingerprint is None:
                                     if model is None:
                                         model = DeskPet()
                                     context_request = {**request, **({"quote": quote} if quote is not None else {})}
@@ -2359,8 +2413,18 @@ def run(state, settings, path, runtime, *, state_path=None):
                                                    **({"context": context} if context else {})}
                                     plan = model.reply_plan(event.id, target, model_text, history, model_input)
                                     local_result_request = context_request
-                                elif plan is None:
-                                    plan = cloud_reply_plan(runtime, {**request, **reference_context, "text": model_text}, fingerprint)
+                                elif asking and plan is None:
+                                    def write(stop, request={**request, **reference_context, "text": model_text}, fingerprint=fingerprint):
+                                        return cloud_reply_plan(runtime, request, fingerprint, stop=stop)
+                                if write is not None:
+                                    draft = drafts.start(binding, event.id, write, guest=not owner,
+                                                         kept=(preferences, fingerprint, route, history, request, daily_digests, command))
+                                if plan is None:
+                                    if draft is None or not draft.settled():
+                                        head = None
+                                        continue
+                                    drafts.take(binding)
+                                    plan = draft.future.result()
                             except ReplyRejected:
                                 if "group_social_trigger" in event.observation:
                                     state.skip(event.id)
@@ -2454,9 +2518,12 @@ def run(state, settings, path, runtime, *, state_path=None):
                             send_failures.pop(entry, None)
                         if head is not None and not escaped:
                             guard.settle(state, binding, target, head, statuses[entry], eligible_after)
-                if not desktop_yielded and not owner_turn_waiting(state, bindings['private']) and not is_paused(runtime):
-                    priority = owner_priority_check(state, settings, runtime, bindings['private'], reader)
-                    model = friend_lane.step(state, settings, path, runtime, reader, model, priority)
+                if not desktop_yielded and not owner_turn_waiting(state, bindings['private'], drafts) and not is_paused(runtime):
+                    priority = owner_priority_check(state, settings, runtime, bindings['private'], reader, drafts)
+                    model = friend_lane.step(state, settings, path, runtime, reader, model, priority, drafts)
+                answered = {*bindings.values(), *friend_lane.bindings()}
+                drafts.keep(lambda binding, event_id: binding in answered
+                            and next((event.id for event in state.pending(binding)), None) == event_id)
                 group_statuses = {group_id: {"status": statuses[group_id],
                                             "pending": state.pending_count(bindings[group_id]),
                                             "uncertain": len(state.uncertain(bindings[group_id]))}
@@ -2506,8 +2573,12 @@ def run(state, settings, path, runtime, *, state_path=None):
                     except (ui.TestError, OSError, ValueError, subprocess.SubprocessError) as recovery_error:
                         log_failure("waiting", recovery_error, "focus_recovery")
                 delay = ACTIVE_POLL if refocused else min(delay * 2, 30)
-            time.sleep(delay)
+            if drafts:
+                drafts.wait(delay)
+            else:
+                time.sleep(delay)
     finally:
+        drafts.close()
         friend_lane.close()
         if model:
             model.close()

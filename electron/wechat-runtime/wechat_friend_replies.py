@@ -120,7 +120,11 @@ def hear_friend_voices(request, response, reader, settings, priority):
         return
 
 
-def plan_reply(state, friend, binding, event, runtime, model, priority):
+class StillWriting(RuntimeError):
+    """DeskPet has not finished this friend's reply. Nothing failed."""
+
+
+def plan_reply(state, friend, binding, event, runtime, model, priority, drafts):
     from wechat_listener import PRIVATE_REPLY_REJECTED, VOICE_UNHEARD_REPLY
 
     text = event.observation['text']
@@ -138,7 +142,15 @@ def plan_reply(state, friend, binding, event, runtime, model, priority):
     request = friend_request(state, friend, binding, event, route)
     try:
         if route is not None:
-            planned = cloud_reply_plan(runtime, request, route, wait_hook=priority)
+            draft = drafts.find(binding, event.id)
+            if draft is not None and draft.kept != route:
+                drafts.drop(binding)
+                draft = None
+            draft = draft or drafts.start(binding, event.id, lambda stop: cloud_reply_plan(runtime, request, route, stop=stop), route)
+            if draft is None or not draft.settled():
+                raise StillWriting()
+            drafts.take(binding)
+            planned = draft.future.result()
         else:
             previous = state.history(binding, for_cloud=True)
             context = local_reply_context(runtime, request, prefs['model'])
@@ -248,7 +260,10 @@ class FriendReplyLane:
         return [{'status': self._status.get(friend_id, default), 'pending': state.pending_count(binding),
                  'uncertain': len(state.uncertain(binding))} for friend_id, binding in self._bindings.items()]
 
-    def step(self, state, settings, path, runtime, reader, model, priority):
+    def bindings(self):
+        return self._bindings.values()
+
+    def step(self, state, settings, path, runtime, reader, model, priority, drafts):
         from wechat_listener import release_unconfirmed
 
         try:
@@ -328,7 +343,7 @@ class FriendReplyLane:
                         self._status[key] = 'friend_binding_invalid'
                         continue
                     if event.status == 'pending':
-                        reply, presentation, model = plan_reply(state, friend, binding, event, runtime, model, priority)
+                        reply, presentation, model = plan_reply(state, friend, binding, event, runtime, model, priority, drafts)
                         if reply is None:
                             state.skip(event.id)
                             continue
@@ -340,6 +355,8 @@ class FriendReplyLane:
                         continue
                     self._status[key] = deliver_friend(state, settings, path, runtime, friend, binding, event, priority)
                     self._next[key] = time.monotonic() + (0 if self._status[key] in ('ready', 'checking', 'friend_rate_limited') else 10)
+                except StillWriting:
+                    continue
                 except ReplyYielded:
                     # The local helper has been shut down before the owner can use the model.
                     return None if model is not None and model.process.poll() is not None else model

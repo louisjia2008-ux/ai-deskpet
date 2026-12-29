@@ -49,7 +49,9 @@ class RichBridgeTest(unittest.TestCase):
             "cursors": {"message_0.db/fixture_owner": {"generation": "1" * 32, "local_id": len(rows)}}})
 
     def authorize(self, request):
-        return listener.authorize_cloud_request(self.state, self.settings, self.root, request)
+        # DeskPet asks from another process, also while a reply is being written.
+        with WeChatState(self.root / "listener.db") as ledger:
+            return listener.authorize_cloud_request(ledger, self.settings, self.root, request)
 
     def test_only_original_rich_request_is_authorized(self):
         self.assertEqual(self.authorize(self.request), "rich")
@@ -101,7 +103,7 @@ class RichBridgeTest(unittest.TestCase):
                 self.state.record_owner_digest('a' * 64, self.binding, 'groups', '合成日报', 100)
             expected['dailyDigests'] = self.state.daily_digest_context(self.binding, now=101)
 
-        def chat(_root, request, route):
+        def chat(_root, request, route, *, stop):
             self.assertEqual(route, fingerprint)
             self.assertEqual(request, expected)
             self.assertEqual(self.authorize(request), fingerprint)
@@ -161,7 +163,7 @@ class RichBridgeTest(unittest.TestCase):
             self.assertEqual(host.call_args.args[1], self.request)
 
     def test_listener_routes_rich_only_to_dedicated_host_then_normal_delivery(self):
-        def rich(_root, request):
+        def rich(_root, request, *, stop):
             self.assertEqual(request, self.request)
             self.assertEqual(self.authorize(request), "rich")
             return "Fixture rich reply"

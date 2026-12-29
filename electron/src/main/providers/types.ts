@@ -34,6 +34,8 @@ export interface ProviderChatRequest {
   tools?: ProviderToolDefinition[];
   temperature?: number;
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+  /** Someone other than the owner is waiting for this: it never takes the last place a service has. */
+  guest?: true;
   /** Her own engine: the place that already holds this conversation. */
   engineSlot?: number;
   maxOutputTokens?: number;

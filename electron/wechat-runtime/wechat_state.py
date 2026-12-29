@@ -1128,6 +1128,15 @@ class WeChatState:
                 WHERE id = ? AND status IN ('pending', 'prepared')
             """, (event_id,)).rowcount)
 
+    def withdraw_until(self, binding: str, event_id: str) -> bool:
+        """The owner called off what was asked before this message; nothing of it was sent."""
+        with self.db:
+            return bool(self.db.execute("""
+                UPDATE wechat_occurrences SET status = 'skipped', observation = NULL, reply = NULL
+                WHERE binding = ? AND status IN ('pending', 'prepared')
+                  AND sequence < (SELECT sequence FROM wechat_occurrences WHERE id = ? AND binding = ?)
+            """, (binding, event_id, binding)).rowcount)
+
     def give_up(self, event_id: str, reason: str) -> bool:
         """Let the conversation move on past a message that cannot be answered, keeping only why.
 

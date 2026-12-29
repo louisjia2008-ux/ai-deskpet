@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'wechat-runtime'))
 
 import wechat_listener as listener
+from wechat_drafts import ReplyDrafts
 from wechat_friend_replies import FRIEND_DECLINE, plan_reply
 from wechat_replies import ReplyYielded, cloud_request_from_bytes, local_reply_context
 from wechat_state import WeChatState
@@ -84,7 +85,7 @@ class FriendPolicyTest(unittest.TestCase):
         for command in ('发', '/pause-queue', '收件箱', '展开 群 1', '设置定时任务'):
             with self.subTest(command=command), patch('wechat_friend_replies.local_reply_context') as context:
                 event = SimpleNamespace(observation={'text': command})
-                reply, _, model = plan_reply(self.state, friend, self.friend_binding, event, self.root, None, Mock())
+                reply, _, model = plan_reply(self.state, friend, self.friend_binding, event, self.root, None, Mock(), ReplyDrafts())
                 self.assertEqual(reply, FRIEND_DECLINE)
                 self.assertIsNone(model)
                 context.assert_not_called()

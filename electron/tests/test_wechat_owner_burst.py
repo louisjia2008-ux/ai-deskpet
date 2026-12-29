@@ -141,10 +141,11 @@ class OwnerBurstTest(unittest.TestCase):
                           "text": lines[0], "ownerCommand": True, "history": [], "split": False, "stickers": False}
                 self.assertIsNone(listener.authorize_cloud_request(self.state, {}, self.root, direct))
             return {"private": "ready"}
-        def model(_runtime, request, *_args):
+        def model(_runtime, request, *_args, stop):
             self.assertGreaterEqual(self.now - started, 14)
             self.assertEqual(request["text"], "\n".join(lines))
-            self.assertEqual(listener.authorize_cloud_request(self.state, {}, self.root, request), "fixture-route")
+            with WeChatState(self.root / "fixture.db") as ledger:  # DeskPet asks from another process.
+                self.assertEqual(listener.authorize_cloud_request(ledger, {}, self.root, request), "fixture-route")
             return {"reply": "按你最后说的周五下午三点。", "sticker": False}
         def deliver(state, _binding, _target, event, *_args, **_kwargs):
             self.assertTrue(state.mark_attempted(event.id))

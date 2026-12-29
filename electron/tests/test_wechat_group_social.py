@@ -282,7 +282,9 @@ class GroupSocialTest(unittest.TestCase):
                     def host(_runtime, message, **_options):
                         checked = cloud_request_from_bytes((json.dumps(message) + "\n").encode())
                         self.assertEqual(checked["text"], text)
-                        self.assertEqual(listener.authorize_cloud_request(state, settings, self.root, checked), route if cloud else "local")
+                        # DeskPet asks from another process while the reply is written.
+                        with WeChatState(self.root / "legacy.db") as ledger:
+                            self.assertEqual(listener.authorize_cloud_request(ledger, settings, self.root, checked), route if cloud else "local")
                         if cloud:
                             return {"reply": "留个位置呀", "sticker": False, "routeFingerprint": route}
                         return {"persona": None, "memories": []}

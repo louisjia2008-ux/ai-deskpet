@@ -246,7 +246,7 @@ export class ProviderService {
       ...captured,
       adapter: {
         async *streamChat(request, signal, options) {
-          const release = await admission.acquire(request.executionMode === 'background-text' ? 'background' : 'foreground', signal,
+          const release = await admission.acquire(request.executionMode === 'background-text' || request.guest ? 'background' : 'foreground', signal,
             { ...options, resourceKey, ...(isLocalEngine(provider) ? { capacity: ENGINE_PLACES, share: provider.id } : { capacity: resourceKey === LOCAL_MODEL_POOL ? 1 : REMOTE_CAPACITY }) });
           let preparedRecord: Parameters<ProviderDispatchHooks['prepared']>[0] | undefined;
           let adapterEntered = false, turn: { slot: number; done(): void } | void = undefined;

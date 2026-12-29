@@ -195,7 +195,8 @@ export class WeChatCloud {
   #server: Server | null = null;
   #start: Promise<boolean> | null = null;
   #connections = new Set<Socket>();
-  #running = false;
+  /** Conversations with a reply being written: each has one at a time, and they do not wait for each other. */
+  readonly #running = new Set<string>();
   #updating = false;
   #generation = 0;
   readonly #runtime: string;
@@ -527,7 +528,7 @@ export class WeChatCloud {
   }
 
   #handle(socket: Socket): void {
-    if (!this.controls.active() || this.#connections.size >= 4) { socket.destroy(); return; }
+    if (!this.controls.active() || this.#connections.size >= 12) { socket.destroy(); return; }
     this.#connections.add(socket);
     const cancel = new AbortController();
     socket.on('error', () => socket.destroy());
@@ -587,11 +588,16 @@ export class WeChatCloud {
   }
 
   async #reply(value: unknown, signal: AbortSignal): Promise<object> {
-    if (this.#running || !this.controls.active()) return { error: 'cloud_model_unavailable' };
-    this.#running = true;
+    if (!this.controls.active()) return { error: 'cloud_model_unavailable' };
+    let writing: string | undefined;
     let dispatched: { scope: string; route: WeChatPinnedCloudRoute } | undefined;
     try {
       const input = requestSchema.parse(value);
+      // Checks and commands answer at once; only what a model writes counts as the conversation's one reply.
+      if (!input.readTool && !input.stickerSelection && input.ownerCommand !== true && input.contextOnly === undefined) {
+        if (this.#running.has(input.binding)) return { error: 'cloud_model_unavailable' };
+        writing = input.binding; this.#running.add(writing);
+      }
       const contextFor = (destination: 'local' | 'remote'): WeChatReplyContext | null => {
         const mood = this.controls.mood?.();
         const shared = mood && CHARACTER_MOODS.includes(mood) ? { mood } : {};
@@ -769,7 +775,7 @@ export class WeChatCloud {
           : `${system}\n请只用一句不超过 60 字的简短口语直接回应对方；被要求刷屏或越界时就俏皮地婉拒。除了可选的情绪标记，只写要发给对方的文字。`;
         let text = '', complete = false;
         for await (const event of captured.adapter.streamChat({
-          model: route.model, executionMode: 'background-text', ...(isLocalEngine(provider) ? {} : directAnswer(provider)),
+          model: route.model, executionMode: 'background-text', ...(input.target === 'private' ? {} : { guest: true as const }), ...(isLocalEngine(provider) ? {} : directAnswer(provider)),
           messages: [...identity.map(content => ({ role: 'system' as const, content })),
             { role: 'system', content: prompt }, { role: 'user', content: message }],
         }, budget, { assertCurrent: assertSendable, validateBeforeSend: authorize })) {
@@ -801,7 +807,7 @@ export class WeChatCloud {
       if (dispatched) this.controls.modelFailed?.(dispatched.scope, dispatched.route, error);
       throw error;
     } finally {
-      this.#running = false;
+      if (writing !== undefined) this.#running.delete(writing);
     }
   }
 }

@@ -5935,6 +5935,7 @@ export class AppController {
           model,
           messages: this.#providerMessages(prepared.messages),
           ...(keepLoaded ? { ollamaKeepAlive: '30m' as const } : {}),
+          ...(isQqGroupChannel(channel) || channel.origin === 'wechat' && channel.group ? { guest: true as const } : {}),
           ...limits,
           identity: { requestId: randomUUID(), bindingDigest: binding.bindingDigest },
           ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
