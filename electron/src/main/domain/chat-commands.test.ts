@@ -101,13 +101,17 @@ describe('everyday commands', () => {
 
   it('changes how long she thinks only where the model can do it', async () => {
     const { run, efforts } = setup();
-    expect(await run('/effort')).toBe('思考强度：自动\n可选：auto（自动）、off（不思考）、high（高）');
-    expect(await run('/effort medium')).toBe('kitty-qwen-27b 不支持「中」，没有改。可选：自动、不思考、高。');
+    expect(await run('/effort')).toBe('思考强度：自动\n可选：auto（自动）、off（不思考）');
+    expect(await run('/effort high')).toBe('kitty-qwen-27b 不支持「高」，没有改。可选：自动、不思考。');
     expect(efforts).toEqual({});
+    await run('/provider openai');
+    expect(await run('/effort 不思考')).toContain('没有改');
     expect(await run('/effort 高')).toBe('思考强度改为高。回答会慢一些。');
     expect(efforts).toEqual({ qq: 'high' });
     expect(await run('/effort 随便')).toContain('可选');
-    expect(await run('/status')).toBe('当前：Ollama · kitty-qwen-27b\n思考强度：高\n没有未解决的故障');
+    expect(await run('/status')).toBe('当前：OpenAI · gpt-6.1-sol\n思考强度：高\n没有未解决的故障');
+    // A choice the next model cannot do is not claimed.
+    await run('/provider ollama'); expect(await run('/status')).toContain('思考强度：自动');
   });
 
   it('starts over, stops what runs here and keeps quiet for a while', async () => {

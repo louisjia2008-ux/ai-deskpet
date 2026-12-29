@@ -10,7 +10,7 @@ import { OwnerControls } from './owner-controls';
 import { ownerSettingsCatalog } from './owner-settings-catalog';
 import type { OwnerSettingsHost } from './owner-settings-catalog';
 
-const provider = (id: string, name: string, model: string, local: boolean): ProviderConfig => ({ id, name, model, enabled: true, localExecutionConfirmed: local } as ProviderConfig);
+const provider = (id: string, name: string, model: string, local: boolean): ProviderConfig => ({ id, name, model, enabled: true, localExecutionConfirmed: local, kind: local ? 'ollama' : 'openai', baseUrl: local ? 'http://127.0.0.1:11434/v1' : 'https://api.openai.com/v1' } as ProviderConfig);
 const own = provider('11111111-1111-4111-8111-111111111111', '她的本机引擎', 'qwen4-35b', true), cloud = provider('22222222-2222-4222-8222-222222222222', 'OpenAI', 'gpt-6.3-sol', false);
 let root = '', controls: OwnerControls, policy: ProactivePolicy, state: { paused: boolean; route: { providerId: string; model: string | null }; theme: string; shared: string[] };
 const said = { place: 'wechat', key: 'wechat', zh: true, typed: false, trusted: true } as const;
@@ -71,6 +71,9 @@ it('sets the daily summary time, the look and the thinking level, and hides what
   await settings().change('小结', '关', said); expect(controls.get().summary).toEqual({ enabled: false, time: '21:00' });
   await settings().change('外观', '深色', said); expect(state.theme).toBe('dark');
   await settings().change('微信思考强度', '高', said); expect(controls.effort('wechat')).toBe('high');
+  expect(await settings().change('微信思考强度', '中', said)).toMatchObject({ status: 'applied' });
+  state.route = { providerId: own.id, model: null };
+  expect(await settings().change('微信思考强度', '低', said)).toEqual({ status: 'unknown-value', text: '「微信思考强度」可以写：自动、不思考' });
   const listed = await settings().list(true);
   expect(listed.some(item => item.id === 'voice')).toBe(false);
   const local = ownerSettingsCatalog({ ...host(), wechat: null }).map(item => item.id);

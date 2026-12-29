@@ -120,7 +120,8 @@ test('answers /model and /provider in desktop chat without a model request, then
     await composer.fill('/'); await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeInViewport({ ratio: 1 }); await expect(composer).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath('commands.png') });
     await composer.fill('/ef'); await composer.press('Tab'); await expect(composer).toHaveValue('/effort ');
-    await say('/effort high', 'Thinking is now high');
+    await say('/effort high', 'does not support high; nothing changed');
+    await say('/effort off', 'Thinking is now off');
     // A setting that matters is only asked about; the owner's own words change it, and undo puts it back.
     await say('/set diary on', /diary/iu);
     await say('/undo', /Undone/u);
@@ -129,7 +130,7 @@ test('answers /model and /provider in desktop chat without a model request, then
     await say('After the new start', 'Reply from alpha.');
     const sent = JSON.stringify(requests.at(-1)?.messages);
     expect(sent).toContain('After the new start'); expect(sent).not.toContain('Hello again'); expect(sent).not.toContain('Thinking is now');
-    expect((requests.at(-1) as unknown as { reasoning_effort?: string }).reasoning_effort).toBe('high');
+    expect((requests.at(-1) as unknown as { reasoning_effort?: string }).reasoning_effort).toBe('none');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const controls = page.getByRole('region', { name: 'Settings by chat' });
     await expect(controls).toContainText('Undone'); await controls.scrollIntoViewIfNeeded();

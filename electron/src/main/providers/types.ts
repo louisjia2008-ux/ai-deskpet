@@ -33,7 +33,7 @@ export interface ProviderChatRequest {
   messages: ProviderChatMessage[];
   tools?: ProviderToolDefinition[];
   temperature?: number;
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
   maxOutputTokens?: number;
   outputTokenParameter?: 'max_tokens' | 'max_completion_tokens';
   contextBudget?: {

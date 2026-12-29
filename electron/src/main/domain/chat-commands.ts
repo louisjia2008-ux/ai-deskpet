@@ -219,7 +219,7 @@ export class ChatCommands {
       case 'effort': {
         if (!argument) return (zh ? '思考强度：' : 'Thinking: ') + effortNow + (levels.length > 1 ? (zh ? '\n可选：' : '\nChoices: ') + levels.map(level => `${level}${zh ? `（${effortLabel(level, true)}）` : ''}`).join(zh ? '、' : ', ') : '');
         const wanted = parseEffort(argument);
-        if (wanted === null) return zh ? '可选：auto（自动）、off（不思考）、low（低）、medium（中）、high（高）。' : 'Choices: auto, off, low, medium, high.';
+        if (wanted === null) return zh ? `可选：${levels.map(level => effortLabel(level, true)).join('、')}。` : `Choices: ${levels.join(', ')}.`;
         if (!levels.includes(wanted)) {
           return zh ? `${model ?? '这个模型'} 不支持「${effortLabel(wanted, true)}」，没有改。可选：${levels.map(level => effortLabel(level, true)).join('、')}。`
             : `${model ?? 'This model'} does not support ${wanted}; nothing changed. Choices: ${levels.join(', ')}.`;

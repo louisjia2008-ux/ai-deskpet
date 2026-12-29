@@ -3,8 +3,8 @@ import { proactiveMode, type ProactivePolicy, type ProactivePolicyInput } from '
 import type { CompanionPreferences } from '../shared/companion-journal';
 import type { KnowledgeFolder, KnowledgeSharing } from '../shared/knowledge';
 import type { Locale, ProviderConfig, Theme } from '../shared';
-import { effortLabel, parseEffort } from '../shared/reply-effort';
-import type { ReplyPlace } from '../shared/reply-effort';
+import { effortLabel, effortLevels, parseEffort } from '../shared/reply-effort';
+import type { ReplyEffort, ReplyPlace } from '../shared/reply-effort';
 import type { WeChatCloudRoute } from '../shared/wechat-channel';
 import type { OwnerControls } from './owner-controls';
 import { clockRange, clockTime, onOff, onOffOptions, showOnOff } from './domain/owner-settings';
@@ -80,9 +80,16 @@ export function ownerSettingsCatalog(host: OwnerSettingsHost): OwnerSetting[] {
     const { providerId, model } = decodeRoute(value), provider = host.providers().find(item => item.id === providerId);
     return provider ? `${provider.name} · ${model ?? provider.model}` : value;
   };
+  // Only what the model answering there can do, so “changed” is never an empty promise.
+  const levels = (place: ReplyPlace): readonly ReplyEffort[] => {
+    const route = place === 'wechat' ? wechat?.route() : null;
+    const provider = place === 'wechat' ? host.providers().find(item => item.id === route?.providerId) : host.activeProvider();
+    return provider ? effortLevels(provider, route?.model ?? provider.model) : ['auto'];
+  };
   const effort = (place: ReplyPlace, zh: string, en: string): OwnerSetting => ({
     id: `effort-${place}`, name: { zh, en }, tier: 'direct', words: place === 'desktop' ? ['思考强度', 'effort'] : [],
-    options: { zh: '自动、不思考、低、中、高', en: 'auto, off, low, medium, high' }, parse: parseEffort, read: () => controls.effort(place),
+    options: { zh: levels(place).map(level => effortLabel(level, true)).join('、'), en: levels(place).map(level => effortLabel(level, false)).join(', ') },
+    parse: text => { const level = parseEffort(text); return level !== null && levels(place).includes(level) ? level : null; }, read: () => controls.effort(place),
     show: (value, chinese) => effortLabel(parseEffort(value) ?? 'auto', chinese), apply: value => controls.setEffort(place, parseEffort(value) ?? 'auto'),
   });
   const frequency = (Object.keys(careFrequencies) as CareFrequency[]).find(key =>

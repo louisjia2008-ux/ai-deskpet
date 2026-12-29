@@ -5,7 +5,7 @@ import { isLocalEngine } from './local-engine';
 /** How long she thinks before a reply. `auto` leaves it to the app and the service, as before. */
 export const replyEfforts = ['auto', 'off', 'low', 'medium', 'high'] as const;
 export type ReplyEffort = typeof replyEfforts[number];
-export type WireEffort = 'none' | 'low' | 'medium' | 'high';
+export type WireEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
 
 /** Each place keeps its own choice, like its model. */
 export const replyPlaces = ['desktop', 'wechat', 'qq', 'telegram'] as const;
@@ -26,13 +26,20 @@ const words: Record<string, ReplyEffort> = {
 };
 export const parseEffort = (text: string): ReplyEffort | null => words[text.normalize('NFKC').trim().toLowerCase()] ?? null;
 
+const isQwen4 = (model: string): boolean => /qwen-?4/iu.test(model);
+const isOpenAi = (baseUrl: string): boolean => {
+  try { const url = new URL(baseUrl); return url.hostname === 'api.openai.com' && url.port === ''; } catch { return false; }
+};
+
 /** The levels a service is known to accept. A level that is not listed is never sent: an unknown field can make the
  * service refuse the whole reply. */
 export function effortLevels(provider: Pick<ProviderConfig, 'id' | 'kind' | 'baseUrl'>, model: string): readonly ReplyEffort[] {
-  // These models only think or do not think; several names for the same thing would promise a difference that is not there.
-  if (isLocalEngine(provider)) return ['auto', 'off', 'high'];
-  if (provider.kind === 'ollama') return /(?:^|\/)gpt-oss/iu.test(model) ? ['auto', 'low', 'medium', 'high'] : ['auto', 'off', 'high'];
-  if (provider.kind === 'openai' && /^(?:gpt-(?:[5-9]|\d{2,})|o\d)/iu.test(model)) {
+  // Measured 2026-12-29: Qwen4's own template knows off, low, high (its default) and xhigh, and refuses medium.
+  if (isLocalEngine(provider)) return isQwen4(model) ? ['auto', 'off', 'low', 'high'] : ['auto', 'off'];
+  // Other models think by default if they can, and one that cannot refuses every reply when told to.
+  if (provider.kind === 'ollama') return /(?:^|\/)gpt-oss/iu.test(model) ? ['auto', 'low', 'medium', 'high'] : ['auto', 'off'];
+  // Only OpenAI itself is called over /responses. The older interface that relays offer refuses a level next to tools.
+  if (provider.kind === 'openai' && isOpenAi(provider.baseUrl) && /^(?:gpt-(?:[5-9]|\d{2,})|o\d)/iu.test(model) && !/-(?:chat|pro)(?:-|$)/iu.test(model)) {
     return /^gpt-6\.1-terra(?:-|$)/iu.test(model) ? replyEfforts : ['auto', 'low', 'medium', 'high'];
   }
   return ['auto'];
@@ -41,5 +48,6 @@ export function effortLevels(provider: Pick<ProviderConfig, 'id' | 'kind' | 'bas
 export function wireEffort(settings: ReplyEffortSettings | undefined, place: ReplyPlace, provider: Pick<ProviderConfig, 'id' | 'kind' | 'baseUrl'>, model: string): WireEffort | undefined {
   const chosen = settings?.[place];
   if (chosen === undefined || !effortLevels(provider, model).includes(chosen)) return undefined;
-  return chosen === 'off' ? 'none' : chosen;
+  // Its high is what auto already does, so the owner's “high” asks for the level above.
+  return chosen === 'off' ? 'none' : chosen === 'high' && isLocalEngine(provider) ? 'xhigh' : chosen;
 }

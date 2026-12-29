@@ -90,7 +90,6 @@ export class OwnerSettings {
     if (before !== value) await this.#apply(entry, before, value, place, true);
   }
 
-  /** The question to put on an approval card, or null when the change needs none (or would change nothing). */
   /** Undoing is a change too: her undo of one that matters, or in a turn with someone else's words, is asked about. */
   async undoQuestion(trusted: boolean, zh: boolean): Promise<string | null> {
     const last = this.latest(), entry = last && await this.find(last.setting);
@@ -99,6 +98,7 @@ export class OwnerSettings {
     return zh ? `要撤销刚才的改动，把「${name}」改回${to}吗？` : `Undo the last change and set “${name}” back to ${to}?`;
   }
 
+  /** The question to put on an approval card, or null when the change needs none (or would change nothing). */
   async question(name: string, words: string, trusted: boolean, zh: boolean): Promise<string | null> {
     const entry = await this.find(name);
     if (!entry || (entry.tier === 'direct' && trusted)) return null;
