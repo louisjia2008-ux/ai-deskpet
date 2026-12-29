@@ -115,8 +115,10 @@ export class LocalEngine {
     return { ...this.#settings, state, problem: this.#problem, model: this.#installed?.name ?? null };
   }
 
-  async setFolder(dir: string): Promise<LocalEngineStatus> {
+  /** Null once the owner removes this model from the list. */
+  async setFolder(dir: string | null): Promise<LocalEngineStatus> {
     await this.sleep();
+    if (dir !== this.#settings.dir) await this.forget();
     this.#settings = localEngineSettingsSchema.parse({ dir });
     await this.#store.save(this.#settings);
     await this.#find();
@@ -205,6 +207,18 @@ export class LocalEngine {
     this.#disposed = true;
     this.#clearIdle();
     this.#child?.kill('SIGKILL');
+  }
+
+  /** The owner had something forgotten: nothing she has read may bring it back. */
+  async forget(): Promise<void> {
+    this.#next = null;
+    this.#ahead?.abort();
+    await this.#exclusive(async () => {
+      // Without a name, what the model holds right now is never written down either.
+      this.#live = null; this.#saved = true;
+      await pruneStates(this.#states, 0);
+      if (this.#ready) await this.#call('/slots/0?action=erase', {}).catch(() => undefined);
+    });
   }
 
   async sleep(): Promise<void> {

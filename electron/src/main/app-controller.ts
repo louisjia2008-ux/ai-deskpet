@@ -3143,7 +3143,11 @@ export class AppController {
     this.#ipc.register('chat:rename-session', consoleOnly, ({ id, title }) => this.#changeChatSessions(this.#chat.renameSession(id, title)));
     this.#ipc.register('chat:set-pinned', consoleOnly, ({ id, pinned }) => this.#changeChatSessions(this.#chat.setPinned(id, pinned)));
     this.#ipc.register('chat:set-archived', consoleOnly, ({ id, archived }) => this.#changeChatSessions(this.#chat.setArchived(id, archived), archived));
-    this.#ipc.register('chat:remove-session', consoleOnly, ({ id }) => this.#changeChatSessions(this.#chat.removeSession(id), true));
+    this.#ipc.register('chat:remove-session', consoleOnly, async ({ id }) => {
+      const result = await this.#changeChatSessions(this.#chat.removeSession(id), true);
+      await this.#engine.forget().catch(() => undefined);
+      return result;
+    });
     this.#ipc.register('chat:restore-session', consoleOnly, ({ id }) => this.#changeChatSessions(this.#chat.restoreSession(id)));
     this.#ipc.register('chat:list-messages', consoleOnly, ({ sessionId }) => this.#chat.listMessages(sessionId));
     this.#ipc.register('chat:claim-unfinished-topic', consoleOnly, ({ sessionId, greetingId }) => this.#repository.transaction(state => {
@@ -3338,6 +3342,7 @@ export class AppController {
         throw new Error(error instanceof Error && error.message === 'repository.commitUncertain' ? error.message : error instanceof Error && 'memoryRecallSuppressed' in error && error.memoryRecallSuppressed === true
           ? 'memory.forgetPending' : error instanceof Error && error.message === 'memory.forgetStale' ? 'memory.forgetStale' : 'memory.forgetFailed');
       } finally {
+        await this.#engine.forget().catch(() => undefined);
         await this.#syncDiaryVault().catch(() => undefined);
       }
     });
@@ -3369,7 +3374,11 @@ export class AppController {
     registerProviderIpc({
       ipc: this.#ipc, providers: this.#providers, modelBindings: this.#modelBindings, settings: this.#settings,
       routingChanged: () => { this.#fallbackConfigurationEpoch += 1; },
-      providersChanged: () => this.windows.send('console', 'providers:changed', this.#providers.list()),
+      providersChanged: () => {
+        const list = this.#providers.list();
+        if (this.#engine.status().dir !== null && !list.some(item => item.id === LOCAL_ENGINE_ID)) void this.#engine.setFolder(null).catch(() => undefined);
+        this.windows.send('console', 'providers:changed', list);
+      },
       selected: () => { this.#emitApp(); return this.#appState(); },
       // Looking at the settings must not load the model.
       listModels: async id => id === LOCAL_ENGINE_ID ? [this.#engine.status().model].flatMap(model => model ? [{ id: model, displayName: model, contextWindow: localEngineInspection.contextWindowTokens, supportsTools: true }] : []) : this.#listModelsWithPrices(id),
@@ -5483,6 +5492,7 @@ export class AppController {
           catch (error) { signal.throwIfAborted(); throw new Error(error instanceof Error && error.message === 'repository.commitUncertain' ? error.message : error instanceof Error && 'memoryRecallSuppressed' in error && error.memoryRecallSuppressed === true ? 'memory.forgetPending' : 'memory.forgetFailed'); }
           if (result.kind === 'deleted') {
             this.windows.send('console', 'memory:changed', this.#memory.list());
+            await this.#engine.forget().catch(() => undefined);
             await this.#syncDiaryVault().catch(() => undefined);
             await this.#events.emit(runId, 'effect', 'running', 'Explicit chat memory deleted.', { route: 'memory.forget', memoryId: result.memoryId, selection: false });
           }

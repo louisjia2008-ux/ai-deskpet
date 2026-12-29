@@ -37,6 +37,7 @@ const fakeServer = (states: () => string) => {
     const body = JSON.parse(String(init.body)) as { filename?: string; messages?: unknown; max_tokens?: number; add_generation_prompt?: boolean };
     if (url.endsWith('action=save')) { log.push('save'); await writeFile(join(states(), body.filename!), slot); return reply(); }
     if (url.endsWith('action=restore')) { slot = await readFile(join(states(), body.filename!), 'utf8'); log.push(`restore ${slot}`); return reply(); }
+    if (url.endsWith('action=erase')) { slot = ''; log.push('erase'); return reply(); }
     log.push('ahead');
     await Promise.race([hold ?? Promise.resolve(), new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))]);
     slot = JSON.stringify(body.messages); log.push(`read ${body.max_tokens} ${body.add_generation_prompt}`);
@@ -94,6 +95,15 @@ describe('LocalEngine', () => {
     expect(files).toHaveLength(1);
     expect((await readFile(join(states(), files[0]!))).includes(secretWords)).toBe(false);
     expect((await stat(join(states(), files[0]!))).mode & 0o077).toBe(0);
+  });
+
+  it('forgets everything it has read when the owner deletes something', async () => {
+    const server = fakeServer(states), engine = await engineWith(server);
+    await engine.prepare(request('a group', 'x')); server.read('group');
+    await engine.prepare(request('rules', 'hello')); server.read(secretWords);
+    await engine.forget(); engine.done(); await engine.sleep();
+    expect(server.log.slice(-2)).toEqual(['erase', 'SIGTERM']);
+    expect(await readdir(states())).toEqual([]);
   });
 
   it('reads again instead of failing when a saved file is damaged', async () => {

@@ -35,6 +35,8 @@ Settings (environment variables):
 - `OPENAI_API_KEY` works instead of the keychain item. It is only ever sent to api.openai.com.
 - `DESKPET_EVAL_BASE_URL`: another OpenAI-compatible endpoint. It uses its own key: `DESKPET_EVAL_API_KEY`, or the
   keychain item `deskpet-eval-endpoint` with the endpoint's host name as account.
+- `DESKPET_EVAL_LOCAL_URL`: the model under test runs on this Mac at this loopback address (for example `http://127.0.0.1:8080/v1`,
+  a llama-server); name it with `DESKPET_EVAL_MODEL` and keep `DESKPET_EVAL_JUDGE_MODEL` at a cloud model.
 - Behind a proxy, Node's fetch does not use the system setting: add `NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://host:port`.
 
 The suites cost a few dozen requests each and are not part of `npm test`. All cases are synthetic; add real ones

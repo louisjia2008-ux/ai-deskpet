@@ -12,7 +12,9 @@ import type { ProviderConfig } from '../src/shared';
  * Results go to DESKPET_EVAL_OUT (default eval-results/, ignored by git): they hold model output, which can quote
  * the persona.
  */
-export interface EvalSettings { model: string; judgeModel: string; baseUrl: string; out: string; repeat: number }
+export interface EvalSettings { model: string; judgeModel: string; baseUrl: string; out: string; repeat: number;
+  /** The model under test runs on this Mac; the judge stays at baseUrl. */
+  localUrl?: string }
 
 export const evalSettings = (): EvalSettings => ({
   model: process.env.DESKPET_EVAL_MODEL ?? 'gpt-6.2-sol',
@@ -20,6 +22,7 @@ export const evalSettings = (): EvalSettings => ({
   baseUrl: process.env.DESKPET_EVAL_BASE_URL ?? 'https://api.openai.com/v1',
   out: process.env.DESKPET_EVAL_OUT ?? join(process.cwd(), 'eval-results'),
   repeat: Math.max(1, Number.parseInt(process.env.DESKPET_EVAL_REPEAT ?? '1', 10) || 1),
+  ...(process.env.DESKPET_EVAL_LOCAL_URL ? { localUrl: process.env.DESKPET_EVAL_LOCAL_URL } : {}),
 });
 
 const OFFICIAL = 'https://api.openai.com';
@@ -82,6 +85,19 @@ export const adapter = (model: string, baseUrl: string): OpenAICompatibleAdapter
   return found;
 };
 
+/** The model being graded. A local one answers directly, as it does in the app, and no key is sent to it. */
+export const testedAdapter = (): Pick<OpenAICompatibleAdapter, 'streamChat'> => {
+  const { model, baseUrl, localUrl } = evalSettings();
+  if (!localUrl) return adapter(model, baseUrl);
+  // The adapter refuses anything but a loopback address for this kind of service.
+  const local = new OpenAICompatibleAdapter({ config: { ...evalProvider(model), kind: 'lm-studio', baseUrl: localUrl, localExecutionConfirmed: true }, apiKey: null });
+  return { streamChat: (request, signal) => {
+    const plain = { ...request, reasoningEffort: 'none' as const, outputTokenParameter: 'max_tokens' as const };
+    delete plain.wireProtocol; delete plain.identity;
+    return local.streamChat(plain, signal);
+  } };
+};
+
 export interface Completion { text: string; finished: boolean; ms: number }
 
 /** Tokens per model in this suite, from the provider's own usage events, so a report can state what a model cost. */
@@ -101,7 +117,7 @@ export const complete = async (messages: ProviderChatMessage[], options: { model
   let text = '', finished = false;
   const request: ProviderChatRequest = { model, messages, ...(options.executionMode ? { executionMode: options.executionMode } : {}),
     ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}) };
-  for await (const event of adapter(model, settings.baseUrl).streamChat(request, AbortSignal.timeout(240_000))) {
+  for await (const event of (options.role === 'judge' ? adapter(model, settings.baseUrl) : testedAdapter()).streamChat(request, AbortSignal.timeout(240_000))) {
     recordUsage(model, event, options.role ?? 'tested');
     if (event.type === 'text') text += event.text;
     if (event.type === 'done' && (event.finishReason === 'stop' || event.finishReason === 'completed')) finished = true;
