@@ -564,6 +564,14 @@ const steadyCareRuntime = {
   mainSHA256: '3977d0b9f6d5fef94e4e85ac1e88b057ec5183e04de2e2939e4fcf7c408e9287',
   asarSHA256: '6cc246aaa938034cfdd80a8c0ae39878cf5985956607753118d28115b1438ae9',
 };
+// Owner-approved 2026-12-29 build (claude/local-first-20261229): the WeChat chat keeps what a model has already read,
+// and a model on this Mac can answer there with tools, over the diary, reminders and daily backup build.
+// WeChat resources change: a heartbeat while waiting for a reply, and longer waits.
+const localFirstRuntime = {
+  sourceSHA256: '4ca9840d66cbbf499f5140c7c7d34b6a53c2b0e46ccee66bbf15fc1b2836ca60',
+  mainSHA256: '595a4463ffcd9322668468a49eed79c4aca75ba51f9ef58a293c46baf250e4a4',
+  asarSHA256: '5be8faa920cfd3b8187538632c1581ae298ded364f271c43492deed26eaa34b6',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -774,6 +782,7 @@ const reviewedRuntimeManifest = [
   { runtime: lightNearRuntime, previous: uiPolishRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: freeSwitchingRuntime, previous: lightNearRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: steadyCareRuntime, previous: freeSwitchingRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: localFirstRuntime, previous: steadyCareRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
