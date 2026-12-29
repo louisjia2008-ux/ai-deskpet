@@ -288,11 +288,14 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialA
     } catch { return null; }
   }
 
-  async previewMoment(input: { id: string; binding: string; text: string; image: Buffer }): Promise<MomentPreviewOutcome> {
+  /** A line and a picture for the owner. Unlike a Moments preview, no answer to it is expected by the listener. */
+  sendPicture(input: { id: string; binding: string; text: string; image: Buffer }): Promise<MomentPreviewOutcome> { return this.previewMoment(input, 'owner-picture'); }
+
+  async previewMoment(input: { id: string; binding: string; text: string; image: Buffer }, action: 'moments-preview' | 'owner-picture' = 'moments-preview'): Promise<MomentPreviewOutcome> {
     const text = cleanReplyText(input.text);
     if (!text) return 'uncertain';
     const result = z.strictObject({ status: z.enum(['sent', 'retry', 'uncertain', 'binding_invalid', 'conflict', 'invalid_payload', ...WECHAT_MOMENT_WINDOW_FAILURES]) })
-      .parse(await this.run(['moments-preview'], { id: input.id, binding: input.binding, text, image: input.image.toString('base64') }, 16_384, 210_000));
+      .parse(await this.run([action], { id: input.id, binding: input.binding, text, image: input.image.toString('base64') }, 16_384, 210_000));
     switch (result.status) {
       case 'binding_invalid':
       case 'conflict':

@@ -27,6 +27,10 @@ describe('cronNotificationBody', () => {
     expect(privateCronText('记得带伞呀。\n\n合成天气台 06:00 更新 https://weather.example.invalid/day-1')).toBe('记得带伞呀。\n\n（合成天气台说的）');
     expect(privateCronText('记得带伞呀。\n\n合成天气台 06:00 更新 · https://weather.example.invalid/day-2')).toBe('记得带伞呀。\n\n（合成天气台说的）');
     expect(privateCronText('这篇文章不错 https://example.invalid/post')).toBe('这篇文章不错');
+    const videos = '美巡赛更新 https://youtu.be/XhWyxFWFe7Y，还有[老虎的老录像](https://youtu.be/TpHn1SQexG0)。\n来源：YouTube https://www.youtube.com/@PGATOUR';
+    expect(privateCronText(videos, true)).toBe('美巡赛更新 https://youtu.be/XhWyxFWFe7Y，还有老虎的老录像 https://youtu.be/TpHn1SQexG0。\n（YouTube说的）');
+    expect(privateCronText(videos)).not.toContain('https://');
+    expect(privateCronText('看 https://youtu.be/XhWyxFWFe7Y.evil.test/a 这个', true)).not.toContain('evil');
     expect(original).toContain('https://weather.example/today');
     expect(stickerReply(original).decision).toEqual({ mode: 'with-text', scene: 'greeting' });
     expect(privateCronPrompt(Array.from({ length: 10 }, (_, n) => `result ${n}`))).not.toContain('result 2"');

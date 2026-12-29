@@ -48,7 +48,7 @@ export function wechatAssistantPlan(content: string, locale: 'en' | 'zh-CN'): { 
 }
 
 export const wechatScheduledReplyText = (content: string, locale: 'en' | 'zh-CN'): string => {
-  const { result, note } = splitTrialNote(privateCronText(content));
+  const { result, note } = splitTrialNote(privateCronText(content, true));
   return note === null ? wechatAssistantText(result, locale)
     : `${wechatAssistantText(result, locale, WECHAT_ASSISTANT_REPLY_LIMIT - [...note].length - 1)} ${note}`;
 };

@@ -12,6 +12,7 @@ const toolLabels: Record<string, MessageKey> = {
   'memory.edit': 'chat.progress.editingMemory',
   'web.search': 'chat.progress.searching',
   'web.read': 'chat.progress.readingWeb',
+  'web.videos': 'chat.progress.readingWeb',
   'math.calculate': 'chat.progress.calculating',
   'workspace.list': 'chat.progress.browsingFiles',
   'workspace.search': 'chat.progress.searchingFiles',

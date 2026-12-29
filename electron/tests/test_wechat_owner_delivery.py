@@ -402,6 +402,29 @@ class OwnerDeliveryTest(unittest.TestCase):
             self.assertTrue(state.skip(first.id))
             self.assertEqual(context(state, second), 'later')
 
+    def test_a_picture_of_her_browser_is_nothing_the_next_message_can_consent_to(self):
+        def image(_target, _settings, _path, _png, *, before_send, receipt, database_receipt):
+            self.assertTrue(before_send())
+            self.assertTrue(receipt())
+
+        request = {**self.request, 'id': 'a' * 64, 'text': '配图好了，先给你看看。', 'image': b'fixture image'}
+        with (
+            patch.object(moments.ui, 'vm_operation', side_effect=lambda **_: nullcontext()),
+            patch.object(moments.ui, 'open_target'),
+            patch.object(listener, 'owner_fingerprint', return_value=self.owner['fingerprint']),
+            patch.object(moments.ui, 'run_test', side_effect=lambda *a, before_send, receipt, database_receipt,
+                         sticker_draft: before_send() and receipt()),
+            patch.object(moments.ui, 'run_sticker', side_effect=image),
+        ):
+            with WeChatState(self.db) as state:
+                state.register_transcript_scopes({self.binding: ('private', 'Owner')})
+                self.intake(state).enroll()
+            self.assertEqual(moments.send_preview(self.settings, self.root, self.db, request), 'sent')
+            browser = {**request, 'id': 'c' * 64, 'text': '现在的页面是这样的：'}
+            self.assertEqual(moments.send_preview(self.settings, self.root, self.db, browser, consent=False), 'sent')
+        with WeChatState(self.db) as state:
+            self.assertEqual([row[0] for row in state.db.execute('SELECT id FROM wechat_moment_previews')], ['a' * 64])
+
     def voice(self, *, fail_before=False, uncertain=False, revoke=False):
         with WeChatState(self.db) as state:
             DbIntake(state, 'fixture_bot', self.owner['fingerprint'],

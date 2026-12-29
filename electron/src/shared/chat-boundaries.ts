@@ -13,7 +13,7 @@ const NOTHING: Abilities = { web: 'no', about: 'no', plans: 'no', settings: 'no'
 export function placeAbilities(place: BoundaryPlace, options: { web?: boolean; memories?: WeChatAssistant['memories']; memoryAllowed?: boolean } = {}): Abilities {
   switch (place) {
     case 'desktop': return { web: 'yes', about: 'yes', plans: 'yes', settings: 'yes', hands: 'ask' };
-    case 'wechat': return { web: 'yes', about: options.memories === 'selected' ? 'some' : 'yes', plans: 'yes', settings: 'yes', hands: 'no' };
+    case 'wechat': return { web: 'yes', about: options.memories === 'selected' ? 'some' : 'yes', plans: 'yes', settings: 'yes', hands: 'ask' };
     case 'qq': return { ...NOTHING, web: 'yes', about: 'some', plans: 'ask' };
     case 'telegram': return { ...NOTHING, web: 'yes', about: options.memoryAllowed ? 'some' : 'no', hands: 'ask' };
     case 'wechat-group': return { ...NOTHING, web: options.web ? 'yes' : 'no' };

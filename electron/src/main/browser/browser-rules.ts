@@ -25,6 +25,19 @@ export function ownerStep(facts: ElementFacts): OwnerStep | null {
   return facts.words.trim() ? null : 'unnamed';
 }
 
+/* Steps the owner may allow from the phone, after seeing them in a picture. Everything else in COMMIT stays on the Mac:
+ * money, speaking for the owner, agreeing to terms, signing in and removing things. */
+const NOD = /提交|报名|预约|预订|预定|申请|确认|确定|保存|更新|修改|应用|领取|完成|下一步|\b(?:submit|apply|confirm|save|update|reserve|book|rsvp|done|finish|next|continue)\b/iu;
+const MAC_ONLY = new RegExp([
+  '付|购|买|订单|下单|结算|结账|充值|打赏|捐|转账|汇款|提现|订阅|续费|开通|抢|兑换|押金|发送|发布|发表|发帖|回复|评论|留言|分享|转发|上传|同意|接受|授权|允许|批准|签|删|移除|清空|清除|注销|取消|退|登录|登陆|注册|绑定|解绑|关注|点赞|投票|加入|邀请|呼叫|拨打',
+  String.raw`\b(?:pay|buy|purchase|order|check\s?out|donate|subscribe|send|post|publish|tweet|reply|comment|share|upload|agree|accept|authori[sz]e|allow|approve|sign|delete|remove|clear|erase|cancel|unsubscribe|log\s?in|log\s?out|register|follow|vote|join|invite|call)\b`,
+  String.raw`[$€£¥￥₩]\s?\d|\d\s?(?:元|块|美元|usd|eur|gbp|cny|rmb)`,
+].join('|'), 'iu');
+
+/** Whether the owner may let the program click this from WeChat. */
+export const ownerMayNod = (facts: ElementFacts): boolean => !facts.secret && !facts.sensitive && !facts.text && !facts.disabled && facts.reachable
+  && NOD.test(facts.words) && !MAC_ONLY.test(facts.words) && !(facts.link && MAC_ONLY.test(decode(facts.link)));
+
 function decode(link: string): string {
   try { const url = new URL(link); return decodeURIComponent(url.pathname + ' ' + url.search).replace(/[-_/+=&?.]/gu, ' '); } catch { return link; }
 }

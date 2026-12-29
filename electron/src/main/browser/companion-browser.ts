@@ -1,10 +1,10 @@
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, nativeImage, session } from 'electron';
 import type { Session, WebContents } from 'electron';
 import { isIP } from 'node:net';
 import { setTimeout as wait } from 'node:timers/promises';
-import { assertSafeHttpsTarget, defaultResolver, isPrivateAddress } from '../tools/web-reader';
+import { defaultResolver, isPrivateAddress } from '../tools/web-reader';
 import type { HostResolver } from '../tools/web-reader';
-import { ownerStep } from './browser-rules';
+import { ownerMayNod, ownerStep } from './browser-rules';
 import { publicWebUrl } from './web-address';
 import type { OwnerStep } from './browser-rules';
 import { PAGE_SCRIPT } from './page-script';
@@ -16,9 +16,15 @@ const TEXT_LIMIT = 6_000;
 const OWNER_PAUSE_MS = 5_000;
 const LOAD_LIMIT_MS = 20_000;
 const PAGE_LIMIT_MS = 8_000;
+/** The listener takes a PNG of at most 2 MB. */
+const PICTURE_WIDTH = 1_120;
+const PICTURE_BYTES = 1_800_000;
 
 export interface PageView { url: string; title: string; text: string; more?: { nextOffset: number; textLength: number }; elements: PageElement[]; elementsNotListed?: number }
-export type BrowserOutcome = PageView | { ok: false; reason: 'owner-step' | 'owner-using' | 'in-use' | 'closed' | 'missing' | 'covered' | 'disabled' | 'not-text' | 'no-option' | 'load-failed' | 'silent'; step?: OwnerStep; name?: string };
+export type BrowserOutcome = PageView | { ok: false; reason: 'owner-step' | 'owner-using' | 'in-use' | 'closed' | 'missing' | 'covered' | 'disabled' | 'not-text' | 'no-option' | 'load-failed' | 'silent'; nod?: OwnerNod; step?: OwnerStep; name?: string };
+
+/** One control on one page, as the program read it. */
+export interface OwnerNod { ref: string; name: string; words: string; url: string; host: string }
 
 export interface CompanionBrowserOptions { title(host: string): string; resolver?: HostResolver }
 
@@ -174,7 +180,8 @@ export class CompanionBrowser {
     if (this.stopped(runId)) return { ok: false, reason: 'closed' };
     if (this.#window && Date.now() - this.#ownerAt < OWNER_PAUSE_MS) return { ok: false, reason: 'owner-using' };
     const url = new URL(address);
-    const safe = await assertSafeHttpsTarget(url, this.options.resolver ?? defaultResolver).then(() => true, () => false);
+    // The Mac may reach a site through a proxy that knows names its own lookup does not, so only a private answer stops it here.
+    const safe = publicWebUrl(url.href) && await this.#publicHost(url.hostname);
     signal.throwIfAborted();
     if (!safe) return { ok: false, reason: 'load-failed' };
     const window = this.#window ?? this.#create();
@@ -204,10 +211,12 @@ export class CompanionBrowser {
   #facts(window: BrowserWindow, ref: string): Promise<ElementFacts | null> { return this.#page(window.webContents, `facts(${JSON.stringify(ref)})`); }
 
   /** Shows the owner exactly which control is theirs. */
-  async #leaveToOwner(window: BrowserWindow, ref: string, step: OwnerStep, name: string): Promise<BrowserOutcome> {
+  async #leaveToOwner(window: BrowserWindow, ref: string, step: OwnerStep, name: string, facts?: ElementFacts): Promise<BrowserOutcome> {
     await this.#page(window.webContents, `mark(${JSON.stringify(ref)})`);
     window.showInactive(); window.moveTop();
-    return { ok: false, reason: 'owner-step', step, name };
+    const { webContents } = window;
+    return { ok: false, reason: 'owner-step', step, name, ...(facts && step === 'commit' && ownerMayNod(facts)
+      ? { nod: { ref, name, words: facts.words, url: webContents.getURL(), host: this.#host(webContents) } } : {}) };
   }
 
   async #input(contents: WebContents, command: string, input: Record<string, unknown>): Promise<void> {
@@ -229,7 +238,7 @@ export class CompanionBrowser {
       const facts = await this.#facts(window, ref);
       if (!facts) return { ok: false, reason: 'missing' };
       const step = ownerStep(facts);
-      if (step) return this.#leaveToOwner(window, ref, step, facts.name);
+      if (step) return this.#leaveToOwner(window, ref, step, facts.name, facts);
       if (facts.disabled) return { ok: false, reason: 'disabled', name: facts.name };
       if (!facts.reachable) return { ok: false, reason: 'covered', name: facts.name };
       signal.throwIfAborted();
@@ -237,6 +246,40 @@ export class CompanionBrowser {
       await this.#settle(window.webContents, signal);
       return this.#window === window ? this.#view(window) : { ok: false, reason: 'closed' };
     });
+  }
+
+  /** The owner said yes to exactly this control. Anything that changed since makes it a no. */
+  async nod(runId: string, step: OwnerNod, signal: AbortSignal): Promise<BrowserOutcome> {
+    const window = this.#ready(runId);
+    if ('reason' in window) return window;
+    return this.#act(window, signal, async () => {
+      if (window.webContents.getURL() !== step.url) return { ok: false, reason: 'missing' };
+      const facts = await this.#facts(window, step.ref);
+      if (!facts || facts.words !== step.words || !ownerMayNod(facts)) return { ok: false, reason: 'missing' };
+      signal.throwIfAborted();
+      await this.#press(window.webContents, facts.x, facts.y);
+      await this.#settle(window.webContents, signal);
+      return this.#window === window ? this.#view(window) : { ok: false, reason: 'closed' };
+    });
+  }
+
+  /** What the window shows now, small enough for a chat. Works while the window is behind others. */
+  async picture(): Promise<Buffer | null> {
+    const window = this.#window;
+    if (!window) return null;
+    this.#acting++;
+    try {
+      const { webContents } = window;
+      if (!webContents.debugger.isAttached()) webContents.debugger.attach('1.3');
+      const { data } = await within(webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png' }) as Promise<{ data: string }>, PAGE_LIMIT_MS);
+      const full = nativeImage.createFromBuffer(Buffer.from(data, 'base64'));
+      if (full.isEmpty()) return null;
+      for (let width = Math.min(PICTURE_WIDTH, full.getSize().width); width >= 400; width = Math.round(width * 0.75)) {
+        const png = full.resize({ width, quality: 'best' }).toPNG();
+        if (png.length <= PICTURE_BYTES) return png;
+      }
+      return null;
+    } finally { this.#acting--; }
   }
 
   async type(runId: string, ref: string, text: string, search: boolean, signal: AbortSignal): Promise<BrowserOutcome> {

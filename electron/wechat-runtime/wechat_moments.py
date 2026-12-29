@@ -848,8 +848,8 @@ def parse_preview(raw):
     return {**value, "text": text, "image": image}
 
 
-def send_preview(settings, runtime, state_path, request):
-    """The draft text through the owner notice path, then its picture as one image."""
+def send_preview(settings, runtime, state_path, request, *, consent=True):
+    """A text through the owner notice path, then its picture as one image. `consent`: the next answer is about this draft."""
     from wechat_listener import verify_owner
     from wechat_owner_delivery import OwnerDeliveryLedger, deliver_moment_preview_text, owner_delivery_pin, receipt_for_pin
 
@@ -888,7 +888,7 @@ def send_preview(settings, runtime, state_path, request):
 
                 def receipt():
                     return ledger.finish(image_id, "sent", lambda: state.record_moment_preview(
-                        request["id"], request["binding"], time.time()))
+                        request["id"], request["binding"], time.time()) if consent else None)
 
                 ui.run_sticker("private", settings, path, request["image"], before_send=before_send,
                                receipt=receipt, database_receipt=receipt_for_pin(pin))
@@ -901,12 +901,12 @@ def send_preview(settings, runtime, state_path, request):
         return "uncertain" if attempted else "retry"
 
 
-def preview_control(settings, runtime, state_path):
+def preview_control(settings, runtime, state_path, *, consent=True):
     raw = sys.stdin.buffer.read(4 * 1024 * 1024)
     try:
         request = parse_preview(raw)
     except (ValueError, TypeError, base64.binascii.Error):
         status = "invalid_payload"
     else:
-        status = send_preview(settings, runtime, state_path, request)
+        status = send_preview(settings, runtime, state_path, request, consent=consent)
     print(json.dumps({"status": status}))

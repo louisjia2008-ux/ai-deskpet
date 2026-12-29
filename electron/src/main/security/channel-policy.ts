@@ -68,15 +68,16 @@ const TELEGRAM_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Only in the owner's WeChat chat: the desktop has its own timers and an undo button. */
-const WECHAT_ONLY_TOOLS: ReadonlySet<string> = new Set(['task.delegate', 'reminder.create', 'reminder.list', 'reminder.cancel', 'calendar.undo']);
+const WECHAT_ONLY_TOOLS: ReadonlySet<string> = new Set(['task.delegate', 'reminder.create', 'reminder.list', 'reminder.cancel', 'calendar.undo', 'browser.show']);
 
 /** The owner's bound WeChat private chat: public research, the conversation's
- * own task records, recurring tasks, one-time reminders, the calendar and the settings she may change. Mail, files, permissions,
+ * own task records, recurring tasks, one-time reminders, the calendar, the settings she may change and her own browser. Mail, files, permissions,
  * shell and credentials stay on the desktop. */
 export const WECHAT_TOOLS: ReadonlySet<string> = new Set([
   'time.current', 'math.calculate', 'web.search', 'web.read', 'task.update', 'task.list', 'task.get',
   'cron.create', 'cron.update', 'cron.resume', 'cron.pause', 'cron.cancel', 'cron.list', 'cron.history',
-  'moments.propose', 'settings.list', 'settings.change', 'settings.undo', 'calendar.list', 'calendar.add', ...WECHAT_ONLY_TOOLS,
+  'moments.propose', 'settings.list', 'settings.change', 'settings.undo', 'calendar.list', 'calendar.add',
+  'web.videos', 'browser.open', 'browser.look', 'browser.click', 'browser.type', ...WECHAT_ONLY_TOOLS,
   ...NOTES_TOOLS,
 ]);
 
@@ -84,7 +85,7 @@ export const WECHAT_TOOLS: ReadonlySet<string> = new Set([
  * console card. Recurring tasks created here may keep only WECHAT_CRON_CAPABILITIES. */
 // A Moments draft only reaches the owner's preview; posting needs their WeChat reply.
 export const WECHAT_AUTO_APPROVE_CAPABILITIES: ReadonlySet<string> = new Set(['web.search', 'web.read', 'math.calculate', 'time.read', 'task.records', 'chat.cron', 'wechat.moments', 'settings.read', 'settings.write', 'notes.read', 'notes.write',
-  'timer.write', 'calendar.read', 'calendar.write']);
+  'timer.write', 'calendar.read', 'calendar.write', 'browser.use']);
 export const WECHAT_CRON_CAPABILITIES: readonly string[] = QQ_CRON_CAPABILITIES;
 
 /** A WeChat group: anyone there can write, so time and arithmetic, and public research only where the owner allowed it. */

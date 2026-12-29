@@ -52,6 +52,8 @@ it.each([
   const input = { id: 'a'.repeat(64), binding: 'b'.repeat(64), text: 'Synthetic preview', image: Buffer.from('synthetic image') };
   await expect(bridge.previewMoment(input)).resolves.toBe(expected);
   expect(run).toHaveBeenCalledExactlyOnceWith(['moments-preview'], { ...input, image: input.image.toString('base64') }, 16_384, 210_000);
+  await expect(bridge.sendPicture(input)).resolves.toBe(expected);
+  expect(run).toHaveBeenLastCalledWith(['owner-picture'], { ...input, image: input.image.toString('base64') }, 16_384, 210_000);
 });
 
 it('carries the Moments worker stage and local screenshot and never passes reserved markers to the worker', async () => {

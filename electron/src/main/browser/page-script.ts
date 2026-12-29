@@ -52,6 +52,16 @@ export const PAGE_SCRIPT = String.raw`
     const fields = [...form.elements].filter(field => textField(field) && field.type !== 'hidden');
     return form.method === 'get' && fields.length === 1 && (fields[0].type === 'search' || says(fields[0]) || says(form));
   };
+  const money = /付款|支付|收银|应付|实付|合计|总价|总计|金额|订单|信用卡|银行卡|余额|\b(?:check\s?out|payments?|billing|subtotal|total due|amount due|credit card|debit card|card number)\b|[$€£¥￥₩]\s?\d|\d\s?(?:元|美元|港币|港元|usd|eur|gbp|cny|rmb|hkd)(?![a-z])/iu;
+  const total = /应付|实付|待支付|待付款|合计|总价|总计|订单金额|\b(?:subtotal|total due|amount due|order total)\b|\btotal\b\s*:?\s*[$€£¥￥₩]\s?\d/iu;
+  // Whether a control sits where money or a sign-in is involved. A bare “confirm” says nothing about that; what surrounds it does.
+  const sensitive = element => {
+    if (/(?:^|[/_.-])(?:pay|payments?|checkout|billing|cashier|log-?in|sign-?in|auth|oauth2?|passport)(?=$|[/_.-])/iu.test(location.hostname + location.pathname)) return true;
+    if (total.test(String(document.body?.innerText ?? '').slice(0, 200000))) return true;
+    for (const field of everything(document)) if (field.matches('input') && secret(field) && field.type !== 'file' && visible(field)) return true;
+    const near = element.closest('form,dialog,[role=dialog],[role=alertdialog],[aria-modal=true]') ?? element.closest('section,article,main') ?? document.body;
+    return money.test(String(near.innerText ?? '').slice(0, 20000));
+  };
   const unmark = () => { if (marked) { marked.element.style.outline = marked.outline; marked.element.style.outlineOffset = marked.offset; marked = null; } };
   globalThis.deskpetPage = {
     look({ offset = 0, limit = 6000, find: wanted = '' }) {
@@ -93,7 +103,7 @@ export const PAGE_SCRIPT = String.raw`
         submit: Boolean(form) && element.matches('button:not([type]),button[type=submit],input[type=submit],input[type=image]'),
         search: element.matches('input[type=search],[role=searchbox]') || Boolean(form && searchForm(form)),
         toggle: element.matches('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=option],summary,select'),
-        text: textField(element), select: element.localName === 'select', secret: secret(element) };
+        text: textField(element), select: element.localName === 'select', secret: secret(element), sensitive: sensitive(element) };
     },
     clear(ref) {
       const element = find(ref);
@@ -129,4 +139,6 @@ export interface PageLook { text: string; textLength: number; elements: PageElem
 export interface ElementFacts {
   kind: string; name: string; words: string; x: number; y: number; reachable: boolean; disabled: boolean; link: string; linkAction: boolean;
   submit: boolean; search: boolean; toggle: boolean; text: boolean; select: boolean; secret: boolean;
+  /** Money, a card or a password is involved around this control. */
+  sensitive: boolean;
 }

@@ -9,22 +9,24 @@ import { messageDigest } from './rolling-context';
 export const SCHEDULED_RUN_PROMPT = 'This is an automatic run of a recurring task that already exists and has just come due. The latest user message is its saved instruction: carry it out now and give the result directly to the user in this conversation. It is not a request to create, change or discuss a schedule, and Cron operations are neither available nor needed. Earlier conversation about setting up this task, including any claim that it could not be created, is background only. If a tool fails, deliver what you can and briefly say what is missing.';
 
 const MAX_BODY_CHARACTERS = 200;
+const VIDEO_LINK = /^https:\/\/youtu\.be\/[\w-]{11}$/u;
 export const cronNotificationBody = (content: string): string => {
   const characters = Array.from(stickerReply(content).text.replace(/\s+/gu, ' ').trim());
   return characters.length > MAX_BODY_CHARACTERS ? `${characters.slice(0, MAX_BODY_CHARACTERS - 1).join('')}…` : characters.join('');
 };
 
-/** The full, cited result stays in history. This is only a private-channel view. */
-export const privateCronText = (content: string): string => stickerReply(content).text
-  .replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\s]+\)/gu, '$1')
+/** The full, cited result stays in history. This is only a private-channel view.
+ * A video link is the result itself, not a citation, so a channel that can show links keeps it. */
+export const privateCronText = (content: string, videoLinks = false): string => stickerReply(content).text
+  .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/gu, (_all, words: string, url: string) => videoLinks && VIDEO_LINK.test(url) ? `${words} ${url}` : words)
   .replace(/(?:来源|Source)[：:]\s*([^\n]*?)(?=https?:\/\/|$)/giu, (_all, source: string) => {
     const site = source.replace(/(?:今早|今天|更新|updated|\d{1,2}:\d{2})[^，。；;]*$/iu, '').trim();
     return site ? `（${site}说的）` : '';
   })
   // An unlabelled citation line: "<site> 06:00 更新 · <url>".
-  .replace(/^[ \t]*([^\n（(]{1,40}?)[ \t]*(?:今早|今天)?[ \t]*(?:\d{1,2}:\d{2}[ \t]*)?(?:更新|updated)[ \t]*[·•|｜—-]?[ \t]*https?:\/\/[^\s<>）)]+[ \t]*$/gimu,
+  .replace(/^[ \t]*([^\n（(]{1,40}?)[ \t]*(?:今早|今天)?[ \t]*(?:\d{1,2}:\d{2}[ \t]*)?(?:更新|updated)[ \t]*[·•|｜—-]?[ \t]*https?:\/\/(?!youtu\.be\/)[^\s<>）)]+[ \t]*$/gimu,
     (_all, site: string) => `（${site.replace(/[ \t·•|｜—-]+$/u, '')}说的）`)
-  .replace(/https?:\/\/[^\s<>）)]+/gu, '')
+  .replace(/https:\/\/youtu\.be\/[\w-]{11}(?![\w-]|[./?&=%][\w])|https?:\/\/[^\s<>）)]+/gu, url => videoLinks && VIDEO_LINK.test(url) ? url : '')
   .replace(/[ \t]+/gu, ' ').trim();
 
 export const privateCronPrompt = (recent: readonly string[]): string => [

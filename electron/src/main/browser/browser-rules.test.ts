@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { ownerStep } from './browser-rules';
+import { ownerMayNod, ownerStep } from './browser-rules';
 import { publicWebUrl } from './web-address';
 import type { ElementFacts } from './page-script';
 
 const facts = (extra: Partial<ElementFacts>): ElementFacts => ({ kind: 'button', name: extra.words ?? '', words: '', x: 1, y: 1, reachable: true, disabled: false, link: '', linkAction: false,
-  submit: false, search: false, toggle: false, text: false, select: false, secret: false, ...extra });
+  submit: false, search: false, toggle: false, text: false, select: false, secret: false, sensitive: false, ...extra });
 
 describe('steps that stay with the owner', () => {
   it.each(['立即付款', '发送', '提交申请', '确认预订', '登录', '删除', '同意并继续', '保存', 'Pay now', 'Place order', 'Send message', 'Sign in', 'I agree', 'Delete', 'Check out', 'OK', 'Log out', '$15', '💝 $25', '¥ 99', '30元'])(
@@ -39,4 +39,16 @@ it('keeps her browser on the public web', () => {
   for (const good of ['https://example.com/a?b=1', 'wss://example.com/live', 'https://93.184.216.34/']) expect(publicWebUrl(good)).toBe(true);
   for (const bad of ['http://example.com', 'https://localhost/', 'https://127.0.0.1/', 'https://192.168.1.1/', 'https://[::1]/', 'https://printer.local/', 'https://router/', 'file:///etc/passwd', 'chrome://version', 'x'])
     expect(publicWebUrl(bad)).toBe(false);
+});
+
+describe('steps the owner may allow from the phone', () => {
+  it.each(['提交', '提交报名', '确认预约', '保存', '完成', 'Submit', 'Confirm', 'Reserve', 'Save changes'])('can ask about “%s”', words => {
+    expect(ownerStep(facts({ words, submit: true }))).toBe('commit');
+    expect(ownerMayNod(facts({ words, submit: true }))).toBe(true);
+  });
+  it.each(['立即付款', '提交订单', '确认订单', '确认购买', '确认 ¥99', 'Confirm and pay', 'Place order', '发送', '发布', '提交评论', '同意并提交', '确认授权', '登录', '注册并提交', '确认删除', '取消预约', 'Submit and sign', 'Confirm $15', '继续付款'])('never asks about “%s”', words => { expect(ownerMayNod(facts({ words, submit: true }))).toBe(false); });
+  it('never asks where money or a password is involved, or about something unnamed, hidden or typed into', () => {
+    for (const extra of [{ sensitive: true }, { secret: true }, { text: true }, { reachable: false }, { disabled: true }, { words: '' }, { words: '好了' }, { link: 'https://a.test/order/confirm' }])
+      expect(ownerMayNod(facts({ words: '确认', ...extra })), JSON.stringify(extra)).toBe(false);
+  });
 });

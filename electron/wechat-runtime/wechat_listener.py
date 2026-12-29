@@ -2895,7 +2895,7 @@ def main():
         recovery.add_argument("--group", default=LEGACY_GROUP)
     for action in ("run", "status", "pause", "resume", "guests-pause", "guests-resume", "plist", "channel-status", "reply-models", "recover-window", "db-enroll",
                    "open-viewer", "cloud-authorize", "cloud-bindings", "transcript-read", "transcript-ack", "owner-deliver",
-                   "moments-post", "moments-post-receipt", "moments-preview", "moments-rehearse", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
+                   "moments-post", "moments-post-receipt", "moments-preview", "owner-picture", "moments-rehearse", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
                    "followup-group-select", "followup-group-read", "self-test", "vm-health", "app-outage-status", "restart-listener",
                    "official-list", "official-read", "friends-moments-read", "list-reply-friends", "reply-friend-roster"):
         actions.add_parser(action)
@@ -3012,9 +3012,13 @@ def main():
         from wechat_moments import rehearse_moment
         print(json.dumps(rehearse_moment(ui.config(), runtime, args.state)))
         return
-    if args.action in ("moments-post", "moments-preview"):
+    if args.action in ("moments-post", "moments-preview", "owner-picture"):
         from wechat_moments import moments_control, preview_control
-        (moments_control if args.action == "moments-post" else preview_control)(ui.config(), runtime, args.state)
+        if args.action == "moments-post":
+            moments_control(ui.config(), runtime, args.state)
+        else:
+            # Only a Moments preview is something the next message may consent to.
+            preview_control(ui.config(), runtime, args.state, consent=args.action == "moments-preview")
         return
     if args.action == "owner-deliver":
         from wechat_owner_delivery import owner_delivery_control
