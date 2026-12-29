@@ -109,6 +109,12 @@ export const selectAllowedHistory = (input: {
   const checked = new Map<string, boolean>();
   const checking = new Set<string>();
   const diaryAllowed = memoDiaryHistory(input.diaryAllowed);
+  const recentChecked = new Map<string, boolean>();
+  const recentAllowed = (revision: string): boolean => {
+    const known = recentChecked.get(revision) ?? input.recentAllowed?.(revision) === true;
+    recentChecked.set(revision, known);
+    return known;
+  };
   const now = Date.now();
   const allowed = (message: ChatMessage): boolean => {
     const cached = checked.get(message.id);
@@ -120,7 +126,7 @@ export const selectAllowedHistory = (input: {
       && (message.role === 'user' || message.role === 'assistant')
       && message.wechatDigest !== true && message.wechatFriend !== true && message.wechatDelivery?.status !== 'pending'
       && trace !== undefined && trace.version === 1 && trace.lineage === 'complete'
-      && (trace.recentRevision === undefined || input.recentAllowed?.(trace.recentRevision) === true)
+      && (trace.recentRevision === undefined || recentAllowed(trace.recentRevision))
       && (trace.knowledgePolicyToken === undefined || trace.knowledgePolicyToken === input.knowledgePolicyToken)
       && (trace.wechatDigestUntil === undefined || (input.allowWeChatDigestContext === true
         && trace.scope.kind === 'session' && Date.parse(trace.wechatDigestUntil) > now))

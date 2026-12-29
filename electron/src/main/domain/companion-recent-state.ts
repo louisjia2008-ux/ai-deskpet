@@ -8,6 +8,8 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 export const RECENT_WINDOW_MS = 36 * 60 * 60_000;
 export const RECENT_TEXT_LIMIT = 800;
 export const RECENT_ENTRY_LIMIT = 64;
+/** Earlier summaries whose replies may still be in a conversation's history: a day of half-hourly ones. */
+export const RECENT_PAST_LIMIT = 48;
 
 type RecentContextState = Pick<PersistentState, 'chatSessions' | 'chatMessages' | 'companionRecent' | 'memoryTombstones' | 'memorySleep'>;
 
@@ -140,13 +142,16 @@ export const companionRecentSchema = z.strictObject({
   clearedAt: date.nullable(),
   summary: summarySchema.nullable(),
   sharedSummary: summarySchema.nullable().default(null),
+  /** What earlier summaries were built on, without their text. A reply that saw one stays in its conversation while
+   * every message behind it still stands; writing a newer summary withdraws nothing. */
+  past: z.array(z.strictObject({ revision: hash, refs: z.array(key).max(RECENT_ENTRY_LIMIT), localOnly: z.boolean() })).max(RECENT_PAST_LIMIT).default([]),
   /** Off unless the owner turns it on: writing the summary with their model is a background model call. */
   modelSummary: z.boolean().default(false),
 });
 export type CompanionRecentState = z.infer<typeof companionRecentSchema>;
 
 export const defaultCompanionRecent = (): CompanionRecentState => ({
-  entries: [], localOnly: false, clearedAt: null, summary: null, sharedSummary: null, modelSummary: false,
+  entries: [], localOnly: false, clearedAt: null, summary: null, sharedSummary: null, past: [], modelSummary: false,
 });
 
 export const recentDigest = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -158,6 +163,17 @@ interface RecentSource {
   localOnly: boolean;
 }
 
+type Session = PersistentState['chatSessions'][number];
+type Message = PersistentState['chatMessages'][number];
+/** The owner's own words in a private conversation, neither deleted, archived nor taken back. */
+const stands = (session: Session | undefined, message: Message | undefined, superseded: ReadonlyMap<string, unknown>): message is Message =>
+  !!session && !session.deletedAt && !session.archivedAt && !session.analysisSource && session.companionScope !== 'group'
+  && session.wechatTranscript !== 'group' && session.wechatTranscript !== 'friend'
+  && !!message && message.sessionId === session.id && message.role === 'user' && message.status === 'complete'
+  && !message.automationTriggerId && !message.wechatFriend && !message.wechatDigest && !superseded.has(message.id);
+const isLocalOnly = (session: Session | undefined, message: Message): boolean =>
+  session?.historyPrivacy === 'local-only' || message.contextTrace?.privacy === 'local-only';
+
 export function recentSources(state: RecentContextState, now: number): RecentSource[] {
   const sessions = new Map(state.chatSessions.map(session => [session.id, session]));
   const messages = new Map(state.chatMessages.map(message => [message.id, message]));
@@ -168,13 +184,8 @@ export function recentSources(state: RecentContextState, now: number): RecentSou
     if (at > now || at <= now - RECENT_WINDOW_MS || at <= clearedAt) return [];
     if (entry.source === 'minecraft') return [{ id: entry.id, source: entry.source, text: entry.text, localOnly: true }];
     const session = sessions.get(entry.sessionId), message = messages.get(entry.id);
-    if (!session || session.deletedAt || session.archivedAt || session.analysisSource || session.companionScope === 'group'
-      || session.wechatTranscript === 'group' || session.wechatTranscript === 'friend'
-      || !message || message.sessionId !== session.id || message.role !== 'user' || message.status !== 'complete'
-      || message.automationTriggerId || message.wechatFriend || message.wechatDigest || recentDigest(message.content) !== entry.sha
-      || superseded.has(message.id)) return [];
-    return [{ id: entry.id, source: entry.source, text: message.content,
-      localOnly: session.historyPrivacy === 'local-only' || message.contextTrace?.privacy === 'local-only' }];
+    if (!stands(session, message, superseded) || recentDigest(message.content) !== entry.sha) return [];
+    return [{ id: entry.id, source: entry.source, text: message.content, localOnly: isLocalOnly(session, message) }];
   });
 }
 
@@ -203,8 +214,30 @@ export function recentForDestination(state: RecentContextState, destination: str
     ? summary : validateSummary(state, state.companionRecent.sharedSummary, now);
 }
 
+/** The outgoing summaries, for replies that already saw them. One that no longer holds is not kept. */
+export function retireRecent(state: RecentContextState, now: number): CompanionRecentState['past'] {
+  const { past, entries, summary, sharedSummary } = state.companionRecent;
+  // Minecraft lines are no chat messages; a summary with one is local-only already.
+  const elsewhere = new Set(entries.flatMap(item => item.source === 'minecraft' ? [item.id] : []));
+  const outgoing = [summary, sharedSummary].flatMap(item => {
+    const valid = validateSummary(state, item, now);
+    return valid ? [{ revision: valid.revision, refs: valid.refs.filter(id => !elsewhere.has(id)), localOnly: valid.localOnly }] : [];
+  });
+  const seen = new Set(outgoing.map(item => item.revision));
+  return [...past.filter(item => !seen.has(item.revision)), ...outgoing].slice(-RECENT_PAST_LIMIT);
+}
+
 export const recentTraceAllowed = (state: Omit<RecentContextState, 'companionRecent'> & Partial<Pick<RecentContextState, 'companionRecent'>>,
   revision: string, destination: string): boolean => {
   const { companionRecent, chatSessions, chatMessages, memoryTombstones, memorySleep } = state;
-  return companionRecent !== undefined && recentForDestination({ companionRecent, chatSessions, chatMessages, memoryTombstones, memorySleep }, destination)?.revision === revision;
+  if (companionRecent === undefined) return false;
+  if (recentForDestination({ companionRecent, chatSessions, chatMessages, memoryTombstones, memorySleep }, destination)?.revision === revision) return true;
+  const past = companionRecent.past.find(item => item.revision === revision);
+  if (!past || (destination !== 'local' && (past.localOnly || companionRecent.localOnly))) return false;
+  const superseded = supersededChat(state), wanted = new Set(past.refs);
+  const messages = new Map(chatMessages.flatMap(message => wanted.has(message.id) ? [[message.id, message] as const] : []));
+  return past.refs.every(id => {
+    const message = messages.get(id), session = chatSessions.find(item => item.id === message?.sessionId);
+    return stands(session, message, superseded) && (past.localOnly || !isLocalOnly(session, message));
+  });
 };

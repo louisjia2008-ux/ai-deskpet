@@ -6,7 +6,7 @@ import type { CapturedProviderBinding } from '../providers/provider-service';
 import { backgroundTextSampling } from '../providers/chat-request-policy';
 import { resolveContextDestination } from './chat-context-policy';
 import { backgroundFailureCode } from './background-failure';
-import { currentRecent, recentDigest, recentSources, RECENT_ENTRY_LIMIT, RECENT_TEXT_LIMIT, RECENT_WINDOW_MS } from './companion-recent-state';
+import { currentRecent, recentDigest, recentSources, retireRecent, RECENT_ENTRY_LIMIT, RECENT_TEXT_LIMIT, RECENT_WINDOW_MS } from './companion-recent-state';
 
 const BATCH_MS = 30 * 60_000;
 const BATCH_TURNS = 4;
@@ -65,7 +65,7 @@ export class CompanionRecentService {
   async clear(): Promise<CompanionRecentStatus> {
     this.#abort?.abort();
     await this.repository.transaction(state => {
-      state.companionRecent = { ...state.companionRecent, entries: [], summary: null, sharedSummary: null, clearedAt: new Date(this.#now()).toISOString() };
+      state.companionRecent = { ...state.companionRecent, entries: [], summary: null, sharedSummary: null, past: [], clearedAt: new Date(this.#now()).toISOString() };
     });
     this.controls.changed();
     return this.status();
@@ -79,6 +79,7 @@ export class CompanionRecentService {
       const summary = currentRecent(state, this.#now());
       recent.localOnly = localOnly;
       recent.sharedSummary = null;
+      recent.past = [];
       recent.summary = summary && localOnly
         ? { ...summary, revision: recentDigest('local:' + summary.revision), localOnly: true }
         : null;
@@ -149,6 +150,7 @@ export class CompanionRecentService {
       if (state.companionRecent.entries.length || state.companionRecent.summary) {
         await this.repository.transaction(draft => {
           if (recentSources(draft, this.#now()).length) return;
+          draft.companionRecent.past = retireRecent(draft, this.#now());
           draft.companionRecent.entries = [];
           draft.companionRecent.summary = null;
           draft.companionRecent.sharedSummary = null;
@@ -230,6 +232,7 @@ export class CompanionRecentService {
       assertion(draft);
       if (!this.controls.available()) throw new Error('chat.contextStale');
       const updatedAt = new Date(this.#now()).toISOString();
+      draft.companionRecent.past = retireRecent(draft, this.#now());
       draft.companionRecent.summary = summarize(selected, generatedFull ? generated : '', localOnly, updatedAt);
       draft.companionRecent.sharedSummary = localOnly && shareable.length
         ? summarize(shareable, generatedFull ? '' : generated, false, updatedAt) : null;

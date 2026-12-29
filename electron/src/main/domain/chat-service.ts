@@ -37,10 +37,16 @@ const assertTraceCurrent = (state: PersistentState, sessionId: string, trace: Co
   const diaryRetained = memoDiaryHistory(reference => diary?.retained(reference, state) === true);
   const diaryCurrent = (reference: DiaryReference): boolean => diary?.current(reference, state, destination) === true;
   const lookup = createHistoryLookupResolver({ state, sessionId, destination, suppressed, forbidden: forbiddenHistory, diaryAllowed: diaryRetained });
+  const recentChecked = new Map<string, boolean>();
+  const recentAllowed = (revision: string): boolean => {
+    const known = recentChecked.get(revision) ?? recentTraceAllowed(state, revision, destination);
+    recentChecked.set(revision, known);
+    return known;
+  };
   const assertReferences = (source: ContextTrace, diaryAllowed: (reference: DiaryReference) => boolean): void => {
     if (source.lineage !== 'complete' || (source.scope.kind === 'session' && source.scope.sessionId !== sessionId)) throw new Error('chat.contextStale');
-    if (source.recentRevision !== undefined && (source.recentRevision !== trace.recentRevision
-      || !recentTraceAllowed(state, source.recentRevision, destination))) throw new Error('chat.contextStale');
+    // Each earlier reply answers for the summary it saw itself; a newer summary is no reason to drop it.
+    if (source.recentRevision !== undefined && (trace.recentRevision === undefined || !recentAllowed(source.recentRevision))) throw new Error('chat.contextStale');
     if (source.knowledgePolicyToken !== undefined && (trace.knowledgePolicyToken !== source.knowledgePolicyToken
       || knowledgeCurrent?.(source.knowledgePolicyToken) !== true)) throw new Error('chat.contextStale');
     if (source.privacy === 'local-only' && trace.privacy !== 'local-only') throw new Error('chat.contextStale');

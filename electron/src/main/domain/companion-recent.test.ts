@@ -10,6 +10,7 @@ import { MemorySleepService } from './memory-sleep';
 import type { ProviderAdapter, ProviderChatRequest } from '../providers/types';
 import { ChatService } from './chat-service';
 import { prepareChatContext } from './chat-context';
+import { selectAllowedHistory } from './chat-context-policy';
 import { CompanionRecentService, recentPrompt } from './companion-recent-service';
 import { currentRecent, recentForDestination, recentTraceAllowed, RECENT_WINDOW_MS, supersededChat } from './companion-recent-state';
 import { DomainRepository } from './repository';
@@ -291,4 +292,82 @@ it('keeps a request that re-saves the corrected fact, though the save reuses the
   expect(receipt.memoryId).toBe(kept.id);
   expect(f.repo.snapshot().memoryTombstones.map(guard => guard.kind)).toEqual(['corrected']);
   expect(supersededChat(f.repo.snapshot()).has(user.id)).toBe(false);
+});
+
+/** A reply that saw the current summary, then four more messages of the owner so that a newer one replaces it. */
+async function repliedThenRefreshed() {
+  const f = await fixture();
+  await f.service.setModelSummary(false);
+  const chat = new ChatService(f.repo);
+  const session = await f.note('wechat', exam);
+  await f.service.tick();
+  const before = recentForDestination(f.repo.snapshot(), 'remote')!.revision;
+  const said = f.repo.snapshot().chatMessages.find(item => item.sessionId === session.id)!;
+  const reply = async (revision: string, history: string[]) => {
+    const message = await chat.addMessage({ sessionId: session.id, role: 'assistant', content: '加油，早点睡。', status: 'complete', errorCode: null });
+    await f.repo.transaction(state => {
+      const trace = { version: 1 as const, memoryReferences: [], historyMessageIds: history, privacy: 'cloud-allowed' as const, scope: { kind: 'session' as const, sessionId: session.id }, lineage: 'complete' as const };
+      for (const item of state.chatMessages) {
+        if (item.sessionId !== session.id) continue;
+        if (item.id === message.id) item.contextTrace = { ...trace, recentRevision: revision };
+        else item.contextTrace ??= { ...trace, historyMessageIds: [] };
+      }
+    });
+    return message.id;
+  };
+  const answered = await reply(before, [said.id]);
+  for (const text of ['准备了三天', '有点紧张', '晚上想吃面']) {
+    const message = await chat.addMessage({ sessionId: session.id, role: 'user', content: text, status: 'complete', errorCode: null });
+    await f.service.note('wechat', session.id, [message.id]);
+  }
+  await f.note('desktop', '周末去看海');
+  f.advance(60_000);
+  await f.service.tick();
+  const after = recentForDestination(f.repo.snapshot(), 'remote')!.revision;
+  expect(after).not.toBe(before);
+  const kept = () => selectAllowedHistory({ sessionId: session.id, history: chat.listMessages(session.id), memories: [], destination: 'remote',
+    recentAllowed: revision => recentTraceAllowed(f.repo.snapshot(), revision, 'remote') }).some(item => item.id === answered);
+  return { ...f, chat, session, said, answered, before, after, reply, kept };
+}
+
+it('keeps her earlier replies in the conversation when a newer summary replaces the one they saw', async () => {
+  const f = await repliedThenRefreshed();
+  expect(f.kept()).toBe(true);
+  // The next answer rests on both summaries: its own and, through that reply, the earlier one.
+  const next = await f.reply(f.after, [f.said.id, f.answered]);
+  const user = await f.chat.addMessage({ sessionId: f.session.id, role: 'user', content: '你刚才说什么', status: 'complete', errorCode: null });
+  const pending = await f.chat.addMessage({ sessionId: f.session.id, role: 'assistant', content: '', status: 'streaming', errorCode: null });
+  const prepare = () => f.chat.prepareRequest(pending.id, { requestId: randomUUID(), bindingDigest: 'a'.repeat(64), userMessageIds: [user.id], expectedBodySHA256: 'b'.repeat(64),
+    inputEstimate: 10, maxInputTokens: 1_000, maxOutputTokens: 100, capacitySource: 'configured', runId: randomUUID(),
+    contextBinding: { providerId: config.id, model: config.model, destination: 'remote', localExecutionDeclared: false }, excludedContext: { memoryCount: 0, historyCount: 0 },
+    contextTrace: { version: 1, memoryReferences: [], historyMessageIds: [f.said.id, f.answered, next], privacy: 'cloud-allowed', scope: { kind: 'session', sessionId: f.session.id }, lineage: 'complete', recentRevision: f.after } } as never);
+  await expect(prepare()).resolves.toBeTruthy();
+  const text = JSON.stringify(f.repo.read('companionRecent').past);
+  expect(text).toContain(f.before);
+  expect(text).not.toContain(exam);
+});
+
+it('still withdraws those replies once a message behind the earlier summary is taken back', async () => {
+  const deleted = await repliedThenRefreshed();
+  await deleted.repo.transaction(state => {
+    state.memoryTombstones.push({ id: randomUUID(), memoryId: randomUUID(), textDigest: 'a'.repeat(64),
+      sourceEventIds: [createHash('sha256').update(`chat:${deleted.session.id}:${deleted.said.id}`).digest('hex')],
+      identityKey: null, scope: { kind: 'global' }, deletedAt: new Date().toISOString(), kind: 'deleted' });
+  });
+  expect(deleted.kept()).toBe(false);
+  const cleared = await repliedThenRefreshed();
+  await cleared.service.clear();
+  expect(cleared.kept()).toBe(false);
+  const restricted = await repliedThenRefreshed();
+  await restricted.service.setLocalOnly(true);
+  expect(restricted.kept()).toBe(false);
+  await restricted.service.setLocalOnly(false);
+  await restricted.service.tick();
+  expect(restricted.kept()).toBe(false);
+  const madePrivate = await repliedThenRefreshed();
+  await madePrivate.repo.transaction(state => { state.chatSessions.find(item => item.id === madePrivate.session.id)!.historyPrivacy = 'local-only'; });
+  expect(recentTraceAllowed(madePrivate.repo.snapshot(), madePrivate.before, 'remote')).toBe(false);
+  const gone = await repliedThenRefreshed();
+  await gone.repo.transaction(state => { state.chatSessions.find(item => item.id === gone.session.id)!.deletedAt = new Date().toISOString(); });
+  expect(recentTraceAllowed(gone.repo.snapshot(), gone.before, 'remote')).toBe(false);
 });
