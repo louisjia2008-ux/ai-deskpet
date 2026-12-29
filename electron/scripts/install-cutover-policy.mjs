@@ -572,6 +572,14 @@ const localFirstRuntime = {
   mainSHA256: '595a4463ffcd9322668468a49eed79c4aca75ba51f9ef58a293c46baf250e4a4',
   asarSHA256: '5be8faa920cfd3b8187538632c1581ae298ded364f271c43492deed26eaa34b6',
 };
+// Owner-approved 2026-12-29 build (claude/owner-commands-20261229): settings, undo and slash commands in chat, a daily
+// summary, new schedules on trial, and her own engine for a model on this Mac, over the local-first WeChat build.
+// WeChat resources change: the owner's commands and phrases are recognised, and a friend's text never counts as one.
+const ownerCommandsRuntime = {
+  sourceSHA256: '8e31cb2a53b7ecbd76e2f492e646c74e81897e90d74e667138373aff89ad15d4',
+  mainSHA256: 'e16a9eb8ad8d1446f7fd955362f3fc31ac9784508e8c5234430fc4b3d5163445',
+  asarSHA256: '49d21a97e274c70bb7fdb6d2afd520f4ebf2d61a7df633cd4dd4781ec23d9324',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -783,6 +791,7 @@ const reviewedRuntimeManifest = [
   { runtime: freeSwitchingRuntime, previous: lightNearRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: steadyCareRuntime, previous: freeSwitchingRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: localFirstRuntime, previous: steadyCareRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: ownerCommandsRuntime, previous: localFirstRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
