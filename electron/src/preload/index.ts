@@ -370,6 +370,8 @@ const api: DeskPetApi = {
     testVoice: () => invoke('character:voice-test', {}),
     stopVoice: () => invoke('character:voice-stop', {}),
     onVoice: (listener) => on<VoiceChunk>('character:voice', listener),
+    getLocalEngine: () => invoke('character:local-engine-get', {}),
+    chooseLocalEngineFolder: () => invoke('character:local-engine-choose-folder', {}),
     onImportProgress: (listener) => on<ImportProgress>('character:import-progress', listener),
   },
   chatWork: {

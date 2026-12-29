@@ -20,7 +20,7 @@ const fixture = () => {
     remove: vi.fn(async () => undefined), clearSecret: vi.fn(async () => local), discoverModels: vi.fn(async () => []) };
   const deps = { ipc: { register }, providers, settings: { get: () => structuredClone(settings), update: vi.fn<AppSettingsService['update']>(async patch => { Object.assign(settings, patch); return structuredClone(settings); }) },
     modelBindings: { impact: vi.fn(async () => null), change: vi.fn(async (_id, _model, _consent, save: () => Promise<ProviderConfig>) => save()) },
-    routingChanged: vi.fn(), providersChanged: vi.fn(), selected: vi.fn(() => ({ activeProviderId: settings.activeProviderId }) as AppState), listModels: vi.fn(async () => []) };
+    routingChanged: vi.fn(), providersChanged: vi.fn(), selected: vi.fn(() => ({ activeProviderId: settings.activeProviderId }) as AppState), listModels: vi.fn(async () => []), connect: vi.fn(async () => undefined) };
   registerProviderIpc(deps);
   return { ...deps, local, remote, settingsValue: settings, call: async (channel: InvokeChannel, value: unknown = {}) => handlers.get(channel)!(value), count: handlers.size };
 };
@@ -51,6 +51,6 @@ it('publishes provider changes only on success and keeps test diagnostics generi
   await expect(f.call('providers:set-model', { id: f.local.id, model: 'other' })).rejects.toThrow('fixture.save');
   expect(f.providersChanged).not.toHaveBeenCalled();
   await f.call('providers:set-model', { id: f.local.id, model: 'other' }); expect(f.providersChanged).toHaveBeenCalledOnce();
-  f.listModels.mockRejectedValueOnce(new Error('PRIVATE_PROVIDER_DIAGNOSTIC'));
+  f.connect.mockRejectedValueOnce(new Error('PRIVATE_PROVIDER_DIAGNOSTIC'));
   await expect(f.call('providers:test', { id: f.local.id })).resolves.toEqual({ ok: false, messageCode: 'provider.test.failed', latencyMs: null });
 });

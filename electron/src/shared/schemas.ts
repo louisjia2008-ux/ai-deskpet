@@ -345,6 +345,8 @@ export const invokePayloadSchemas = {
   'character:dismiss-bubble': z.object({ revision: z.number().int().nonnegative() }).strict(),
   'character:set-interactive': z.object({ interactive: z.boolean() }).strict(),
   'character:voice-get': emptySchema,
+  'character:local-engine-get': emptySchema,
+  'character:local-engine-choose-folder': emptySchema,
   'character:voice-update': z.object({ enabled: z.boolean() }).strict(),
   'character:voice-choose-folder': emptySchema,
   'character:voice-test': emptySchema,

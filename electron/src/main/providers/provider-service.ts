@@ -23,7 +23,12 @@ const inferenceResourceKey = (provider: ProviderConfig): string => {
 };
 
 export interface ProviderDispatchHooks {
-  beforeLocalModel?(signal: AbortSignal): Promise<void>;
+  /** The only model slot on this Mac is held: make room, and wake the model that will answer. */
+  beforeLocalModel?(signal: AbortSignal, provider: ProviderConfig, request: ProviderChatRequest): Promise<void>;
+  /** Still inside the slot, whatever the outcome. */
+  afterLocalModel?(provider: ProviderConfig): void;
+  /** What the app knows by itself about a service it runs. Null for every other service. */
+  inspectOwn?(provider: ProviderConfig): ProviderModelInspection | null;
   prepared(record: { requestId: string; bindingDigest: string; bodySHA256: string; providerId: string; model: string;
     inputEstimate: number; maxInputTokens: number; maxOutputTokens: number; capacitySource: string; endpoint?: string }): Promise<void>;
   observed(observation: ProviderRequestObservation): Promise<void>;
@@ -57,6 +62,9 @@ export class ProviderService {
   acquireLocalEmbeddingSlot(signal: AbortSignal): Promise<() => void> {
     return this.#admission.acquire('background', signal, { resourceKey: LOCAL_MODEL_POOL });
   }
+
+  /** No model on this Mac is answering or about to. */
+  localModelIdle(): boolean { return this.#admission.idle(LOCAL_MODEL_POOL); }
 
   list(): ProviderConfig[] {
     return this.repository.read('providers');
@@ -221,7 +229,9 @@ export class ProviderService {
     };
     await assertCredentialCurrent();
     let inspection: ProviderModelInspection = { contextWindowTokens: null, executionDestination: 'unknown', source: 'unknown' };
-    if (original.inspectModel) {
+    const own = this.dispatchHooks?.inspectOwn?.(provider) ?? null;
+    if (own) inspection = own;
+    else if (original.inspectModel) {
       try { inspection = await original.inspectModel(model); }
       catch { /* Unknown metadata never becomes a local execution attestation. */ }
     }
@@ -238,9 +248,9 @@ export class ProviderService {
           const release = await admission.acquire(request.executionMode === 'background-text' ? 'background' : 'foreground', signal,
             { ...options, resourceKey, capacity: resourceKey === LOCAL_MODEL_POOL ? 1 : REMOTE_CAPACITY });
           let preparedRecord: Parameters<ProviderDispatchHooks['prepared']>[0] | undefined;
-          let adapterEntered = false;
+          let adapterEntered = false, preparing = false;
           try {
-          if (resourceKey === LOCAL_MODEL_POOL) await hooks?.beforeLocalModel?.(signal ?? new AbortController().signal);
+          if (resourceKey === LOCAL_MODEL_POOL) { preparing = true; await hooks?.beforeLocalModel?.(signal ?? new AbortController().signal, provider, request); }
           options?.assertCurrent?.();
           await assertCredentialCurrent();
           if (signal?.aborted) throw new DOMException('Provider request cancelled.', 'AbortError');
@@ -290,10 +300,11 @@ export class ProviderService {
               catch { /* Keep the original failure and the conservative reservation if durable cleanup is uncertain. */ }
             }
             throw error;
-          } finally { release(); }
+          } finally { try { if (preparing) hooks?.afterLocalModel?.(provider); } finally { release(); } }
         },
         listModels: async (signal) => { await assertCredentialCurrent(); return original.listModels(signal); },
-        ...(original.inspectModel ? { inspectModel: async (selected: string, signal?: AbortSignal) => { await assertCredentialCurrent(); return original.inspectModel!(selected, signal); } } : {}),
+        ...(own ? { inspectModel: async () => { await assertCredentialCurrent(); return own; } }
+          : original.inspectModel ? { inspectModel: async (selected: string, signal?: AbortSignal) => { await assertCredentialCurrent(); return original.inspectModel!(selected, signal); } } : {}),
       },
     };
   }

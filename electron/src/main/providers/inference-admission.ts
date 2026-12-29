@@ -62,6 +62,9 @@ export class InferenceAdmission {
     });
   }
 
+  /** Nobody holds or waits for this resource. */
+  idle(resourceKey: string): boolean { return !this.#pools.has(resourceKey); }
+
   #admits(pool: ResourcePool, priority: InferencePriority): boolean {
     if (pool.held.length >= pool.capacity) return false;
     return priority === 'foreground' || pool.capacity === 1 || pool.held.filter((item) => item === 'background').length < pool.capacity - 1;

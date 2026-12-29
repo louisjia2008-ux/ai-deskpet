@@ -50,8 +50,8 @@ export interface ProviderModelInspection {
   /** Model metadata ceiling, not proof of the server's active context allocation. */
   contextWindowTokens: number | null;
   executionDestination: 'local' | 'remote' | 'unknown';
-  source: 'ollama-show' | 'unknown';
-  /** Positive GGUF metadata from the local Ollama endpoint; never a user grant. */
+  source: 'ollama-show' | 'local-engine' | 'unknown';
+  /** Positive GGUF metadata from the local Ollama endpoint, or a file the app itself opens; never a user grant. */
   localGguf?: true | undefined;
 }
 

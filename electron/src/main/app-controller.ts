@@ -73,7 +73,7 @@ import { PluginConfigurationService } from './plugins/configuration';
 import { CRAWL4AI_SECRET_ID } from './plugins/credentials';
 import type { PluginState } from '../shared/plugins';
 import { ConsolidationService } from './domain/consolidation-service';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import type { TelegramDelivery, TelegramReply, TelegramRunInput } from '../shared/telegram-channel';
 import { existsSync } from 'node:fs';
 import { mkdir, open, realpath, rm, stat, statfs } from 'node:fs/promises';
@@ -180,6 +180,9 @@ import { DesktopTalk } from './desktop-talk';
 import { OverlayPositionCoordinator } from './overlay-position';
 import { ChatService, DomainRepository, MemoryService, RelationshipService, TaskService } from './domain';
 import { prepareChatContext } from './domain/chat-context';
+import { LocalEngine, localEngineInspection } from './local-engine/local-engine';
+import { nextTurnStart } from './local-engine/next-turn';
+import { LOCAL_ENGINE_ID, LOCAL_ENGINE_URL, isLocalEngine } from '../shared/local-engine';
 import { directAnswer, projectContextMemories, providerDestination, resolveContextDestination, runsOnThisMac, selectAllowedHistory } from './domain/chat-context-policy';
 import type { DiaryHistoryValidator } from './domain/chat-context-policy';
 import { directCommandForContext, directScheduleList, directToolConfirmation, isIllustrativeCommand } from './domain/direct-tool-command';
@@ -433,6 +436,7 @@ export class AppController {
   readonly #persona: PersonaStore;
   readonly #characterSheet: CharacterStore;
   readonly #voice: VoiceService;
+  readonly #engine: LocalEngine;
   readonly #speech: SpeechInputService;
   readonly #speechGate = new SpeechTurnGate();
   #speechInputToken: symbol | null = null;
@@ -556,6 +560,9 @@ export class AppController {
       workerScript: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'voice-runtime', 'tts_worker.py'),
       send: (chunk) => this.windows.send('overlay', 'character:voice', chunk),
     });
+    this.#engine = new LocalEngine({ root: join(this.#dataRoot, 'local-engine'),
+      stateKey: async () => Buffer.from(hkdfSync('sha256', await this.#vault.getVaultKey(), '', 'local-engine-reading-v1', 32)),
+      apiKey: () => this.#vault.getSecret(LOCAL_ENGINE_ID) });
     this.#backup = new ProfileBackupService(this.#dataRoot, this.#vault, app.getVersion(), this.#qqVault);
     this.#repository = new DomainRepository(join(this.#dataRoot, 'profile.enc.json'), this.#vault);
     // Its own key outlives a restored profile, so the copies keep coming afterwards.
@@ -727,7 +734,13 @@ export class AppController {
     }, {available: () => !this.#closing && !this.#profileMaintenance && !this.#suspended, changed: () => this.#researchChanged()});
     this.#knowledge = new VaultKnowledgeService({ directory: join(this.#dataRoot, 'knowledge'), vault: new SafeStorageVault(join(this.#dataRoot, 'knowledge-vault'), safeStorage), embeddings: this.#embeddings, answerLocal: input => answerFromLocalNotes(this.#providers, input) });
     this.#providers = new ProviderService(this.#repository, this.#vault, this.#utility, {
-      beforeLocalModel: signal => this.#embeddings.assertReleased(signal),
+      beforeLocalModel: async (signal, provider, request) => {
+        await this.#embeddings.assertReleased(signal);
+        // Two chat models would not fit in memory together.
+        await (isLocalEngine(provider) ? this.#engine.prepare(request, signal) : this.#engine.sleep());
+      },
+      afterLocalModel: provider => { if (isLocalEngine(provider)) this.#engine.done(); },
+      inspectOwn: provider => isLocalEngine(provider) ? localEngineInspection : null,
       prepared: async (record) => { await this.#primeCatalogPrice(record.providerId); await this.#usage.prepare(record); await this.#jobs.prepare(record); await this.#events.emit(record.requestId, 'model', 'queued', 'Provider request prepared.', { route: 'provider.request', ...record }); },
       notDispatched: (record, outcome) => this.#usage.releaseUndispatched(record, outcome),
       observed: async (observation) => {
@@ -1346,6 +1359,7 @@ export class AppController {
     await this.#characterSheet.initialize().catch(() => undefined);
     await importPersonaSeed(join(this.#dataRoot, 'persona-import.json'), this.#persona, this.#characterSheet).catch(() => undefined);
     await this.#voice.initialize().catch(() => undefined);
+    await this.#engine.initialize().catch(() => undefined);
     await this.#speech.initialize().catch(() => this.#speech.problem('asr.settings'));
     await this.#journal.initialize();
     // An unreadable setting only means no copies until the owner sets it up again; nothing else depends on it.
@@ -3053,6 +3067,21 @@ export class AppController {
       const chosen = await dialog.showOpenDialog({ title: this.#resolvedLocale() === 'zh-CN' ? '选择语音文件夹' : 'Choose the voice folder', properties: ['openDirectory'] });
       return chosen.canceled || chosen.filePaths[0] === undefined ? this.#voice.status() : this.#voice.update({ runtimeDir: chosen.filePaths[0] });
     });
+    this.#ipc.register('character:local-engine-get', ['console'], () => this.#engine.status());
+    this.#ipc.register('character:local-engine-choose-folder', ['console'], async () => {
+      const chosen = await dialog.showOpenDialog({ title: this.#resolvedLocale() === 'zh-CN' ? '选择本机模型文件夹' : 'Choose the local model folder', properties: ['openDirectory'] });
+      if (chosen.canceled || chosen.filePaths[0] === undefined) return this.#engine.status();
+      const status = await this.#engine.setFolder(chosen.filePaths[0]);
+      if (status.model !== null) {
+        const existing = this.#providers.list().find(item => item.id === LOCAL_ENGINE_ID);
+        await this.#providers.upsert({ id: LOCAL_ENGINE_ID, kind: 'lm-studio', name: existing?.name ?? this.#text('localEngine.name'), baseUrl: LOCAL_ENGINE_URL,
+          model: status.model, enabled: true, supportsTools: true, localExecutionConfirmed: true },
+        // Only this app and the engine it starts know this key.
+        existing?.secretState === 'configured' ? undefined : randomBytes(32).toString('hex'));
+        this.windows.send('console', 'attention:changed', undefined);
+      }
+      return status;
+    });
     this.#ipc.register('character:voice-test', ['console'], async () => {
       const address = this.#persona.get().addressUser;
       return this.#speak(this.#resolvedLocale() === 'zh-CN' ? `${address ? `${address}，` : ''}我现在可以说话啦！` : `${address ? `${address}, ` : ''}I can talk now!`);
@@ -3342,7 +3371,13 @@ export class AppController {
       routingChanged: () => { this.#fallbackConfigurationEpoch += 1; },
       providersChanged: () => this.windows.send('console', 'providers:changed', this.#providers.list()),
       selected: () => { this.#emitApp(); return this.#appState(); },
-      listModels: id => this.#listModelsWithPrices(id),
+      // Looking at the settings must not load the model.
+      listModels: async id => id === LOCAL_ENGINE_ID ? [this.#engine.status().model].flatMap(model => model ? [{ id: model, displayName: model, contextWindow: localEngineInspection.contextWindowTokens, supportsTools: true }] : []) : this.#listModelsWithPrices(id),
+      connect: async id => {
+        if (id !== LOCAL_ENGINE_ID) { await this.#listModelsWithPrices(id); return; }
+        const release = await this.#providers.acquireLocalEmbeddingSlot(AbortSignal.timeout(150_000));
+        try { await this.#engine.check(); } finally { release(); }
+      },
     });
     this.#ipc.register('media:snapshot', consoleOnly, () => this.#media.snapshot());
     this.#ipc.register('media:import-images', consoleOnly, () => this.#mediaOperation(() => this.#importReplyImages(false)));
@@ -5120,6 +5155,7 @@ export class AppController {
     if (retry === null && modelTurn && commandShaped) await this.#memory.recordModelRoute(assistant.id);
     this.windows.send('console', 'chat:event', { type: 'started', runId, sessionId, messageId: assistant.id } satisfies ChatEvent);
     this.#chatInteractions.start(runId, sessionId, assistant.id, interactive && modelTurn && !illustrative && !managedMinecraft);
+    if (modelTurn && isLocalEngine(provider) && this.#providers.localModelIdle()) this.#engine.warm();
     let binding: Awaited<ReturnType<ProviderService['captureBinding']>> | null;
     try {
       this.#assertReaChat(runId); this.#assertChannelLive(channel, sessionId);
@@ -5203,18 +5239,20 @@ export class AppController {
     };
     const historyDestination = channel.origin === 'telegram' || channel.origin === 'wechat' ? 'remote' : resolveContextDestination(contextBinding);
     const allowWeChatDigestContext = channel.origin === 'wechat' && !channel.group && !scheduled && !research;
-    const directHistory = analysisSession ? [] : selectAllowedHistory({ sessionId, history, memories: projectContextMemories(this.#memory.list().filter((memory) => !this.#repository.isMemoryRecallSuppressed(memory.id) && channelMemoryAllowed(memory)), sessionId, historyDestination), destination: historyDestination,
+    const visibleHistory = (history: ChatMessage[], historyState: PersistentState): ChatMessage[] => selectAllowedHistory({ sessionId, history, memories: projectContextMemories(this.#memory.list().filter((memory) => !this.#repository.isMemoryRecallSuppressed(memory.id) && channelMemoryAllowed(memory)), sessionId, historyDestination), destination: historyDestination,
       allowWeChatDigestContext,
       recentAllowed: revision => isOwnerDiaryChannel(channel) && recentTraceAllowed(historyState, revision, historyDestination),
       ...(!scheduled && (channel.origin === 'desktop' || channel.origin === 'telegram' || (channel.origin === 'wechat' && !channel.group)) ? { knowledgePolicyToken: this.#knowledge.policyToken() } : {}),
       diaryAllowed: reference => this.#diaryInChatHistory(channel, historyState, reference),
       ...(currentSession.historyPrivacy === undefined ? {} : { historyPrivacy: currentSession.historyPrivacy }) });
+    const directHistory = analysisSession ? [] : visibleHistory(history, historyState);
     // Omitted context can qualify an apparent command as an example. In that
     // situation do not take a deterministic execution shortcut.
     const omittedUserHistory = history.some((item) => item.role === 'user' && !directHistory.some((allowed) => allowed.id === item.id));
     const directCandidate = !managedMinecraft && directChatCommandsAllowed(channel) && !analysisSession && !omittedUserHistory
       ? directCommandForContext(content, directHistory.map(item => ({ role: item.role, content: item.content }))) : null;
     let directCommand = directCandidate;
+    let nextStart: (() => ProviderChatRequest | null) | null = null;
     if (directCandidate?.toolId === 'cron.list') {
       if (!interactive || scheduled || illustrative) directCommand = null;
     } else if (provider.kind !== 'ollama' || !provider.supportsTools) directCommand = null;
@@ -5607,8 +5645,8 @@ export class AppController {
         const diaryAllowed = (reference: NonNullable<ContextTrace['diaryReferences']>[number]): boolean => this.#journal.referenceCurrent(reference, state,
           diaryDestination, id => this.#repository.isMemoryRecallSuppressed(id));
         // On this Mac, thinking first would keep someone waiting in WeChat for minutes.
-        const answerDirectly = provider.kind === 'ollama' && (bodyChat || !provider.supportsTools || wrapUp || (channel.origin === 'wechat' && binding.inspection.executionDestination !== 'remote'));
-        const prepareContext = () => prepareChatContext({ ...(ownerChannel ? (() => {
+        const answerDirectly = isLocalEngine(provider) || provider.kind === 'ollama' && (bodyChat || !provider.supportsTools || wrapUp || (channel.origin === 'wechat' && binding.inspection.executionDestination !== 'remote'));
+        const contextInput = () => ({ ...(ownerChannel ? (() => {
             // The clock and mood of this turn. Reading them again in every round would make each look like a new request.
             turnMoment ??= { now: new Date(), state: this.#characterSheet.state() };
             const { now } = turnMoment, profile = this.#characterSheet.profile();
@@ -5628,11 +5666,13 @@ export class AppController {
           ...(session.historyPrivacy === undefined ? {} : { historyPrivacy: session.historyPrivacy }),
           ...(localReadsReleased ? { localReadsReleased: true } : {}), ...(channel.origin === 'desktop' && !routing && this.#localReleases.has(sessionId) ? { historyReleased: true } : {}),
           ...(requestTools === undefined ? {} : { tools: requestTools }), ...limits,
-          diaryAllowed, historyDiaryAllowed: reference => this.#diaryInChatHistory(channel, state, reference),
+          diaryAllowed, historyDiaryAllowed: (reference: NonNullable<ContextTrace['diaryReferences']>[number]) => this.#diaryInChatHistory(channel, state, reference),
           ...(notesAllowed ? { knowledgePolicyToken: this.#knowledge.policyToken() } : {}),
           ...(answerDirectly ? { reasoningEffort: 'none' as const } : {}),
           ...(bodyChat && provider.kind === 'ollama' ? { temperature: 0 } : {}),
         });
+        let turnInput: ReturnType<typeof contextInput>;
+        const prepareContext = () => prepareChatContext(turnInput = contextInput());
         if (workStartedPrivate || priorTurnTrace?.privacy === 'local-only' || requiredPrivacy === 'local-only') requestTools = requestTools?.filter((tool) => !externalTool(tool.name));
         let prepared = prepareContext();
         if (prepared.projection.privacy === 'local-only' && requestTools?.some((tool) => externalTool(tool.name))) {
@@ -5673,6 +5713,15 @@ export class AppController {
           ...(bodyChat && provider.kind === 'ollama' ? { temperature: 0 } : {}),
           ...(requestTools === undefined ? {} : { tools: requestTools }),
         };
+        if (isLocalEngine(provider) && round === 0 && (wechatOwnerTurn || (ownerChannel && channel.origin === 'desktop'))) {
+          const input = turnInput!;
+          nextStart = () => nextTurnStart(input, request, () => {
+            // The reply may still be waiting for WeChat to confirm it; the next message comes after that.
+            const said = this.#chat.listMessages(sessionId).map(message => { if (message.id !== assistant.id) return message; const sent = { ...message }; delete sent.wechatDelivery; return sent; });
+            const later = this.#repository.snapshot();
+            return { history: channel.origin === 'wechat' ? visibleHistory(said, later) : said, state: later };
+          }, messages => this.#providerMessages(messages));
+        }
         const finalWire = prepareProviderChatRequest(request);
         await this.#chat.prepareRequest(assistant.id, { requestId: request.identity!.requestId, bindingDigest: binding.bindingDigest,
           userMessageIds: [...turnUserMessageIds, ...this.#chatInteractions.consumedFollowupIds(runId)],
@@ -6039,6 +6088,7 @@ export class AppController {
         this.#assertReaChat(runId);
         this.#emitFinishedChat(runId, message);
         this.windows.send('console', 'chat:sessions-changed', null);
+        if (message.status === 'complete') this.#readNextTurn(nextStart);
         if (trackWork) await this.#chatWork.finish(runId,message.status==='cancelled'?'cancelled':result.status==='failed'?'failed':result.limitReached?'interrupted':'completed',message.content.slice(0,8000));
         if (trackWork && desktopToolCatalog && retry === null && !research && !analysisSession && !cron && !managedMinecraft
           && this.#minecraftGameRun?.sessionId !== sessionId && message.status === 'complete' && result.status === 'succeeded' && !result.limitReached) {
@@ -6105,6 +6155,14 @@ export class AppController {
       void completion.catch(() => undefined);
     }
     return { runId };
+  }
+
+  /** Her own engine reads what the next message will build on while the owner reads this reply. */
+  #readNextTurn(nextStart: (() => ProviderChatRequest | null) | null): void {
+    try {
+      const request = nextStart?.();
+      if (request) void this.#engine.readAhead(request);
+    } catch { /* Only a head start. */ }
   }
 
   async #updateFocus(operation: Promise<FocusSession>): Promise<FocusSession> {
@@ -6218,7 +6276,7 @@ export class AppController {
     await this.#minecraftLife.dispose().catch(() => undefined);
     await this.#appHeartbeat?.stop();
     await this.#doctor.shutdown().catch(() => undefined);
-    await this.#speech.release(); this.#voice.dispose();
+    await this.#speech.release(); this.#voice.dispose(); await this.#engine.dispose().catch(() => undefined);
     this.#wechatTranscript?.dispose();
     this.#wechatCloud?.dispose();
     await this.#wechatOwnerCommands?.drain();
@@ -6283,7 +6341,7 @@ export class AppController {
     void this.#minecraftDedicated.dispose().catch(() => undefined);
     void this.#appHeartbeat?.stop();
     void this.#journal.shutdown();
-    void this.#speech.release(); this.#voice.dispose();
+    void this.#speech.release(); this.#voice.dispose(); this.#engine.abandon();
     this.#wechatTranscript?.dispose();
     this.#wechatCloud?.dispose();
     this.#memoryRecallService.invalidate();

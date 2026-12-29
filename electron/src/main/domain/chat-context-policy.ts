@@ -1,4 +1,5 @@
 import { ollamaCloudModel } from '../../shared/model-routing';
+import { isLocalEngine } from '../../shared/local-engine';
 import type { ChatMessage, ContextPrivacy, ContextScope, ContextTrace, MemoryItem, ProviderConfig, ProviderKind } from '../../shared';
 import type { PersistentState } from './schemas';
 
@@ -51,7 +52,7 @@ export const providerDestination = (provider: ProviderConfig): ContextDestinatio
 export const runsOnThisMac = (provider: ProviderConfig): boolean => providerDestination(provider) !== 'remote';
 /** Thinking first would keep someone waiting for minutes. */
 export const directAnswer = (provider: ProviderConfig): { reasoningEffort?: 'none' } =>
-  provider.kind === 'ollama' && runsOnThisMac(provider) ? { reasoningEffort: 'none' } : {};
+  (provider.kind === 'ollama' || isLocalEngine(provider)) && runsOnThisMac(provider) ? { reasoningEffort: 'none' } : {};
 
 export const contextScopeAllows = (scope: ContextScope, sessionId: string): boolean =>
   scope.kind === 'global' || (scope.kind === 'session' && scope.sessionId === sessionId);

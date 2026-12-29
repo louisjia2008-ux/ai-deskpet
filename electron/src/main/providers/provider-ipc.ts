@@ -14,11 +14,13 @@ interface Dependencies {
   providersChanged(): void;
   selected(): AppState;
   listModels(id: string): Promise<ProviderModel[]>;
+  /** Rejects when the service cannot answer. */
+  connect(id: string): Promise<unknown>;
 }
 
 /** Provider settings routes only. IPC authentication/schema/maintenance gates
  * remain in IpcRouter; credentials and dispatch stay in ProviderService. */
-export const registerProviderIpc = ({ ipc, providers, modelBindings, settings, routingChanged, providersChanged, selected, listModels }: Dependencies): void => {
+export const registerProviderIpc = ({ ipc, providers, modelBindings, settings, routingChanged, providersChanged, selected, listModels, connect }: Dependencies): void => {
   const consoleOnly = ['console'] as const;
   ipc.register('providers:get-routing', consoleOnly, () => settings.get().modelRouting ?? defaultModelRouting);
   ipc.register('providers:set-routing', consoleOnly, async value => {
@@ -44,7 +46,7 @@ export const registerProviderIpc = ({ ipc, providers, modelBindings, settings, r
   ipc.register('providers:clear-secret', consoleOnly, async ({ id }) => { const result = await providers.clearSecret(id); providersChanged(); return result; });
   ipc.register('providers:test', consoleOnly, async ({ id }) => {
     const started = Date.now();
-    try { await listModels(id); return { ok: true, messageCode: 'provider.test.ok', latencyMs: Date.now() - started }; }
+    try { await connect(id); return { ok: true, messageCode: 'provider.test.ok', latencyMs: Date.now() - started }; }
     catch { return { ok: false, messageCode: 'provider.test.failed', latencyMs: null }; }
   });
   ipc.register('providers:list-models', consoleOnly, ({ id }) => listModels(id));

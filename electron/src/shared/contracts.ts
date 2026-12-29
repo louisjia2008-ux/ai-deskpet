@@ -34,6 +34,7 @@ import type { MinecraftDedicatedIdentity, MinecraftDedicatedSettings, MinecraftD
 import type { MinecraftWorldAPI } from './minecraft-world';
 import type { CompanionRecentAPI } from './companion-recent';
 import type { CharacterReaction, CompanionAudience, CompanionPointer, CompanionTalk } from './character-reactions';
+import type { LocalEngineStatus } from './local-engine';
 import type { VoiceChunk, VoiceStatus } from './voice';
 import type { SpeechInputAPI } from './speech-input';
 import type { CompanionJournalAPI } from './companion-journal';
@@ -741,6 +742,8 @@ export interface DeskPetApi {
     testVoice(): Promise<boolean>;
     stopVoice(): Promise<void>;
     onVoice(listener: (chunk: VoiceChunk) => void): Unsubscribe;
+    getLocalEngine(): Promise<LocalEngineStatus>;
+    chooseLocalEngineFolder(): Promise<LocalEngineStatus>;
     onImportProgress(listener: (progress: ImportProgress) => void): Unsubscribe;
   };
   chat: {

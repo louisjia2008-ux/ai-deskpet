@@ -70,6 +70,7 @@ import type { ChatArtifactReference } from '../../shared/chat-work';
 import { PersonaSettings } from './PersonaSettings';
 import { CharacterSheetSettings } from './CharacterSheetSettings';
 import { VoiceSettings } from './VoiceSettings';
+import { LocalEngineSettings } from './LocalEngineSettings';
 import { QuickSetup } from './QuickSetup';
 import { CareSettings } from './CareSettings';
 import { ConfirmButton } from './ConfirmButton';
@@ -1271,7 +1272,7 @@ const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { sna
     {group.tabs.filter(id => id !== 'minecraft' || dedicated).map(id => <button type="button" role="tab" aria-selected={tab === id} key={id} onClick={() => setTab(id)}><span className="settings-tab-icon" data-tint={SETTINGS_ICONS[id].tint} aria-hidden="true">{SETTINGS_ICONS[id].icon}</span><span>{id === 'minecraft' ? 'Minecraft' : t(`settings.${id}`)}</span></button>)}
   </div>)}</div><div className="settings-panel" key={tab}>
     {tab === 'general' && <GeneralSettings snapshot={snapshot} t={t} refresh={refresh} />}
-    {tab === 'providers' && <ProviderSettings providers={snapshot.providers} activeId={snapshot.app.activeProviderId ?? snapshot.providers.find((item) => item.enabled)?.id ?? null} t={t} refresh={refresh} />}
+    {tab === 'providers' && <><ProviderSettings providers={snapshot.providers} activeId={snapshot.app.activeProviderId ?? snapshot.providers.find((item) => item.enabled)?.id ?? null} t={t} refresh={refresh} /><LocalEngineSettings locale={snapshot.app.resolvedLocale} refresh={refresh} /></>}
     {tab === 'plugins' && <PluginsSettings providers={snapshot.providers} locale={snapshot.app.resolvedLocale} onPermissions={() => setTab('permissions')} onOpenSession={onOpenSession} refresh={refresh} />}
     {(tab === 'skills' || tab === 'mcp') && <DesktopExtensionsPanel key={tab} section={tab} api={window.deskpet.plugins.extensions} providers={snapshot.providers.filter(provider => provider.kind === 'ollama' && routingDestination(provider) === 'local')} zh={snapshot.app.resolvedLocale === 'zh-CN'} />}
     {tab === 'knowledge' && <KnowledgeSettings locale={snapshot.app.resolvedLocale} />}

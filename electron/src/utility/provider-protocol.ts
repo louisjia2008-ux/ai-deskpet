@@ -119,7 +119,7 @@ export const providerUtilityResponseSchema = z.discriminatedUnion('kind', [
   z.object({ version: z.literal(1), kind: z.literal('provider:inspect-model-result'), requestId: z.string().uuid(), inspection: z.object({
     contextWindowTokens: z.number().int().positive().nullable(),
     executionDestination: z.enum(['local', 'remote', 'unknown']),
-    source: z.enum(['ollama-show', 'unknown']), localGguf: z.literal(true).optional(),
+    source: z.enum(['ollama-show', 'local-engine', 'unknown']), localGguf: z.literal(true).optional(),
   }).strict() }).strict(),
   z.object({ version: z.literal(1), kind: z.literal('provider:complete'), requestId: z.string().uuid() }).strict(),
   z.object({ version: z.literal(1), kind: z.literal('provider:error'), requestId: z.string().uuid(), errorCode: z.string().max(128) }).strict(),
