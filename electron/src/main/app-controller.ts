@@ -1627,6 +1627,8 @@ export class AppController {
   async #listModelsWithPrices(id: string, signal?: AbortSignal) {
     const provider = this.#providers.list().find(item => item.id === id);
     if (!provider) throw new Error('provider.unavailable');
+    // Her own engine runs one model and names it by its file; asking it would also wake it.
+    if (isLocalEngine(provider)) return [this.#engine.status().model].flatMap(model => model ? [{ id: model, displayName: model, contextWindow: localEngineInspection.contextWindowTokens, supportsTools: true }] : []);
     const endpoint = normalizedProviderBaseUrl(provider).toString();
     const models = await (await this.#providers.adapter(id)).listModels(signal);
     const current = this.#providers.list().find(item => item.id === id);
@@ -3484,7 +3486,7 @@ export class AppController {
       },
       selected: () => { this.#emitApp(); return this.#appState(); },
       // Looking at the settings must not load the model.
-      listModels: async id => id === LOCAL_ENGINE_ID ? [this.#engine.status().model].flatMap(model => model ? [{ id: model, displayName: model, contextWindow: localEngineInspection.contextWindowTokens, supportsTools: true }] : []) : this.#listModelsWithPrices(id),
+      listModels: async id => this.#listModelsWithPrices(id),
       connect: async id => {
         if (id !== LOCAL_ENGINE_ID) { await this.#listModelsWithPrices(id); return; }
         const release = await this.#providers.acquireLocalEmbeddingSlot(AbortSignal.timeout(150_000));
