@@ -150,6 +150,26 @@ describe('LocalEngine', () => {
     expect(order).toEqual(['owner', 'group two', 'group three']);
   });
 
+  it('lets nobody in who might not fit beside the others, and no guest slips past a waiting owner', async () => {
+    const server = fakeServer(states), engine = await engineWith(server);
+    const long = (name: string, guest = false): ProviderChatRequest => ({ ...request(name, 'hi'), maxOutputTokens: 24_000, ...(guest ? { guest: true as const } : {}) });
+    const order: string[] = [];
+    const seat = async (name: string, body: ProviderChatRequest) => { const turn = await engine.prepare(body); order.push(name); return turn; };
+    const pause = () => new Promise(resolve => setTimeout(resolve, 10));
+    const one = await seat('one', long('one', true)); await seat('two', long('two', true));
+    const owner = seat('owner', long('owner')); await pause();
+    const small = seat('small', { ...request('small', 'hi'), guest: true }); await pause();
+    expect(order).toEqual(['one', 'two']);
+    one.done(); await owner; await small;
+    expect(order).toEqual(['one', 'two', 'owner', 'small']);
+    // Someone who stops waiting does not keep the others out.
+    const gone = new AbortController(), withdrawn = engine.prepare(long('gone'), gone.signal); void withdrawn.catch(() => undefined); await pause();
+    const next = seat('next', { ...request('next', 'hi'), guest: true }); await pause();
+    expect(order).toHaveLength(4);
+    gone.abort(new Error('gone')); await next;
+    expect(order.at(-1)).toBe('next');
+  });
+
   it('stops waiting for a place when the message is withdrawn or the engine stops', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
     await Promise.all(['a', 'b', 'c', 'd'].map(name => engine.prepare(request(name, 'hi'))));

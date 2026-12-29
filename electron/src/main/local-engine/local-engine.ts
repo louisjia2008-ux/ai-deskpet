@@ -6,7 +6,7 @@ import { homedir, totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { AtomicJsonStore } from '../persistence';
-import { prepareProviderChatRequest } from '../providers/request-budget';
+import { estimateProviderRequestInputTokens, prepareProviderChatRequest } from '../providers/request-budget';
 import { pruneStates, seal, unseal } from './saved-state';
 import { ENGINE_PLACES, LOCAL_ENGINE_PORT, defaultLocalEngineSettings, localEngineSettingsSchema } from '../../shared/local-engine';
 import type { ProviderChatRequest, ProviderModelInspection } from '../providers/types';
@@ -26,6 +26,9 @@ const KEPT_STATES = 6;
 const WORTH_SAVING_CHARS = 700;
 const SLOT_FILE = 'reading.bin';
 const CONTEXT_TOKENS = 32_768;
+/** What all places share. When it runs out the engine fails everyone who is being answered, so nobody is let in who
+ * might not fit. The second half costs 0.8 GB. */
+const SHARED_TOKENS = 65_536;
 /** Left for everything else on the Mac when the whole model goes into memory. */
 const SPARE_BYTES = 4 * 1024 ** 3;
 
@@ -41,7 +44,7 @@ export type EngineMode = 'whole' | 'light' | 'plain';
 const placesIn = (mode: EngineMode): number => mode === 'whole' ? ENGINE_PLACES : 1;
 export const engineArguments = (input: { model: string; stateDir: string; port: number; mode: EngineMode }): string[] => [
   '--model', input.model, '--host', '127.0.0.1', '--port', String(input.port), '--offline', '--no-ui', '--jinja', '--no-warmup',
-  '--ctx-size', String(CONTEXT_TOKENS), '--parallel', String(placesIn(input.mode)), ...(placesIn(input.mode) > 1 ? ['--kv-unified'] : []), '--cache-ram', '0', '--slot-save-path', input.stateDir,
+  '--ctx-size', String(placesIn(input.mode) > 1 ? SHARED_TOKENS : CONTEXT_TOKENS), '--parallel', String(placesIn(input.mode)), ...(placesIn(input.mode) > 1 ? ['--kv-unified'] : []), '--cache-ram', '0', '--slot-save-path', input.stateDir,
   // She thinks for a sentence or two by herself; this only stops a runaway.
   '--reasoning-budget', '800',
   // Alone, the model guesses its next words and checks them together.
@@ -112,12 +115,15 @@ type Options = {
 };
 
 /** One of the engine's places: whose reading it holds, and whether that is on disk too. */
-interface Place { slot: number; key: string | null; words: string; saved: string | null; busy: boolean; at: number }
+interface Place { slot: number; key: string | null; words: string; saved: string | null; busy: boolean; at: number; tokens: number }
 
 /** A request that holds a place until `done`. */
 export interface EngineTurn { slot: number; done(): void }
 
 const wordsOf = (request: ProviderChatRequest): string => request.messages.map(message => message.content).join('\n');
+/** The most a request can take up, its answer included. */
+const tokensFor = (request: ProviderChatRequest): number =>
+  Math.min(CONTEXT_TOKENS, estimateProviderRequestInputTokens(request) + (request.maxOutputTokens ?? 2_048));
 /** How much of `words` was not yet there, counted from where the two first differ. */
 const added = (before: string | null, words: string): number => {
   if (before === null) return words.length;
@@ -225,7 +231,7 @@ export class LocalEngine {
       this.#next.delete(key);
       const ahead = this.#aheads.get(key);
       if (ahead) { ahead.controller.abort(); await ahead.ended; }
-      place = await this.#claim(key, request.guest === true, signal);
+      place = await this.#claim(key, tokensFor(request), request.guest === true, signal);
       const claimed = place;
       await this.#exclusive(async () => { signal?.throwIfAborted(); await this.#hold(claimed, key); });
       place.words = wordsOf(request);
@@ -249,9 +255,9 @@ export class LocalEngine {
       // A model that already went back to sleep is not woken for a head start.
       if (!this.#ready || this.#disposed) break;
       if (this.#next.get(key) !== request || this.#aheads.has(key)) continue;
-      const place = this.#pick(key);
-      if (!place) break;
-      place.busy = true; this.#next.delete(key);
+      const place = this.#pick(key), tokens = tokensFor(request);
+      if (!place || !this.#fits(tokens)) break;
+      place.busy = true; place.tokens = tokens; this.#next.delete(key);
       this.#clearIdle();
       const controller = new AbortController();
       const ended = this.#read(place, key, request, controller.signal).catch(() => {
@@ -282,12 +288,21 @@ export class LocalEngine {
       ?? free.sort((a, b) => a.at - b.at)[0] ?? null;
   }
 
-  async #claim(key: string, guest: boolean, signal?: AbortSignal): Promise<Place> {
-    for (;;) {
-      signal?.throwIfAborted();
+  #fits(tokens: number): boolean {
+    return this.#places.length === 1 || this.#places.reduce((sum, place) => sum + (place.busy ? place.tokens : 0), tokens) <= SHARED_TOKENS;
+  }
+
+  async #claim(key: string, tokens: number, guest: boolean, signal?: AbortSignal): Promise<Place> {
+    for (let waited = false; ; waited = true) {
+      if (signal?.aborted) { if (waited) this.#wake(); signal.throwIfAborted(); }
       if (!this.#ready) throw new Error('provider.unavailable');
       const place = this.#pick(key);
-      if (place) { place.busy = true; return place; }
+      // A guest who would fit does not slip past the owner, or the owner might wait for good.
+      if (place && this.#fits(tokens) && !(guest && [...this.#queue.values()].includes(false))) {
+        place.busy = true; place.tokens = tokens;
+        if (waited) this.#wake();
+        return place;
+      }
       // A head start gives way to someone who is waiting.
       for (const { controller } of this.#aheads.values()) controller.abort('place');
       await new Promise<void>(resolve => {
@@ -468,7 +483,7 @@ export class LocalEngine {
       const healthy = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${this.#port}/health`, { redirect: 'error', signal: AbortSignal.timeout(2_000) })
         .then(async response => { await response.arrayBuffer(); return response.ok; }, () => false);
       // Something else may already answer at this address; only her own engine knows the key.
-      if (healthy && !gone && await this.#owns()) { this.#places = Array.from({ length: placesIn(mode) }, (_, slot) => ({ slot, key: null, words: '', saved: null, busy: false, at: 0 }));
+      if (healthy && !gone && await this.#owns()) { this.#places = Array.from({ length: placesIn(mode) }, (_, slot) => ({ slot, key: null, words: '', saved: null, busy: false, at: 0, tokens: 0 }));
         this.#ready = true; this.#mode = mode; this.#problem = null; return 'ready'; }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
