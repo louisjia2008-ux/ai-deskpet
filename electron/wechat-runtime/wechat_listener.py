@@ -2240,7 +2240,7 @@ def run(state, settings, path, runtime, *, state_path=None):
                             event = state.settle_owner_input(binding, event.id, ordinary_owner_fragment,
                                 backlog=statuses[entry] == "queue_full" or getattr(state, "owner_poll_has_more", False))
                             if event is None:
-                                if announced != queue[0].id:
+                                if announced != queue[0].id and state.owner_turn_closes_within(binding, ACTIVE_POLL):
                                     announced = queue[0].id
                                     announce_reply(runtime, binding)
                                 continue

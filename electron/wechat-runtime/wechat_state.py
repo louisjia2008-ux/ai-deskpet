@@ -827,6 +827,12 @@ class WeChatState:
                                 (_encode_observation(source), head.id))
             return head if sealed else None
 
+    def owner_turn_closes_within(self, binding, seconds):
+        """True when nothing more from the owner would make this the last look before the reply is written."""
+        queue = self.pending(binding)
+        burst = (queue[0].observation or {}).get("owner_burst") if queue else None
+        return bool(burst) and not burst["hold"] and time.time() + seconds >= burst["arrivedAt"] + burst["quiet"]
+
     def pending_count(self, binding: str) -> int:
         return self.db.execute("""
             SELECT COUNT(*) FROM wechat_occurrences WHERE binding = ? AND status IN ('pending', 'prepared')

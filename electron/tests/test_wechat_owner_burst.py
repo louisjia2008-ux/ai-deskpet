@@ -65,6 +65,20 @@ class OwnerBurstTest(unittest.TestCase):
         self.assertEqual([e.observation["text"] for e in self.state.pending(OWNER)], ["周五去打球，", "这次换一件事"])
         self.assertEqual([e["text"] for e in self.state.transcript_batch()["entries"]], ["周五去打球，", "先约下午两点", "改到三点", "这次换一件事"])
 
+    def test_last_look_before_a_reply_is_known_but_not_while_the_owner_asked_to_wait(self):
+        self.assertFalse(self.state.owner_turn_closes_within(OWNER, 3))
+        self.receive("明天去看海")
+        self.assertFalse(self.state.owner_turn_closes_within(OWNER, 3))
+        self.assertIsNone(self.settle())
+        self.assertFalse(self.state.owner_turn_closes_within(OWNER, 3))
+        self.now += 3
+        self.assertIsNone(self.settle())
+        self.assertTrue(self.state.owner_turn_closes_within(OWNER, 3))
+        self.receive("还没想好，等我说完")
+        self.assertIsNone(self.settle())
+        self.now += 60
+        self.assertFalse(self.state.owner_turn_closes_within(OWNER, 3))
+
     def test_explicit_hold_keeps_context_across_40_seconds_and_natural_punctuation_extends_quiet(self):
         self.receive("帮我安排周六，等我说完")
         self.assertIsNone(self.settle())
