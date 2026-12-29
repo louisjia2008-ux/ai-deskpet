@@ -3985,7 +3985,8 @@ export class AppController {
   /** A group nobody called her in. Only her own engine reads along; without it she keeps quiet. */
   async #joinWeChatRoom(room: RoomTalk, rule: WeChatGroupRule, guard: { signal: AbortSignal; assertCurrent: () => Promise<void> }): Promise<string | null> {
     const provider = this.#providers.list().find(item => isLocalEngine(item) && item.enabled);
-    if (!provider || this.#closing || this.#profileMaintenance) return null;
+    // Short of memory she answers one person at a time, and a remark nobody asked for would keep someone waiting.
+    if (!provider || this.#closing || this.#profileMaintenance || this.#engine.status().light) return null;
     const persona = this.#persona.get(), signal = AbortSignal.any([guard.signal, AbortSignal.timeout(ROOM_TALK_MS)]);
     const binding = await this.#providers.captureBinding(provider.id, provider.model, provider);
     return joinRoom({ name: companionName(persona.name), persona: personaPrompt(publicPersona(persona)), rule, room }, async (messages, maxOutputTokens) => {

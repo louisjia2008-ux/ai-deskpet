@@ -133,6 +133,23 @@ describe('LocalEngine', () => {
     expect((await engine.prepare(request('group two', 'hi', 'a', 'b'))).slot).toBe(turns[2]!.slot);
   });
 
+  it('gives the next free place to the owner, whoever has waited longer', async () => {
+    const server = fakeServer(states), engine = await engineWith(server, 60_000, 0);
+    const first = await engine.prepare({ ...request('group one', 'hi'), guest: true });
+    expect(engine.status().light).toBe(true);
+    const order: string[] = [];
+    const wait = (name: string, guest: boolean) => engine.prepare({ ...request(name, 'hi'), ...(guest ? { guest: true as const } : {}) })
+      .then(turn => { order.push(name); setTimeout(() => turn.done(), 5); });
+    const guests = [wait('group two', true), wait('group three', true)];
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const owner = wait('owner', false);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(order).toEqual([]);
+    first.done();
+    await Promise.all([...guests, owner]);
+    expect(order).toEqual(['owner', 'group two', 'group three']);
+  });
+
   it('stops waiting for a place when the message is withdrawn or the engine stops', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
     await Promise.all(['a', 'b', 'c', 'd'].map(name => engine.prepare(request(name, 'hi'))));

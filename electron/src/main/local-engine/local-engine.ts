@@ -144,8 +144,8 @@ export class LocalEngine {
   #starting: Promise<void> | null = null;
   #ready = false;
   #places: Place[] = [];
-  /** Requests waiting for a place to become free. */
-  readonly #queue = new Set<() => void>();
+  /** Requests waiting for a place to become free, and whether each answers a guest. */
+  readonly #queue = new Map<() => void, boolean>();
   /** Head starts wanted, and those being read right now. */
   readonly #next = new Map<string, ProviderChatRequest>();
   /** The words each saved reading covers. */
@@ -225,7 +225,7 @@ export class LocalEngine {
       this.#next.delete(key);
       const ahead = this.#aheads.get(key);
       if (ahead) { ahead.controller.abort(); await ahead.ended; }
-      place = await this.#claim(key, signal);
+      place = await this.#claim(key, request.guest === true, signal);
       const claimed = place;
       await this.#exclusive(async () => { signal?.throwIfAborted(); await this.#hold(claimed, key); });
       place.words = wordsOf(request);
@@ -282,7 +282,7 @@ export class LocalEngine {
       ?? free.sort((a, b) => a.at - b.at)[0] ?? null;
   }
 
-  async #claim(key: string, signal?: AbortSignal): Promise<Place> {
+  async #claim(key: string, guest: boolean, signal?: AbortSignal): Promise<Place> {
     for (;;) {
       signal?.throwIfAborted();
       if (!this.#ready) throw new Error('provider.unavailable');
@@ -292,12 +292,15 @@ export class LocalEngine {
       for (const { controller } of this.#aheads.values()) controller.abort('place');
       await new Promise<void>(resolve => {
         const go = (): void => { this.#queue.delete(go); signal?.removeEventListener('abort', go); resolve(); };
-        this.#queue.add(go); signal?.addEventListener('abort', go, { once: true });
+        this.#queue.set(go, guest); signal?.addEventListener('abort', go, { once: true });
       });
     }
   }
 
-  #free(place: Place): void { place.busy = false; place.at = Date.now(); for (const go of [...this.#queue]) go(); }
+  #free(place: Place): void { place.busy = false; place.at = Date.now(); this.#wake(); }
+
+  /** Whoever is woken first takes the place, so the owner goes before guests who have waited longer. */
+  #wake(): void { for (const [go] of [...this.#queue].sort((left, right) => Number(left[1]) - Number(right[1]))) go(); }
 
   /** Give the memory back soon unless the conversation goes on. */
   #rest(): void {
@@ -475,7 +478,7 @@ export class LocalEngine {
   }
 
   /** The process is gone, and with it every place; whoever waited for one finds out. */
-  #lost(): void { this.#ready = false; this.#places = []; for (const go of [...this.#queue]) go(); }
+  #lost(): void { this.#ready = false; this.#places = []; this.#wake(); }
 
   async #stop(): Promise<void> {
     const child = this.#child;
