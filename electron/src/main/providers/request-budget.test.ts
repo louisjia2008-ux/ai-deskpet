@@ -202,19 +202,13 @@ describe('Read-only Ollama model inspection', () => {
   });
 });
 
-it.each([false, true])('serializes and validates keep_alive only on same-daemon Ollama vault tool requests (native=%s)', native => {
+it.each([false, true])('serializes and validates keep_alive only for the Ollama service on this Mac (native=%s)', native => {
   const provider = { ...config(), ...(native ? { ollamaNumCtx: 8192 } : {}) };
-  const input: ProviderChatRequest = {
-    ...request(provider),
-    ...(native ? { ollamaNumCtx: 8192 } : {}),
-    ollamaReleaseAfterTurn: true,
-    tools: [{ name: 'notes.search', description: 'Find notes', parameters: {} }],
-  };
+  const input: ProviderChatRequest = { ...request(provider), ...(native ? { ollamaNumCtx: 8192 } : {}), ollamaKeepAlive: '30m' };
   expect(() => assertProviderRequestBinding(provider, input)).not.toThrow();
-  expect(prepareProviderChatRequest(input).body).toHaveProperty('keep_alive', 0);
-  expect(prepareProviderChatRequest({ ...input, ollamaReleaseAfterTurn: undefined }).body).not.toHaveProperty('keep_alive');
+  expect(prepareProviderChatRequest(input).body).toHaveProperty('keep_alive', '30m');
+  expect(prepareProviderChatRequest({ ...input, ollamaKeepAlive: undefined }).body).not.toHaveProperty('keep_alive');
   expect(() => assertProviderRequestBinding({ ...provider, baseUrl: 'http://127.0.0.1:11435/v1' }, input)).toThrow('provider.bindingMismatch');
-  expect(() => assertProviderRequestBinding(provider, { ...input, tools: [] })).toThrow('provider.bindingMismatch');
   expect(() => assertProviderRequestBinding(provider, { ...input, executionMode: 'background-text' })).toThrow('provider.bindingMismatch');
   expect(providerUtilityCommandSchema.safeParse({
     version: 1, kind: 'provider:chat', requestId: input.identity!.requestId, credentials: { config: provider, apiKey: null }, request: input,

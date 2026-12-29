@@ -6,34 +6,37 @@ import { wechatCloudRouteSchema } from '../../shared/wechat-channel';
 
 const en = {
   title: 'Reply source by conversation',
-  loading: 'Reading cloud reply settings…',
-  unavailable: 'Cloud replies are unavailable here.',
-  noProviders: 'Add and enable a cloud model service in Model Services to choose it here.',
-  loadError: 'Could not read cloud reply settings. Refresh to try again.',
-  saveError: 'Could not save cloud reply settings. Check the selected service and try again.',
-  save: 'Save cloud reply settings',
+  loading: 'Reading reply settings…',
+  unavailable: 'Reply services are unavailable here.',
+  noProviders: 'Add and enable a model service in Model Services to choose it here.',
+  loadError: 'Could not read reply settings. Refresh to try again.',
+  saveError: 'Could not save reply settings. Check the selected service and try again.',
+  save: 'Save reply settings',
   saving: 'Saving…',
-  saved: 'Cloud reply settings saved.',
-  refresh: 'Refresh cloud services',
-  local: 'Local model',
+  saved: 'Reply settings saved.',
+  refresh: 'Refresh services',
+  local: 'Simple chat on this Mac',
+  localData: 'Runs on this Mac: nothing is sent to a model service. Replies are slower.',
+  chatOnly: 'This service is set to chat only, so reminders, web search and other actions are off. Turn on tools in Model Services.',
+  onThisMac: 'This Mac',
   localSource: 'Local',
   cloudSource: 'Cloud',
   savedSource: 'Saved reply source',
-  missing: 'Cloud model unavailable',
+  missing: 'Model unavailable',
   private: 'Owner’s private chat',
   data: 'The selected cloud service receives the new message, a short same-chat history, and the persona you have allowed for cloud use. Only the owner’s private chat can include approved memories.',
   friends: 'Friend reply sources',
   friendData: 'The selected service receives this friend’s current message, recent messages from this chat, and the DeskPet character’s name.',
   friendSave: 'Save this friend’s reply source',
   friendSaved: 'Friend reply source saved.',
-  lifecycle: 'DeskPet must be open to generate cloud replies.',
+  lifecycle: 'DeskPet must be open to reply.',
   confirm: 'Allow this conversation’s message text and recent history to be sent to the selected cloud service.',
   service: 'Reply service',
   followModel: 'Follow the service default',
   model: 'Model name',
   assistantTitle: 'Owner’s private chat assistant',
   assistant: 'Answer with the full DeskPet chat: web search, recurring tasks and memory.',
-  assistantDetail: 'Works with a cloud reply service. Recurring tasks created in WeChat may only search and read the web; results are sent back to this chat. Files, commands and settings stay on the desktop. The conversation appears as “WeChat assistant” in Chat.',
+  assistantDetail: 'Works with any reply service except “Simple chat on this Mac”. Recurring tasks created in WeChat may only search and read the web; results are sent back to this chat. Files, commands and settings stay on the desktop. The conversation appears as “WeChat assistant” in Chat.',
   allMemories: 'Use all memories in this chat (memories marked local-only still stay on this Mac).',
   assistantError: 'Could not save the assistant setting.',
   moments: 'Prepare one Moments draft a day (10:00–22:00). You get a preview in this chat; it posts to all contacts only after you reply “发”.',
@@ -61,34 +64,37 @@ const en = {
 
 const zh: typeof en = {
   title: '各会话的回复来源',
-  loading: '正在读取云端回复设置…',
-  unavailable: '这里暂时无法使用云端回复。',
-  noProviders: '请先在「模型服务」添加并启用云端服务，再回到这里选择。',
-  loadError: '未能读取云端回复设置，请刷新后重试。',
-  saveError: '未能保存云端回复设置，请检查所选服务后重试。',
-  save: '保存云端回复设置',
+  loading: '正在读取回复设置…',
+  unavailable: '这里暂时无法选择回复服务。',
+  noProviders: '请先在「模型服务」添加并启用服务，再回到这里选择。',
+  loadError: '未能读取回复设置，请刷新后重试。',
+  saveError: '未能保存回复设置，请检查所选服务后重试。',
+  save: '保存回复设置',
   saving: '正在保存…',
-  saved: '云端回复设置已保存。',
-  refresh: '刷新云端服务',
-  local: '使用本机模型',
+  saved: '回复设置已保存。',
+  refresh: '刷新服务',
+  local: '本机简单聊天',
+  localData: '在这台 Mac 上运行，不会把内容发给模型服务，回复会慢一些。',
+  chatOnly: '这个服务设成了只聊天，用不了提醒、联网这些功能。可在「模型服务」里打开工具。',
+  onThisMac: '本机',
   localSource: '本机',
   cloudSource: '云端',
   savedSource: '已保存的回复来源',
-  missing: '云端模型不可用',
+  missing: '模型不可用',
   private: '主人私聊',
   data: '启用云端回复后，所选服务会收到本条消息、同一会话的少量近期记录，以及你已允许用于云端的人设。只有主人私聊可带上已授权的记忆。',
   friends: '好友的回复来源',
   friendData: '所选云端服务会收到这位好友的当前消息、同一会话的少量近期记录，以及桌宠的角色名。',
   friendSave: '保存这位好友的回复来源',
   friendSaved: '好友回复来源已保存。',
-  lifecycle: '云端回复需要保持 DeskPet 运行。',
+  lifecycle: '回复需要保持 DeskPet 运行。',
   confirm: '允许将这个会话的新消息文字和近期文字记录发送给所选云端服务。',
   service: '回复服务',
   followModel: '跟随服务默认模型',
   model: '模型名称',
   assistantTitle: '主人私聊助手',
   assistant: '用完整的桌宠聊天来回复：联网搜索、定时任务和记忆。',
-  assistantDetail: '需要私聊使用云端回复服务。在微信里创建的定时任务只能搜索和读取网页，结果会发回这个私聊；文件、命令和设置仍只能在桌面操作。对话会以「微信私聊助手」出现在聊天列表里。',
+  assistantDetail: '私聊选了「本机简单聊天」以外的服务时可用。在微信里创建的定时任务只能搜索和读取网页，结果会发回这个私聊；文件、命令和设置仍只能在桌面操作。对话会以「微信私聊助手」出现在聊天列表里。',
   allMemories: '这个私聊可使用全部记忆（标为仅本机的记忆仍不会发出）。',
   assistantError: '未能保存助手设置。',
   moments: '每天准备一条朋友圈草稿（10:00–22:00 之间）。预览会发到这个私聊，你回复「发」后才会发布，所有人可见。',
@@ -127,9 +133,9 @@ function CloudRouteControl({ copy, title, saved, value, providers, localModel, d
   const provider = providers.find(item => item.id === value?.providerId);
   const savedProvider = providers.find(item => item.id === saved?.providerId);
   const source = saved === null ? `${copy.localSource} · ${localModel}`
-    : savedProvider ? `${copy.cloudSource} · ${savedProvider.name} · ${saved.model ?? `${copy.followModel} (${savedProvider.model})`}`
-      : `${copy.cloudSource} · ${saved.model ?? copy.followModel} · ${copy.missing}`;
-  const needsApproval = value !== null && key !== routeKey(saved);
+    : savedProvider ? `${savedProvider.local ? copy.localSource : copy.cloudSource} · ${savedProvider.name} · ${saved.model ?? `${copy.followModel} (${savedProvider.model})`}`
+      : `${saved.model ?? copy.followModel} · ${copy.missing}`;
+  const needsApproval = value !== null && provider?.local !== true && key !== routeKey(saved);
   return <fieldset className="wechat-cloud-route">
     <legend>{title}</legend>
     <small className="muted">{copy.savedSource} <strong>{source}</strong></small>
@@ -139,7 +145,7 @@ function CloudRouteControl({ copy, title, saved, value, providers, localModel, d
     }}>
       <option value="">{copy.local}</option>
       {value && !provider && <option value={value.providerId}>{value.model ?? copy.followModel} · {copy.missing}</option>}
-      {providers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}
+      {providers.map(item => <option key={item.id} value={item.id}>{item.local ? `${copy.onThisMac} · ` : ''}{item.name} · {item.model}</option>)}
     </select></label>
     {value && provider && <>
       <label className="wechat-option">
@@ -150,7 +156,7 @@ function CloudRouteControl({ copy, title, saved, value, providers, localModel, d
       {value.model !== null && <label>{copy.model}<input type="text" maxLength={240} value={value.model} disabled={disabled}
         onChange={event => change({ providerId: provider.id, model: event.target.value })} /></label>}
     </>}
-    {value && <small id={info}>{data}</small>}
+    {value && <small id={info}>{provider?.local ? copy.localData : data}{provider?.tools === false ? ` ${copy.chatOnly}` : ''}</small>}
     {needsApproval && <label className="wechat-option">
       <input type="checkbox" checked={approved} disabled={disabled || !provider} onChange={event => approve(event.target.checked)} />
       <span>{copy.confirm}</span>
@@ -254,8 +260,10 @@ export function WeChatCloudSettingsPanel({ api, groups, friends = [], localModel
   const locked = disabled || saving || savingAssistant || savingFriend !== null || loading || state?.available !== true || error === 'loadError';
   const approvedRoute = (id: string): boolean => {
     const route = currentRoute(id);
-    return route === null || (approvals[id] === routeKey(route) && wechatCloudRouteSchema.safeParse(route).success
-      && state?.providers.some(provider => provider.id === route.providerId) === true);
+    const provider = state?.providers.find(item => item.id === route?.providerId);
+    // Nothing leaves this Mac for a local service, so there is nothing to consent to.
+    return route === null || (provider !== undefined && (provider.local || approvals[id] === routeKey(route))
+      && wechatCloudRouteSchema.safeParse(route).success);
   };
   const canSave = !locked && state !== null && changed.length > 0 && changed.every(({ id }) => approvedRoute(id));
   const submit = async (event: FormEvent) => {

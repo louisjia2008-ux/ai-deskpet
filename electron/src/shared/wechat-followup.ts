@@ -37,7 +37,7 @@ export type WeChatFollowupAction = z.infer<typeof wechatFollowupActionSchema>;
 export interface WeChatFollowupSettingsState {
   settings: WeChatFollowupSettings;
   groups: { id: string; title: string }[];
-  providers: { id: string; name: string; model: string }[];
+  providers: { id: string; name: string; model: string; local?: boolean }[];
   available: boolean;
 }
 

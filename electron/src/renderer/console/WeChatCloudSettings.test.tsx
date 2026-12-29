@@ -6,7 +6,7 @@ import { WeChatCloudSettingsPanel } from './WeChatCloudSettings';
 
 afterEach(cleanup);
 
-const provider = { id: '00000000-0000-4000-8000-000000000001', name: '合成云端服务', model: 'fixture-model' };
+const provider = { id: '00000000-0000-4000-8000-000000000001', name: '合成云端服务', model: 'fixture-model', local: false, tools: true };
 const groupId = 'a'.repeat(32);
 const group: WeChatChannelState['groups'][number] = {
   id: groupId, title: '合成测试群', policy: { mode: 'mentions', sender: null }, status: 'ready', pending: 0, uncertain: 0,
@@ -76,7 +76,7 @@ it('requires independent consent for private and group cloud routes before savin
   const member = within(screen.getByRole('group', { name: group.title }));
   const ownerService = owner.getByRole('combobox', { name: '回复服务' });
   const groupService = member.getByRole('combobox', { name: '回复服务' });
-  const save = screen.getByRole('button', { name: '保存云端回复设置' });
+  const save = screen.getByRole('button', { name: '保存回复设置' });
   expect(ownerService).toHaveValue('');
   expect(groupService).toHaveValue('');
   expect(owner.getByText('本机 · qwen3.5:0.8b')).toBeVisible();
@@ -95,7 +95,7 @@ it('requires independent consent for private and group cloud routes before savin
   fireEvent.click(member.getByRole('checkbox', { name: consent }));
   fireEvent.click(save);
   await waitFor(() => expect(api.configureCloud).toHaveBeenCalledExactlyOnceWith({ private: followRoute, groups: { [groupId]: followRoute } }));
-  expect(await screen.findByText('云端回复设置已保存。')).toBeVisible();
+  expect(await screen.findByText('回复设置已保存。')).toBeVisible();
   expect(owner.getByText(followLabel)).toBeVisible();
   expect(member.getByText(followLabel)).toBeVisible();
 
@@ -111,11 +111,11 @@ it('requires independent consent for private and group cloud routes before savin
 it('allows an unavailable saved cloud model to be turned off without offering new unlisted services', async () => {
   const api = fixture({ available: true, assistant: { enabled: true, memories: 'all', moments: false }, groupRules: {}, providers: [], settings: { private: cloudRoute, groups: {} } });
   const owner = within(await screen.findByRole('group', { name: '主人私聊' }));
-  expect(owner.getByRole('option', { name: 'fixture-model · 云端模型不可用' })).toBeVisible();
-  expect(owner.getByText('云端 · fixture-model · 云端模型不可用')).toBeVisible();
+  expect(owner.getByRole('option', { name: 'fixture-model · 模型不可用' })).toBeVisible();
+  expect(owner.getByText('fixture-model · 模型不可用', { selector: 'strong' })).toBeVisible();
   expect(owner.getAllByRole('option')).toHaveLength(2);
   fireEvent.change(owner.getByRole('combobox'), { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: '保存云端回复设置' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存回复设置' }));
   await waitFor(() => expect(api.configureCloud).toHaveBeenCalledExactlyOnceWith({ private: null, groups: {} }));
 });
 
@@ -131,7 +131,7 @@ it('lets the owner explicitly name a model on the selected service', async () =>
   expect(model).toHaveValue(provider.model);
   fireEvent.change(model, { target: { value: 'fixture-alternate' } });
   fireEvent.click(owner.getByRole('checkbox', { name: consent }));
-  fireEvent.click(screen.getByRole('button', { name: '保存云端回复设置' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存回复设置' }));
   await waitFor(() => expect(api.configureCloud).toHaveBeenCalledExactlyOnceWith({
     private: { providerId: provider.id, model: 'fixture-alternate' }, groups: {},
   }));
@@ -215,4 +215,23 @@ it('saves one group strictness and own lines without touching its reply source',
   await waitFor(() => expect(api.configureGroupRule).toHaveBeenCalledExactlyOnceWith({ groupId, rule: { level: 'strict', extra: '不聊考试', web: false } }));
   expect(await rules.findByText('群聊规则已保存。')).toBeVisible();
   expect(api.configureCloud).not.toHaveBeenCalled();
+});
+
+it('picks a service on this Mac without a cloud consent, and says when it can only chat', async () => {
+  const local = { id: '6fbc2f9e-7a8b-4c1d-9e2f-3a4b5c6d7e8f', name: '合成本机服务', model: 'fixture-local', local: true, tools: false };
+  const api = fixture({ available: true, assistant: { enabled: true, memories: 'all', moments: false }, groupRules: {},
+    providers: [provider, local], settings: { private: null, groups: {} } });
+  const owner = within(await screen.findByRole('group', { name: '主人私聊' }));
+  expect(owner.getByRole('option', { name: '本机 · 合成本机服务 · fixture-local' })).toBeVisible();
+  fireEvent.change(owner.getByRole('combobox', { name: '回复服务' }), { target: { value: local.id } });
+  expect(owner.queryByRole('checkbox', { name: consent })).not.toBeInTheDocument();
+  expect(owner.getByText(/不会把内容发给模型服务.*用不了提醒/u)).toBeVisible();
+  const save = screen.getByRole('button', { name: '保存回复设置' });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await waitFor(() => expect(api.configureCloud).toHaveBeenCalledExactlyOnceWith({ private: { providerId: local.id, model: null }, groups: {} }));
+  // A cloud service still needs the owner's word.
+  fireEvent.change(owner.getByRole('combobox', { name: '回复服务' }), { target: { value: provider.id } });
+  expect(owner.getByRole('checkbox', { name: consent })).not.toBeChecked();
+  expect(screen.getByRole('button', { name: '保存回复设置' })).toBeDisabled();
 });

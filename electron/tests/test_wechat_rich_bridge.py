@@ -296,7 +296,7 @@ class InboxCommandRoutingTest(unittest.TestCase):
             self.assertFalse(owner_command_candidate(text))
         with patch("wechat_replies._host_reply", return_value={"reply": "合成回答"}) as bridge:
             self.assertEqual(owner_command_plan(Path("."), {"text": "问 3 合成问题"})["reply"], "合成回答")
-        self.assertEqual(bridge.call_args.kwargs["timeout"], 120)
+        self.assertEqual(bridge.call_args.kwargs["timeout"], 270)
 
 
 if __name__ == "__main__":

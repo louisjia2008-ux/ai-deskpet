@@ -7,7 +7,7 @@ import { providerResponseItemsSchema } from './response-items';
 
 import { DEFAULT_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS } from '../../shared/output-limits';
 import type { ProviderConfig } from '../../shared';
-import type { ProviderChatRequest, ProviderToolDefinition } from './types';
+import type { ProviderChatRequest } from './types';
 
 /** Application resource ceiling, never an assertion of server context allocation. */
 export const APPLICATION_CONTEXT_CEILING = 131_072;
@@ -63,8 +63,9 @@ export const providerChatEndpoint = (config: ProviderConfig): string => {
   return providerEndpoint(base, providerWireProtocol(config) === 'responses' ? '/responses' : '/chat/completions');
 };
 
-export function canReleaseOllamaForVaultTools(config: ProviderConfig, tools: ProviderToolDefinition[] | undefined): boolean {
-  if (config.kind !== 'ollama' || !tools?.some(tool => tool.name === 'notes.search' || tool.name === 'notes.save')) return false;
+/** Only the Ollama service on this Mac, the one the note search also uses, is asked to load or unload a model. */
+export function managesOllamaMemory(config: ProviderConfig): boolean {
+  if (config.kind !== 'ollama') return false;
   const base = normalizedProviderBaseUrl(config);
   return base.protocol === 'http:' && base.port === '11434' && (base.pathname === '/' || base.pathname === '/v1');
 }
@@ -144,7 +145,7 @@ const wireRequest = (request: ProviderChatRequest) => {
     })),
     stream: true,
     stream_options: { include_usage: true },
-    ...(request.ollamaReleaseAfterTurn ? { keep_alive: 0 } : {}),
+    ...(request.ollamaKeepAlive ? { keep_alive: request.ollamaKeepAlive } : {}),
     ...(request.executionMode === 'background-text' ? { tool_choice: 'none' } : {}),
     ...(request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort }),
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
@@ -182,8 +183,7 @@ const validateBudget = (request: ProviderChatRequest): number | null => {
 
 /** Recheck host-selected limits against the frozen adapter configuration. */
 export const assertProviderRequestBinding = (config: ProviderConfig, request: ProviderChatRequest): void => {
-  if (request.ollamaReleaseAfterTurn !== undefined && (request.ollamaReleaseAfterTurn !== true
-    || request.executionMode === 'background-text' || !canReleaseOllamaForVaultTools(config, request.tools)))
+  if (request.ollamaKeepAlive !== undefined && (request.executionMode === 'background-text' || !managesOllamaMemory(config)))
     throw new Error('provider.bindingMismatch');
   if (request.wireProtocol !== providerWireProtocol(config) || request.ollamaNumCtx !== config.ollamaNumCtx) throw new Error('provider.bindingMismatch');
   for (const message of request.messages) {

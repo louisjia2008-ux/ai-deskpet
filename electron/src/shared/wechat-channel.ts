@@ -56,7 +56,8 @@ export const wechatCloudStateSchema = z.object({
   available: z.boolean(),
   assistant: wechatAssistantSchema,
   groupRules: wechatGroupRulesSchema,
-  providers: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(240), model: cloudModelSchema }).strict()),
+  /** `local`: runs on this Mac, so nothing is sent to a model service. `tools`: can do more than chat. */
+  providers: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(240), model: cloudModelSchema, local: z.boolean(), tools: z.boolean() }).strict()),
   settings: wechatCloudSettingsSchema.extend({ friends: wechatFriendCloudRoutesSchema.optional() }),
 }).strict();
 export const wechatWindowSchema = z.object({ outcome: z.enum([

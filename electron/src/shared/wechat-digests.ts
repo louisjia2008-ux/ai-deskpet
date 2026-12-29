@@ -47,7 +47,7 @@ export const defaultWeChatFriendsMomentsSettings = (): WeChatFriendsMomentsSetti
 export interface WeChatDigestGroupState {
   settings: WeChatDigestGroupSettings;
   groups: { id: string; title: string; replying?: true | undefined }[];
-  providers: { id: string; name: string; model: string }[];
+  providers: { id: string; name: string; model: string; local?: boolean }[];
   available: boolean;
 }
 export interface WeChatGroupDigestResult {
@@ -58,12 +58,12 @@ export interface WeChatGroupDigestResult {
 export interface WeChatOfficialBriefState {
   settings: WeChatOfficialBriefSettings;
   accounts: { id: string; title: string }[];
-  providers: { id: string; name: string; model: string }[];
+  providers: { id: string; name: string; model: string; local?: boolean }[];
   available: boolean;
 }
 export interface WeChatFriendsMomentsState {
   settings: WeChatFriendsMomentsSettings;
-  providers: { id: string; name: string; model: string }[];
+  providers: { id: string; name: string; model: string; local?: boolean }[];
   available: boolean;
 }
 export interface WeChatDigestsAPI {

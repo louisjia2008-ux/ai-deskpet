@@ -230,6 +230,21 @@ def write_status(runtime, state, *, reason=None, private=None, group=None, pendi
     return payload
 
 
+def refresh_heartbeat(runtime):
+    """Say this listener is still alive while it waits for a long reply. What it last reported stays as it was."""
+    path = prepare_runtime(runtime) / STATUS_FILE
+    try:
+        with os.fdopen(_open_private(path, os.O_RDONLY), "rb") as file:
+            payload = json.loads(file.read(4097))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(payload, dict) or payload.get("pid") != os.getpid() or payload.get("state") == "stopped":
+        return False
+    payload["heartbeat_at"] = time.time()
+    _replace_private(path, (json.dumps(payload, separators=(",", ":")) + "\n").encode("ascii"), durable=False)
+    return True
+
+
 def read_status(runtime, *, stale_after=30.0):
     if not isinstance(stale_after, (int, float)) or not math.isfinite(stale_after) or stale_after <= 0:
         raise ValueError("Status freshness must be a positive number of seconds.")

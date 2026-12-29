@@ -57,7 +57,7 @@ const request = z
     model: z.string().min(1).max(240),
     ollamaNumCtx: z.number().int().min(512).max(131_072).optional(),
     wireProtocol: z.literal('responses').optional(),
-    ollamaReleaseAfterTurn: z.literal(true).optional(),
+    ollamaKeepAlive: z.literal('30m').optional(),
     messages: z.array(message).min(1).max(512),
     executionMode: z.literal('background-text').optional(),
     tools: z

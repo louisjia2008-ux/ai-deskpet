@@ -1,5 +1,5 @@
 import { ollamaCloudModel } from '../../shared/model-routing';
-import type { ChatMessage, ContextPrivacy, ContextScope, ContextTrace, MemoryItem, ProviderKind } from '../../shared';
+import type { ChatMessage, ContextPrivacy, ContextScope, ContextTrace, MemoryItem, ProviderConfig, ProviderKind } from '../../shared';
 import type { PersistentState } from './schemas';
 
 import { messageDigest } from './rolling-context';
@@ -43,6 +43,9 @@ export const resolveContextDestination = (binding?: ChatContextBinding): Context
   if (!loopback) return 'remote';
   return binding.localExecutionConfirmed === true ? 'local' : 'unknown';
 };
+
+export const providerDestination = (provider: ProviderConfig): ContextDestination => resolveContextDestination({ providerId: provider.id,
+  kind: provider.kind, baseUrl: provider.baseUrl, model: provider.model, localExecutionConfirmed: provider.localExecutionConfirmed === true });
 
 export const contextScopeAllows = (scope: ContextScope, sessionId: string): boolean =>
   scope.kind === 'global' || (scope.kind === 'session' && scope.sessionId === sessionId);

@@ -56,28 +56,43 @@ it('blocks a cloud-backed Ollama alias before sending query or vault content', a
   expect(bodies.join('')).not.toContain('sensitive local note');
 });
 
-it('waits after its own recent chat turn for the matching runner to leave without evicting other models', async () => {
-  let statusChecks = 0;
-  let differentRunner = false;
+const GB = 1024 ** 3;
+
+it('loads beside a chat model when both fit in memory, and leaves the chat model alone', async () => {
   const requests: string[] = [];
-  const embedding = new OllamaKnowledgeEmbeddings(
-    async () => () => undefined,
-    async (url) => {
-      const path = new URL(String(url)).pathname;
-      requests.push(path);
-      if (path === '/api/ps') return Response.json({ models: differentRunner ? [{ name: 'external:latest' }]
-        : statusChecks++ === 0 ? [{ name: 'chat-model:latest' }] : [] });
-      if (path === '/api/show') return Response.json({ details: { format: 'gguf' }, capabilities: ['embedding'] });
-      if (path === '/api/embed') return Response.json({ embeddings: [[1, 0]] });
-      throw new Error('unexpected endpoint');
-    },
-  );
+  const embedding = new OllamaKnowledgeEmbeddings(async () => () => undefined, async url => {
+    const path = new URL(String(url)).pathname; requests.push(path);
+    if (path === '/api/ps') return Response.json({ models: [{ name: 'chat-model:latest', size: 22 * GB }] });
+    if (path === '/api/show') return Response.json({ details: { format: 'gguf' }, capabilities: ['embedding'] });
+    if (path === '/api/embed') return Response.json({ embeddings: [[1, 0]] });
+    throw new Error('unexpected endpoint');
+  }, () => 64 * GB);
   embedding.expectChatRelease('chat-model');
+  expect(await embedding.embed(['query'], new AbortController().signal)).toEqual([[1, 0]]);
+  expect(requests).not.toContain('/api/generate');
+});
+
+it('on a smaller Mac, unloads only the chat model that is waiting for this search', async () => {
+  const requests: string[] = [];
+  let loaded = 'chat-model:latest';
+  const embedding = new OllamaKnowledgeEmbeddings(async () => () => undefined, async (url, options) => {
+    const path = new URL(String(url)).pathname; requests.push(path);
+    if (path === '/api/ps') return Response.json({ models: loaded ? [{ name: loaded, size: 12 * GB }] : [] });
+    if (path === '/api/generate') {
+      expect(JSON.parse(String(options?.body))).toEqual({ model: 'chat-model:latest', keep_alive: 0 });
+      loaded = ''; return Response.json({ done: true });
+    }
+    if (path === '/api/show') return Response.json({ details: { format: 'gguf' }, capabilities: ['embedding'] });
+    if (path === '/api/embed') return Response.json({ embeddings: [[1, 0]] });
+    throw new Error('unexpected endpoint');
+  }, () => 16 * GB);
   const signal = new AbortController().signal;
+  await expect(embedding.embed(['query'], signal)).rejects.toThrow('knowledge.localModelBusy');
+  expect(requests).toEqual(['/api/ps']);
+  embedding.expectChatRelease('chat-model');
   expect(await embedding.embed(['query'], signal)).toEqual([[1, 0]]);
-  expect(requests).toEqual(['/api/ps', '/api/ps', '/api/show', '/api/embed', '/api/ps']);
-  requests.length = 0;
-  differentRunner = true;
+  expect(requests.filter(path => path === '/api/generate')).toHaveLength(1);
+  requests.length = 0; loaded = 'external:latest';
   await expect(embedding.embed(['query'], signal)).rejects.toThrow('knowledge.localModelBusy');
   expect(requests).toEqual(['/api/ps']);
 });

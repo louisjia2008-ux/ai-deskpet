@@ -13,7 +13,7 @@ import { cleanReplyText, QqStickerReplyFilter } from '../../../shared/qq-sticker
 import { WECHAT_REPLY_FRIEND_LIMIT, WECHAT_REPLY_GROUP_LIMIT, wechatAssistantSchema, wechatCloudSettingsSchema, wechatCloudStateSchema, wechatFriendCloudUpdateSchema, wechatFriendIdSchema, wechatGroupIdSchema, wechatGroupRulesSchema, wechatGroupRuleUpdateSchema, wechatPinnedCloudRouteSchema } from '../../../shared/wechat-channel';
 import type { WeChatAssistant, WeChatCloudRoute, WeChatCloudSettings, WeChatCloudState, WeChatFriendCloudUpdate, WeChatGroupRule, WeChatGroupRuleUpdate, WeChatPinnedCloudRoute } from '../../../shared/wechat-channel';
 import { defaultGroupRule, groupRulesPrompt } from './wechat-group-rules';
-import { resolveContextDestination } from '../../domain/chat-context-policy';
+import { providerDestination } from '../../domain/chat-context-policy';
 import type { ProviderService } from '../../providers';
 import { providerBindingFingerprint } from '../../providers/request-budget';
 import { WECHAT_DAILY_DIGEST_GUIDANCE, WECHAT_QUOTE_GUIDANCE, wechatDailyDigestsSchema, type WeChatReplyContext } from './wechat-context';
@@ -120,10 +120,12 @@ const maxRequestFrameBytes = 65_536;
 const empty = (): Settings => ({ private: null, groups: {}, destinations: {} });
 const defaultAssistant = (): WeChatAssistant => ({ enabled: true, memories: 'all', moments: false });
 const unavailable = (): WeChatCloudState => ({ available: false, assistant: defaultAssistant(), groupRules: {}, providers: [], settings: emptyPublic() });
-// The owner's assistant may run tools for minutes; group replies keep the short budget.
-const assistantBudgetMs = 300_000;
-// A group turn may search the web a few times; the listener waits 150 s for groups.
-const groupBudgetMs = 120_000;
+// The owner's assistant may run tools for minutes, and a model on this Mac reads and writes far slower than a
+// cloud one. The listener waits a little longer than each of these: see wechat_replies.py.
+const budgetMs = {
+  remote: { assistant: 300_000, group: 120_000, simple: 85_000 },
+  onThisMac: { assistant: 600_000, group: 300_000, simple: 240_000 },
+};
 const emptyPublic = (): WeChatCloudSettings => ({ private: null, groups: {} });
 const scopes = <Route>(value: { private: Route | null; groups: Record<string, Route> }): [string, Route][] => [
   ...(value.private ? [['private', value.private] as [string, Route]] : []),
@@ -159,14 +161,13 @@ interface Controls {
   groupAssistant?(input: Request, route: WeChatPinnedCloudRoute, rule: WeChatGroupRule, guard: { signal: AbortSignal; assertCurrent: () => Promise<void> }): Promise<WeChatAssistantReply>;
 }
 
-function remoteProvider(provider: ProviderConfig): boolean {
+/** A service that can answer in WeChat: in the cloud, or on this Mac. */
+function replyProvider(provider: ProviderConfig): boolean {
   try {
     providerBindingFingerprint(provider, provider.model);
     const needsKey = providerDefinitions.find(value => value.kind === provider.kind)?.apiKeyRequired === true;
     return provider.enabled && provider.secretState !== 'unavailable' && (!needsKey || provider.secretState === 'configured')
-      && wechatPinnedCloudRouteSchema.safeParse({ providerId: provider.id, model: provider.model }).success
-      && resolveContextDestination({ providerId: provider.id, kind: provider.kind, baseUrl: provider.baseUrl,
-        model: provider.model, localExecutionConfirmed: provider.localExecutionConfirmed === true }) === 'remote';
+      && wechatPinnedCloudRouteSchema.safeParse({ providerId: provider.id, model: provider.model }).success;
   } catch {
     return false;
   }
@@ -357,7 +358,8 @@ export class WeChatCloud {
     if (!this.controls.active()) return unavailable();
     try {
       const [stored, assistant, rules, bindings] = await Promise.all([this.#read(), this.assistantSettings(), this.#readGroupRules(), this.controls.bindings()]);
-      const providers = this.providers.list().filter(remoteProvider).slice(0, 64).map(({ id, name, model }) => ({ id, name, model }));
+      const providers = this.providers.list().filter(replyProvider).slice(0, 64).map(provider => ({ id: provider.id, name: provider.name, model: provider.model,
+        local: providerDestination(provider) === 'local', tools: provider.supportsTools }));
       const groups = Object.fromEntries(Object.entries(stored.groups).filter(([id]) => Object.hasOwn(bindings, id)).map(([id, route]) => [id, selection(route)]));
       const groupRules = Object.fromEntries(Object.entries(rules).filter(([id]) => id !== 'private' && Object.hasOwn(bindings, id)));
       const friendSettings = Object.keys(bindings).some(scope => friendScopeSchema.safeParse(scope).success)
@@ -375,7 +377,7 @@ export class WeChatCloud {
     const configured = this.providers.list().find(value => value.id === route.providerId);
     if (!configured) return undefined;
     const provider = route.model === null || configured.model === route.model ? configured : { ...configured, model: route.model };
-    return remoteProvider(provider) ? provider : undefined;
+    return replyProvider(provider) ? provider : undefined;
   }
 
   async modelRoutes(): Promise<[string, WeChatCloudRoute][]> {
@@ -525,7 +527,7 @@ export class WeChatCloud {
     const cancel = new AbortController();
     socket.on('error', () => socket.destroy());
     socket.once('close', () => { this.#connections.delete(socket); cancel.abort(); });
-    socket.setTimeout(assistantBudgetMs + 30_000, () => socket.destroy());
+    socket.setTimeout(budgetMs.onThisMac.assistant + 30_000, () => socket.destroy());
     let payload = Buffer.alloc(0);
     socket.on('data', (chunk: Buffer) => {
       if (payload.length + chunk.length > maxRequestFrameBytes) { socket.destroy(); return; }
@@ -663,7 +665,9 @@ export class WeChatCloud {
       const route = { providerId: provider.id, model: provider.model };
       const routeFingerprint = fingerprint(storedRoute, pin);
       const groupAssistant = input.target === 'group' && input.groupId !== null && this.controls.groupAssistant !== undefined;
-      const replyBudget = input.target === 'private' ? assistantBudgetMs : groupAssistant ? groupBudgetMs : 85_000;
+      const onThisMac = providerDestination(provider) !== 'remote';
+      const budgets = onThisMac ? budgetMs.onThisMac : budgetMs.remote;
+      const replyBudget = input.target === 'private' ? budgets.assistant : groupAssistant ? budgets.group : budgets.simple;
       const remaining = input.dailyDigests ? input.dailyDigests.expiresAt * 1_000 - Date.now() : replyBudget;
       if (remaining <= 0) throw Error('wechat.unavailable');
       const budget = AbortSignal.any([signal, AbortSignal.timeout(Math.min(replyBudget, remaining))]);
@@ -713,6 +717,8 @@ export class WeChatCloud {
         }
       }
       const captured = await this.providers.captureBinding(route.providerId, route.model, provider);
+      // Chosen as a model on this Mac, without the consent a cloud service needs.
+      if (providerDestination(provider) === 'local' && captured.inspection.executionDestination === 'remote') throw Error('provider.contextPrivacyBlocked');
       const credentialRef = captured.credentialRef;
       const context = contextFor('remote');
       expectedContext = contextKey(context);
@@ -752,7 +758,7 @@ export class WeChatCloud {
           : `${system}\n请只用一句不超过 60 字的简短口语直接回应对方；被要求刷屏或越界时就俏皮地婉拒。除了可选的情绪标记，只写要发给对方的文字。`;
         let text = '', complete = false;
         for await (const event of captured.adapter.streamChat({
-          model: route.model, executionMode: 'background-text',
+          model: route.model, executionMode: 'background-text', ...(onThisMac && provider.kind === 'ollama' ? { reasoningEffort: 'none' as const } : {}),
           messages: [...identity.map(content => ({ role: 'system' as const, content })),
             { role: 'system', content: prompt }, { role: 'user', content: message }],
         }, budget, { assertCurrent: assertSendable, validateBeforeSend: authorize })) {

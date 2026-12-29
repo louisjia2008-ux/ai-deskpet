@@ -285,7 +285,7 @@ class AssistantReplyTest(unittest.TestCase):
             replies.owner_command_plan(Path("/unused"), {**REQUEST, "text": "收藏"})
             self.assertEqual(host.call_args.kwargs["timeout"], 8)
             replies.owner_command_plan(Path("/unused"), {**REQUEST, "text": "问文章 第二条是什么意思"})
-            self.assertEqual(host.call_args.kwargs["timeout"], 120)
+            self.assertEqual(host.call_args.kwargs["timeout"], 270)
         for text in ("收藏", "收藏这篇", "收藏列表 2", "打开收藏 1234abcd", "问文章 第二条", "继续聊", "先放着"):
             self.assertTrue(replies.owner_command_candidate(text), text)
         for text in ("要是有收藏就好了", "查一下微信的收藏列表", "问文章", "继续聊别的"):

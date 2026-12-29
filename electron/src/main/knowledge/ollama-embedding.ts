@@ -1,3 +1,4 @@
+import { totalmem } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
@@ -7,6 +8,10 @@ import {
 } from '../../shared/knowledge-embedding';
 
 const endpoint = 'http://127.0.0.1:11434';
+/** What the largest note-search model needs, with some slack. */
+const EMBEDDING_BYTES = 2 * 1024 ** 3;
+/** Loaded models may fill this much of the memory before a note search has to wait or make room. */
+const SHARED_MEMORY = 0.6;
 
 function canonicalTag(model: string): string {
   return model.includes(':') ? model : model + ':latest';
@@ -16,6 +21,7 @@ export interface KnowledgeEmbeddings {
   status?(model: KnowledgeEmbeddingModel, signal: AbortSignal): Promise<KnowledgeEmbeddingStatus>;
 }
 type Fetch = typeof fetch;
+interface Resident { name: string; bytes: number }
 export type AcquireLocalSlot = (signal: AbortSignal) => Promise<() => void>;
 
 export class OllamaKnowledgeEmbeddings implements KnowledgeEmbeddings {
@@ -24,6 +30,7 @@ export class OllamaKnowledgeEmbeddings implements KnowledgeEmbeddings {
   constructor(
     private readonly acquire: AcquireLocalSlot,
     private readonly request: Fetch = fetch,
+    private readonly memory: () => number = totalmem,
   ) {}
   async #json(path: string, init: RequestInit, signal: AbortSignal, limit: number): Promise<unknown> {
     let response: Response;
@@ -61,12 +68,13 @@ export class OllamaKnowledgeEmbeddings implements KnowledgeEmbeddings {
       await reader.cancel().catch(() => undefined);
     }
   }
-  async #resident(signal: AbortSignal): Promise<string[]> {
+  async #resident(signal: AbortSignal): Promise<Resident[]> {
     const raw = (await this.#json('/api/ps', {}, AbortSignal.any([signal, AbortSignal.timeout(4_000)]), 128_000)) as {
-      models?: Array<{ name?: string; model?: string }>;
+      models?: Array<{ name?: string; model?: string; size?: unknown }>;
     } | null;
     if (!raw || !Array.isArray(raw.models)) throw new Error('knowledge.residencyUnknown');
-    return raw.models.map((m) => m?.name ?? m?.model ?? 'unknown');
+    // A model that does not report its size is taken to fill the memory.
+    return raw.models.map((m) => ({ name: m?.name ?? m?.model ?? 'unknown', bytes: typeof m?.size === 'number' && m.size > 0 ? m.size : Infinity }));
   }
   /** Called while holding the same process-wide local slot as chat. If a previous
    * request lost its receipt, check actual residency before admitting another model. */
@@ -75,7 +83,7 @@ export class OllamaKnowledgeEmbeddings implements KnowledgeEmbeddings {
     if (!model) return;
     // keep_alive:0 requested eviction after this request; never evict an unrelated model.
     for (let attempt = 0; attempt < 12; attempt++) {
-      if (!(await this.#resident(signal)).some(name => canonicalTag(name) === canonicalTag(model))) {
+      if (!(await this.#resident(signal)).some(item => canonicalTag(item.name) === canonicalTag(model))) {
         this.#possiblyResident = null;
         return;
       }
@@ -83,17 +91,27 @@ export class OllamaKnowledgeEmbeddings implements KnowledgeEmbeddings {
     }
     throw new Error('knowledge.embeddingStillLoaded');
   }
+  /** The chat model has just asked for a note search and waits for its result, so it may be unloaded for it. */
   expectChatRelease(model: string): void {
     this.#recentChatRelease = { model: canonicalTag(model), expiresAt: Date.now() + 5_000 };
   }
-  async #requireIdle(signal: AbortSignal): Promise<void> {
+  /** The small search model loads beside the chat model when both fit. Otherwise only a chat model that is
+   * waiting for this very search makes room; a model someone else is using is never unloaded. */
+  async #requireRoom(signal: AbortSignal): Promise<void> {
     let resident = await this.#resident(signal);
+    if (resident.reduce((total, item) => total + item.bytes, EMBEDDING_BYTES) <= this.memory() * SHARED_MEMORY) return;
     const expected = this.#recentChatRelease;
-    while (resident.length && expected && resident.every(name => canonicalTag(name) === expected.model)) {
+    let asked = false;
+    while (resident.length && expected && resident.every(item => canonicalTag(item.name) === expected.model)) {
       const remaining = expected.expiresAt - Date.now();
       if (remaining <= 0) break;
       const bounded = AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
       try {
+        if (!asked) {
+          asked = true;
+          await this.#json('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: resident[0]!.name, keep_alive: 0 }) }, bounded, 64_000);
+        }
         await delay(100, undefined, { signal: bounded });
         resident = await this.#resident(bounded);
       } catch (error) {
@@ -145,7 +163,7 @@ export class OllamaKnowledgeEmbeddings implements KnowledgeEmbeddings {
     try {
       signal.throwIfAborted();
       await this.assertReleased(signal);
-      await this.#requireIdle(signal);
+      await this.#requireRoom(signal);
       await this.#requireLocalModel(model, signal);
       signal.throwIfAborted();
       this.#possiblyResident = model;

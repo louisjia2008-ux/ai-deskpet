@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import type { ResolvedLocale } from '../../shared';
-import type { WeChatCloudRoute, WeChatCloudState } from '../../shared/wechat-channel';
+import type { WeChatCloudRoute } from '../../shared/wechat-channel';
+import type { WeChatFollowupSettingsState } from '../../shared/wechat-followup';
 
 export function WeChatDigestModel({ locale, label, inherited, unavailable, value, providers, disabled, change }: {
   locale: ResolvedLocale;
@@ -8,7 +9,7 @@ export function WeChatDigestModel({ locale, label, inherited, unavailable, value
   inherited: string;
   unavailable: string;
   value: WeChatCloudRoute | null;
-  providers: WeChatCloudState['providers'];
+  providers: WeChatFollowupSettingsState['providers'];
   disabled?: boolean;
   change(route: WeChatCloudRoute | null): void;
 }): JSX.Element {
@@ -20,7 +21,7 @@ export function WeChatDigestModel({ locale, label, inherited, unavailable, value
     }}>
       <option value="">{inherited}</option>
       {value && !provider && <option value={value.providerId}>{unavailable}</option>}
-      {providers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}
+      {providers.map(item => <option key={item.id} value={item.id}>{item.local ? `${locale === 'zh-CN' ? '本机' : 'This Mac'} · ` : ''}{item.name} · {item.model}</option>)}
     </select></label>
     {value && provider && <>
       <label className="wechat-option">

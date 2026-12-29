@@ -16,7 +16,7 @@ export const ollamaChatBody = (request: ProviderChatRequest, wireNames: Map<stri
   return {
     model: request.model, stream: true, truncate: false,
     ...(request.ollamaFormat ? { format: request.ollamaFormat } : {}),
-    ...(request.ollamaReleaseAfterTurn ? { keep_alive: 0 } : {}),
+    ...(request.ollamaKeepAlive ? { keep_alive: request.ollamaKeepAlive } : {}),
     options: { num_ctx: request.ollamaNumCtx,
       ...(request.maxOutputTokens === undefined ? {} : { num_predict: request.maxOutputTokens }),
       ...(request.temperature === undefined ? {} : { temperature: request.temperature }) },

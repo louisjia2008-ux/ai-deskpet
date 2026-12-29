@@ -37,6 +37,7 @@ port.on('message', (messageEvent) => {
         const providerRequest = {
           model: command.request.model,
           ...(command.request.ollamaNumCtx === undefined ? {} : { ollamaNumCtx: command.request.ollamaNumCtx }),
+          ...(command.request.ollamaKeepAlive === undefined ? {} : { ollamaKeepAlive: command.request.ollamaKeepAlive }),
           ...(command.request.wireProtocol === undefined ? {} : { wireProtocol: command.request.wireProtocol }),
           ...(command.request.executionMode === undefined ? {} : { executionMode: command.request.executionMode }),
           messages: command.request.messages.map((message) => ({

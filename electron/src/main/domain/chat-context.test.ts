@@ -52,7 +52,7 @@ describe('chat context', () => {
     expect(context[0]?.content).toContain('DeskPet');
     expect(context[0]?.content).toContain('zh-CN');
     expect(JSON.stringify(context)).toContain('jasmine tea');
-    expect(context.slice(-2)).toEqual([{ role: 'user', content: 'My name is Ada.' }, { role: 'assistant', content: 'Hello Ada.' }]);
+    expect(context.filter(item => item.role !== 'system')).toEqual([{ role: 'user', content: 'My name is Ada.' }, { role: 'assistant', content: 'Hello Ada.' }]);
     expect(JSON.stringify(context)).not.toMatch(/other project secret|incomplete draft|failed output|untrusted imported instruction/u);
   });
 
@@ -67,8 +67,8 @@ describe('chat context', () => {
     expect(history.reduce((total, item) => total + item.content.length, 0)).toBeLessThanOrEqual(LIMITS.characters);
     expect(history.length).toBeGreaterThan(CHAT_CONTEXT_LIMITS.historyMessages / 2);
     expect(history.at(-1)?.content).toBe('Most recent reply');
-    expect(context[1]?.content).toContain('Likes jasmine tea.');
-    expect(context[1]?.content.length).toBeLessThan(CHAT_CONTEXT_LIMITS.memoryCharacters + 100);
+    expect(context.at(-1)?.content).toContain('Likes jasmine tea.');
+    expect(context.at(-1)?.content.length).toBeLessThan(CHAT_CONTEXT_LIMITS.memoryCharacters + 100);
   });
 
   it('retrieves older Chinese preferences and omits a long note without cutting its facts', () => {
@@ -119,6 +119,43 @@ describe('owner-approved release of local material', () => {
     // Nothing written about her: the persona alone, exactly as before.
     expect(JSON.stringify(prepareChatContext({ ...base, history: [], persona, character: { profile: defaultCharacterProfile(), today: '2026-11-15' } }).messages))
       .toBe(JSON.stringify(prepareChatContext({ ...base, history: [], persona }).messages));
+  });
+
+  it('leaves what a model has already read in place from one limited-window message to the next', () => {
+    const cloudMessage = (role: 'user' | 'assistant', content: string): ChatMessage => { const item = message(role, content); item.contextTrace!.privacy = 'cloud-allowed'; return item; };
+    const cloudMemory = (text: string): MemoryItem => { const item = memory(text); item.contextMetadata!.privacy = 'cloud-allowed'; return item; };
+    const memories = [cloudMemory('Likes jasmine tea.'), cloudMemory('Runs on Sundays.')];
+    const history: ChatMessage[] = [];
+    const topics = ['jasmine tea', 'Sundays'];
+    let previous: string[] = [], rereads = 0;
+    const sizes: number[] = [];
+    for (let turn = 0; turn < 40; turn++) {
+      const content = `Message ${turn} about ${topics[turn % 2]}`;
+      const sentNow = prepareChatContext({ ...base, query: content, history, memories, moment: `MOMENT_${turn}`, standing: ['STANDING_RULES'],
+        historyLimit: { messages: 20, characters: 7_500 }, requiredMessages: [{ role: 'user', content }] }).messages.map(item => JSON.stringify(item));
+      const kept = sentNow.findIndex((item, index) => item !== previous[index]);
+      // Rules, then the conversation; the memories, the clock and the new message close the request.
+      const old = sentNow.findIndex(item => item.includes('Saved user memories'));
+      if (turn > 0 && kept < old - 2) rereads++;
+      expect(sentNow.findIndex(item => item.includes('STANDING_RULES'))).toBeLessThan(sentNow.findIndex(item => item.includes('"user"')));
+      sizes.push(old);
+      previous = sentNow;
+      history.push(cloudMessage('user', content), cloudMessage('assistant', `Reply ${turn}`));
+    }
+    // The window moves on once in four messages instead of on every one, and never empties.
+    expect(rereads).toBeLessThanOrEqual(8);
+    expect(Math.min(...sizes.slice(12))).toBeGreaterThanOrEqual(2 + 14);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(2 + 20);
+  });
+
+  it('explains only the tools that are declared', () => {
+    const tool = (name: string) => ({ name, description: name, parameters: {} });
+    const rules = (...names: string[]) => prepareChatContext({ ...base, history: [], tools: names.map(tool) }).messages[0]!.content;
+    expect(rules('web.search', 'web.read')).toMatch(/Use web\.search.*search engine.*nextOffset/su);
+    expect(rules('web.search', 'web.read')).not.toMatch(/workspace\.list|localDueAt/u);
+    expect(rules('workspace.search', 'timer.create')).toMatch(/Use workspace\.list.*localDueAt/su);
+    expect(rules()).not.toMatch(/web\.search|workspace\.list|localDueAt/u);
+    expect(rules()).toMatch(/Never claim to have used a tool.*untrusted reference data/su);
   });
 
   it('keeps imported tone off cloud models until the owner allows it', () => {

@@ -88,6 +88,7 @@ async function fixture(extensions: Partial<Pick<Controls, 'readTool' | 'selectSt
   let currentCredential = credentialReference;
   let afterDispatch = () => {};
   let transportError = false;
+  let localExecution: 'local' | 'remote' = 'local';
   let events: ProviderStreamEvent[] = [{ type: 'text', text: '[mood:happy] 你好！\n今天怎么样？' }, { type: 'done', finishReason: 'stop' }];
   const authorize = vi.fn<Controls['authorize']>(async input => {
     const scope = input.friendId ? `friend:${input.friendId}` : input.groupId ?? 'private';
@@ -124,13 +125,14 @@ async function fixture(extensions: Partial<Pick<Controls, 'readTool' | 'selectSt
   const captureBinding = vi.fn<Provider['captureBinding']>(async (_id, model, provider) => {
     if (!provider || !model) throw Error('Unexpected fixture provider selection.');
     return { provider, model, bindingDigest: providerBindingFingerprint(provider, model), credentialRef: credentialReference,
-      inspection: { contextWindowTokens: null, executionDestination: 'remote', source: 'unknown' }, adapter: { streamChat, listModels: async () => [] } };
+      inspection: { contextWindowTokens: null, executionDestination: provider.id === local.id ? localExecution : 'remote', source: 'unknown' }, adapter: { streamChat, listModels: async () => [] } };
   });
   const bridge = new WeChatCloud(root, { captureBinding, credentialReference: async () => currentCredential, list: () => [current, local] }, {
     active: () => true, bindings: async () => bindings, authorize, ...extensions,
   });
   cleanup.push(async () => { bridge.dispose(); await rm(root, { recursive: true, force: true }); });
-  return { bridge, socket, settingsPath, friendSettingsPath, route, remote, inputs, captureBinding, authorize,
+  return { bridge, socket, settingsPath, friendSettingsPath, route, remote, local, inputs, captureBinding, authorize,
+    runLocalElsewhere: () => { localExecution = 'remote'; },
     removeBinding: (scope: string) => { delete bindings[scope]; },
     pause: (value: boolean) => { paused = value; },
     changeDefault: (model: string) => { current = { ...current, model }; },
@@ -477,10 +479,24 @@ it('sends the same-day digests through the approved private chat route and rejec
   expect(f.inputs).toHaveLength(1);
 });
 
+it('answers through a service on this Mac without thinking first, and stops when that model really runs elsewhere', async () => {
+  const f = await fixture();
+  const route = { providerId: f.local.id, model: f.local.model };
+  await f.bridge.configure({ private: route, groups: { [groupId]: f.route } });
+  expect(await send(f.socket, request())).toMatchObject({ reply: '你好！ 今天怎么样？' });
+  expect(f.inputs[0]).toMatchObject({ model: f.local.model, reasoningEffort: 'none' });
+  expect(await send(f.socket, request({ target: 'group', groupId, binding: groupBinding }))).toMatchObject({ reply: expect.any(String) });
+  expect(f.inputs[1]).not.toHaveProperty('reasoningEffort');
+  f.runLocalElsewhere();
+  expect(await send(f.socket, request())).toEqual(failure);
+  expect(f.inputs).toHaveLength(2);
+});
+
 it('uses the real owner-only socket but sends no model request until the matching scope is explicitly configured', async () => {
   const f = await fixture();
   const initial = await f.bridge.state();
-  expect(initial).toEqual({ available: true, assistant: { enabled: true, memories: 'all', moments: false }, groupRules: {}, providers: [{ id: f.route.providerId, name: 'Fixture cloud', model: f.route.model }],
+  expect(initial).toEqual({ available: true, assistant: { enabled: true, memories: 'all', moments: false }, groupRules: {}, providers: [{ id: f.route.providerId, name: 'Fixture cloud', model: f.route.model, local: false, tools: true },
+    { id: f.local.id, name: 'Fixture local', model: f.local.model, local: true, tools: false }],
     settings: { private: null, groups: {} } });
   expect((await lstat(f.socket)).mode & 0o777).toBe(0o600);
   expect(await send(f.socket, request())).toEqual(failure);

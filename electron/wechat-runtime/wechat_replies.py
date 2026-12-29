@@ -24,7 +24,7 @@ from wechat_db_intake import OWNER_PLAIN_TEXT_LIMIT, valid_article
 from wechat_messages import MessageSnapshot, key, new_messages, select_quote
 from wechat_reply_settings import CLOUD_GROUP_ID, FRIEND_ID, SHA256
 from wechat_rich_message import forward_owner_command, valid_quote_excerpt, valid_rich
-from wechat_service import prepare_runtime
+from wechat_service import prepare_runtime, refresh_heartbeat
 from wechat_state import HISTORY_TURNS, OWNER_HISTORY_CHARACTERS, OWNER_HISTORY_TURNS, OWNER_TURN_TEXT_LIMIT
 
 
@@ -35,10 +35,12 @@ IDENTITY_FRAME_LENGTH = 12_000
 CLOUD_SOCKET = "cloud.sock"
 REPLY_CONTROL = re.compile(r"\[(?:sticker|mood):[^\]\r\n]*\]?", re.IGNORECASE)
 CHARACTER_MOODS = frozenset(("happy", "affection", "shy", "sad", "curious", "surprised", "pout", "angry", "tired"))
-# DeskPet allows the assistant 300 s, then answers within its 30 s socket margin.
-PRIVATE_REPLY_TIMEOUT = 335
-# A group turn may search the web; DeskPet allows it 120 s.
-GROUP_REPLY_TIMEOUT = 150
+# DeskPet always answers first: a cloud model gets 300 s and a model on this Mac 600 s, plus a 30 s socket margin.
+PRIVATE_REPLY_TIMEOUT = 635
+# A group or friend gets 120 s with a cloud model and 300 s with a model on this Mac.
+GROUP_REPLY_TIMEOUT = 335
+# The listener counts as stuck, and is restarted, after 200 s without a heartbeat.
+HEARTBEAT_SECONDS = 30
 STANDARD_INPUT_LIMIT = 500
 ASSISTANT_REPLY_LIMIT = 500
 ARTICLE_ACTIONS = {"收藏", "收藏这篇", "先放着", "收藏列表", "我的收藏", "继续聊"}
@@ -218,19 +220,25 @@ def _host_reply(runtime, request, *, timeout, response_limit, wait_hook=None):
         connection.connect(os.fspath(endpoint))
         connection.sendall(wire)
         connection.shutdown(socket.SHUT_WR)
-        if wait_hook is None:
-            with connection.makefile("rb") as response:
-                raw = response.readline(response_limit + 1)
-        else:
-            deadline = time.monotonic() + timeout
-            raw = bytearray()
-            while len(raw) <= response_limit and not raw.endswith(b'\n'):
-                if not wait_for_read(connection, deadline, wait_hook):
-                    raise TimeoutError('Timed out waiting for a WeChat reply.')
-                chunk = connection.recv(response_limit + 1 - len(raw))
-                if not chunk:
-                    break
-                raw.extend(chunk)
+        deadline = time.monotonic() + timeout
+        beat = time.monotonic() + HEARTBEAT_SECONDS
+
+        def waiting():
+            nonlocal beat
+            if wait_hook is not None:
+                wait_hook()
+            if time.monotonic() >= beat:
+                refresh_heartbeat(runtime)
+                beat = time.monotonic() + HEARTBEAT_SECONDS
+
+        raw = bytearray()
+        while len(raw) <= response_limit and not raw.endswith(b'\n'):
+            if not wait_for_read(connection, deadline, waiting):
+                raise TimeoutError('Timed out waiting for a WeChat reply.')
+            chunk = connection.recv(response_limit + 1 - len(raw))
+            if not chunk:
+                break
+            raw.extend(chunk)
     if len(raw) > response_limit or not raw.endswith(b"\n"):
         raise ValueError("Invalid cloud reply response framing.")
     return json.loads(raw.decode("utf-8"))
@@ -368,7 +376,7 @@ def select_reply_sticker(runtime, request, reply):
 
 def owner_command_plan(runtime, request):
     timeout = (180 if doctor_checkup_command(request['text']) else
-               120 if article_question(request["text"]) or request["text"].strip().startswith("问转发 ") else 8)
+               270 if article_question(request["text"]) or request["text"].strip().startswith("问转发 ") else 8)
     value = _host_reply(runtime, {**request, "ownerCommand": True}, timeout=timeout, response_limit=4096)
     if isinstance(value, dict) and value == {"reply": None}:
         return None
