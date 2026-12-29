@@ -14,7 +14,7 @@ const copy = {
     qq: 'Send results to my QQ private chat', qqBindFirst: 'Bind QQ in Settings to receive results there.',
     title: 'Schedules', detail: 'Tasks that run on their own and report back in the conversation that made them. They run while DeskPet is open.',
     empty: 'No schedules yet. Just ask in chat, for example: "Every morning at 7, tell me the weather and what to wear."',
-    active: 'On', paused: 'Paused', next: 'Next run', none: 'Not scheduled', from: 'Conversation', tools: 'Can use', noTools: 'Text only', open: 'Open conversation',
+    active: 'On', trial: 'Trial', trialHint: 'You see its results first. It cannot save files until you say so.', trust: 'Let it run by itself', paused: 'Paused', next: 'Next run', none: 'Not scheduled', from: 'Conversation', tools: 'Can use', noTools: 'Text only', open: 'Open conversation',
     pause: 'Pause', resume: 'Resume', cancel: 'Cancel schedule', confirm: 'Confirm cancellation', keep: 'Keep', instruction: 'Instruction', failed: 'That did not work. Refresh and try again.',
     text: 'Text-only schedules (advanced)', daily: (time: string) => `Every day at ${time}`, weekly: (day: string, time: string) => `Every ${day} at ${time}`, hourly: (minute: string) => `Every hour at :${minute}`,
     days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
@@ -25,7 +25,7 @@ const copy = {
     qq: '将结果发送到我的 QQ 私聊', qqBindFirst: '请先在设置中绑定 QQ，再选择要推送的任务。',
     title: '定时任务', detail: '到点自动执行，结果发回创建它的对话。DeskPet 打开时才会运行。',
     empty: '还没有定时任务。在聊天里说一句就行，比如：“每天早上 7 点告诉我天气和穿衣建议。”',
-    active: '已启用', paused: '已暂停', next: '下次执行', none: '未排定', from: '所属对话', tools: '可用工具', noTools: '仅文字', open: '打开对话',
+    active: '已启用', trial: '试做中', trialHint: '先把结果给你看。你同意之前，它不能自己保存文件。', trust: '以后直接做', paused: '已暂停', next: '下次执行', none: '未排定', from: '所属对话', tools: '可用工具', noTools: '仅文字', open: '打开对话',
     pause: '暂停', resume: '恢复', cancel: '取消任务', confirm: '确认取消', keep: '保留', instruction: '指令', failed: '操作没有成功，请刷新后重试。',
     text: '纯文本定时任务（高级）', daily: (time: string) => `每天 ${time}`, weekly: (day: string, time: string) => `每${day} ${time}`, hourly: (minute: string) => `每小时第 ${minute} 分`,
     days: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
@@ -48,8 +48,8 @@ export const describeCron = (expression: string, locale: 'en' | 'zh-CN'): string
 
 type Row = ChatCronScheduleView & { sessionId: string; sessionTitle: string; desktopSession: boolean };
 
-export const ScheduleOverview = ({ api, telegram, qq, sessions, locale, onOpenSession, timers, children }: {
-  api: ChatWorkPanelApi; telegram?: Pick<TelegramChannelAPI, 'getState' | 'setCronDelivery'>; qq?: Pick<QqChannelAPI, 'getState' | 'setCronDelivery'>; sessions: readonly ChatSession[]; locale: 'en' | 'zh-CN'; onOpenSession(id: string): void; timers?: ReactNode; children: ReactNode;
+export const ScheduleOverview = ({ api, telegram, qq, sessions, locale, onOpenSession, onKeepTrial, timers, children }: {
+  api: ChatWorkPanelApi; onKeepTrial?(id: string): Promise<void>; telegram?: Pick<TelegramChannelAPI, 'getState' | 'setCronDelivery'>; qq?: Pick<QqChannelAPI, 'getState' | 'setCronDelivery'>; sessions: readonly ChatSession[]; locale: 'en' | 'zh-CN'; onOpenSession(id: string): void; timers?: ReactNode; children: ReactNode;
 }): JSX.Element => {
   const t = copy[locale];
   const reasons: Record<string, string> = { ...describeWeChatSendDiagnostics(locale), 'wechat.cronExpired': t.expired, 'wechat.cronRevoked': t.revoked };
@@ -90,7 +90,8 @@ export const ScheduleOverview = ({ api, telegram, qq, sessions, locale, onOpenSe
     {rows !== null && rows.length === 0 && <div className="panel schedule-empty"><p>{t.empty}</p></div>}
     <div className="schedule-list">{rows?.map((item) => <article className="panel schedule-card" key={item.id} data-cron-id={item.id}>
       <div className="schedule-card-heading"><div><h2>{item.title}</h2><p title={item.expression}>{describeCron(item.expression, locale)}{item.timezone !== localZone ? ` · ${item.timezone}` : ''}</p></div>
-        <span className={`status-pill ${item.enabled ? 'succeeded' : ''}`}>{item.enabled ? t.active : t.paused}</span></div>
+        <span className={`status-pill ${item.enabled && !item.trial ? 'succeeded' : ''}`}>{!item.enabled ? t.paused : item.trial ? t.trial : t.active}</span></div>
+      {item.trial && <p className="muted">{t.trialHint}</p>}
       <dl>
         <dt>{t.next}</dt><dd>{item.enabled && item.nextRunAt ? <time dateTime={item.nextRunAt}>{date(item.nextRunAt, item.timezone)}</time> : t.none}</dd>
         {item.latestWeChat && <><dt>{t.delivery}</dt><dd>{item.latestWeChat.status === 'sent' && item.latestWeChat.firstFailureAt ? t.recovered : t.status[item.latestWeChat.status]} · <time dateTime={item.latestWeChat.updatedAt}>{date(item.latestWeChat.updatedAt, item.timezone)}</time>
@@ -121,6 +122,7 @@ export const ScheduleOverview = ({ api, telegram, qq, sessions, locale, onOpenSe
         {!qqReady && <small>{t.qqBindFirst}</small>}
       </div>}
       <div className="button-row">
+        {item.trial && onKeepTrial && <button type="button" disabled={busy} onClick={() => void perform(() => onKeepTrial(item.id))}>{t.trust}</button>}
         <button type="button" className="secondary" disabled={busy} onClick={() => onOpenSession(item.sessionId)}>{t.open}</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => void perform(() => item.enabled ? api.pauseCron({ sessionId: item.sessionId, id: item.id })
           : api.resumeCron({ sessionId: item.sessionId, id: item.id, expectedRevision: item.revision, allowedCapabilities: [...item.allowedCapabilities] }))}>{item.enabled ? t.pause : t.resume}</button>

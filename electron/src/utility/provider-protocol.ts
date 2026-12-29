@@ -67,7 +67,7 @@ const request = z
       .max(128)
       .optional(),
     temperature: z.number().min(0).max(2).optional(),
-    reasoningEffort: z.literal('none').optional(),
+    reasoningEffort: z.enum(['none', 'low', 'medium', 'high']).optional(),
     maxOutputTokens: z.number().int().min(1).max(MAX_OUTPUT_TOKENS).optional(),
     outputTokenParameter: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
     contextBudget: z.object({

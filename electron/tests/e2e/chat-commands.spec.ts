@@ -12,6 +12,7 @@ interface Request { model: string; messages: Array<{ role: string; content: stri
 test('answers /model and /provider in desktop chat without a model request, then sends with the new choice', async ({}, info) => {
   const profile = await mkdtemp(join(tmpdir(), 'deskpet-chat-commands-e2e-'));
   const requests: Request[] = [];
+  let autoMemory = true;
   const server = createServer((request, response) => {
     if (request.url?.endsWith('/api/show')) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ model_info: { 'general.architecture': 'llama', 'llama.context_length': 32768 } })); return; }
     if (request.url === '/v1/models') { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ data: [{ id: 'alpha' }, { id: 'beta' }] })); return; }
@@ -22,8 +23,13 @@ test('answers /model and /provider in desktop chat without a model request, then
       const latestUser = body.messages.filter(message => message.role === 'user').at(-1)?.content ?? '';
       if (latestUser.includes('adjust how often you reach out to me') && body.messages.at(-1)?.role !== 'tool') {
         const menu = body.tools?.map(tool => tool.function.name) ?? [];
-        if (!menu.includes('care_setFrequency') || !menu.includes('care_getFrequency')) throw Error('Care tools missing from owner chat');
-        response.write('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'care_fixture', type: 'function', function: { name: 'care_setFrequency', arguments: '{"frequency":"often"}' } }] }, finish_reason: null }] }) + '\n\n');
+        if (!menu.includes('settings_change') || !menu.includes('settings_list')) throw Error('Settings tools missing from owner chat');
+        response.write('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'care_fixture', type: 'function', function: { name: 'settings_change', arguments: '{"setting":"主动问候频率","value":"often"}' } }] }, finish_reason: null }] }) + '\n\n');
+        response.end('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+        return;
+      }
+      if (latestUser.includes('remembering things about me') && body.messages.at(-1)?.role !== 'tool') {
+        response.write('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'memory_fixture', type: 'function', function: { name: 'settings_change', arguments: JSON.stringify({ setting: 'auto-memory', value: autoMemory ? 'off' : 'on' }) } }] }, finish_reason: null }] }) + '\n\n');
         response.end('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
         return;
       }
@@ -80,10 +86,7 @@ test('answers /model and /provider in desktop chat without a model request, then
     await composer.fill('Please help adjust how often you reach out to me; I would like more check-ins.');
     await composer.press('Enter');
     const card = page.locator('.chat-approval');
-    await expect(card).toBeVisible();
-    await expect(card).toContainText('at most 3 per day, at least 120 minutes apart');
-    expect((await limits()).dailyLimit).toBe(2);
-    await card.getByRole('button', { name: 'Allow once', exact: true }).click();
+    // A small change in the owner's own words applies at once.
     await expect.poll(async () => (await limits()).dailyLimit).toBe(3);
     const completed = page.locator('article.message.assistant').last();
     await expect(completed.locator('.chat-reply')).toHaveText('I applied your confirmed check-in setting.');
@@ -91,13 +94,46 @@ test('answers /model and /provider in desktop chat without a model request, then
     await expect(composer).toBeEnabled();
     const afterModelCareTurn = requests.length;
     expect(afterModelCareTurn).toBe(beforeModelCareTurn + 2);
+    expect(await card.count()).toBe(0);
+    // One that matters shows exactly what would change and waits.
+    const remembering = () => page.evaluate(async () => (await window.deskpet.autoMemory.status()).enabled);
+    autoMemory = await remembering();
+    await composer.fill('Please change whether you keep remembering things about me.');
+    await composer.press('Enter');
+    await expect(card).toBeVisible(); await expect(card.locator('.chat-approval-question')).toHaveText(autoMemory ? /^Change .* from on to off\?/u : /^Change .* from off to on\?/u);
+    expect(await remembering()).toBe(autoMemory);
+    await page.screenshot({ path: info.outputPath('settings-card.png') });
+    await card.getByRole('button', { name: 'Allow once', exact: true }).click();
+    await expect.poll(remembering).toBe(!autoMemory);
+    await expect.poll(() => requests.length).toBe(beforeModelCareTurn + 4);
+    await expect(page.locator('article.message.assistant').last()).toHaveAttribute('data-status', 'complete');
+    await expect(composer).toBeEnabled();
     await say('/provider second', 'Switched: Second service · alpha');
     // A switch applies only to this conversation; the default provider stays as it was.
     await expect.poll(() => page.evaluate(async () => (await window.deskpet.chat.listSessions()).find((session) => session.modelSelection)?.modelSelection?.providerId)).toBe(ids.second);
     expect(await page.evaluate(async () => (await window.deskpet.app.getState()).activeProviderId)).toBe(ids.first);
     await say('Hello again', 'Reply from alpha.');
-    expect(requests).toHaveLength(afterModelCareTurn + 1);
+    expect(requests).toHaveLength(afterModelCareTurn + 3);
     await say('/model gamma', 'Second service has no such model');
+    const beforeEveryday = requests.length;
+    // Typing a slash lists the commands; arrows and Tab fill one in without sending it.
+    await composer.fill('/'); await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeInViewport({ ratio: 1 }); await expect(composer).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('commands.png') });
+    await composer.fill('/ef'); await composer.press('Tab'); await expect(composer).toHaveValue('/effort ');
+    await say('/effort high', 'Thinking is now high');
+    // A setting that matters is only asked about; the owner's own words change it, and undo puts it back.
+    await say('/set diary on', /diary/iu);
+    await say('/undo', /Undone/u);
+    await say('/new', /Starting over/u);
+    expect(requests).toHaveLength(beforeEveryday);
+    await say('After the new start', 'Reply from alpha.');
+    const sent = JSON.stringify(requests.at(-1)?.messages);
+    expect(sent).toContain('After the new start'); expect(sent).not.toContain('Hello again'); expect(sent).not.toContain('Thinking is now');
+    expect((requests.at(-1) as unknown as { reasoning_effort?: string }).reasoning_effort).toBe('high');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const controls = page.getByRole('region', { name: 'Settings by chat' });
+    await expect(controls).toContainText('Undone'); await controls.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('settings-by-chat.png') });
     await info.attach('requests', { body: JSON.stringify(requests.map((item) => item.model)), contentType: 'application/json' });
   } finally {
     await application?.close().catch(() => undefined);

@@ -1,3 +1,4 @@
+import { splitTrialNote } from '../../domain/schedule-trials';
 import { createHash } from 'node:crypto';
 import { replyParts } from '../../../../wechat-runtime/reply_policy.cjs';
 import { cleanReplyText } from '../../../shared/qq-sticker-reply';
@@ -46,8 +47,11 @@ export function wechatAssistantPlan(content: string, locale: 'en' | 'zh-CN'): { 
   return { reply, parts: replyParts(reply, lines) };
 }
 
-export const wechatScheduledReplyText = (content: string, locale: 'en' | 'zh-CN'): string =>
-  wechatAssistantText(privateCronText(content), locale);
+export const wechatScheduledReplyText = (content: string, locale: 'en' | 'zh-CN'): string => {
+  const { result, note } = splitTrialNote(privateCronText(content));
+  return note === null ? wechatAssistantText(result, locale)
+    : `${wechatAssistantText(result, locale, WECHAT_ASSISTANT_REPLY_LIMIT - [...note].length - 1)} ${note}`;
+};
 
 export const wechatAssistantDeliveryId = (runId: string): string =>
   createHash('sha256').update(`deskpet/wechat/assistant-cron/v1\0${runId}`).digest('hex');

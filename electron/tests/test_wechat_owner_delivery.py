@@ -77,6 +77,16 @@ class OwnerDeliveryTest(unittest.TestCase):
             return delivery.owner_deliver(self.settings, self.root, self.db, request or self.request,
                                           report_preflight=report_preflight)
 
+    def test_a_summary_has_to_arrive_as_one_printable_line(self):
+        # The app joins its lines with a bar (src/shared/wechat-line.ts); several lines are refused here.
+        def raw(text):
+            return json.dumps({'id': 'a' * 64, 'binding': 'b' * 64, 'text': text}).encode()
+        line = '今天的小结 ｜ 做完 2 件：早间新闻、提醒 喝水 ｜ 等你决定：「周报」要不要以后直接做'
+        self.assertEqual(delivery.parse_delivery(raw(line))['text'], line)
+        self.assertEqual(len(delivery.parse_delivery(raw('长' * 480))['text']), 480)
+        with self.assertRaises(ValueError):
+            delivery.parse_delivery(raw(line.replace(' ｜ ', '\n')))
+
     def test_owner_delivery_waits_for_a_real_lock_and_times_out_before_a_send(self):
         lock_path = self.root / 'desktop.lock'
         lock_path.touch(mode=0o600)

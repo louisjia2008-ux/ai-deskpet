@@ -29,7 +29,7 @@ it('shortens the recurring-task tools and offers only what a WeChat task may use
 
 it('declines what this message does not allow, and nothing else', () => {
   const all = { delegation: true, noteSave: true, ownerWords: true }, none = { delegation: false, noteSave: false, ownerWords: false };
-  for (const id of ['task.delegate', 'notes.save', 'reminder.create', 'calendar.add', 'calendar.undo', 'care.setFrequency']) {
+  for (const id of ['task.delegate', 'notes.save', 'reminder.create', 'calendar.add', 'calendar.undo', 'settings.change']) {
     expect(wechatToolRefusal(id, all)).toBeUndefined();
     expect(wechatToolRefusal(id, none)).toMatchObject({ failure: { code: 'tool.notRequested' }, message: expect.stringMatching(/^(?:This message|Nothing|Not done)/u) });
   }

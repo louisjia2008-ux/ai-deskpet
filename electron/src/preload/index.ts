@@ -392,6 +392,13 @@ const api: DeskPetApi = {
     cancelCron: (input) => invoke('chat-work:cancel-cron', input),
     onChanged: (listener) => on<null>('chat-work:changed', listener),
   },
+  owner: {
+    get: () => invoke('owner:get', {}),
+    set: input => invoke('owner:set', input),
+    undo: id => invoke('owner:undo', { id }),
+    keepTrial: scheduleId => invoke('owner:keep-trial', { scheduleId }),
+    onSettingsRequested: listener => on<string>('app:settings-requested', listener),
+  },
   chat: {
     openSession: (sessionId) => invoke('chat:open-session', { sessionId }),
     onOpenRequested: (listener) => on<string>('chat:open-requested', listener),

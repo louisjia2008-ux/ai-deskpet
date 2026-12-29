@@ -20,7 +20,9 @@ export const ollamaChatBody = (request: ProviderChatRequest, wireNames: Map<stri
     options: { num_ctx: request.ollamaNumCtx,
       ...(request.maxOutputTokens === undefined ? {} : { num_predict: request.maxOutputTokens }),
       ...(request.temperature === undefined ? {} : { temperature: request.temperature }) },
-    ...(request.reasoningEffort === 'none' ? { think: false } : {}),
+    // Only gpt-oss takes a level by name; other models switch thinking on or off.
+    ...(request.reasoningEffort === undefined ? {} : { think: request.reasoningEffort === 'none' ? false
+      : /(?:^|\/)gpt-oss/iu.test(request.model) ? request.reasoningEffort : true }),
     ...(request.tools?.length ? { tools: request.tools.map(tool => ({
       type: 'function', function: { name: wireNames.get(tool.name), description: tool.description, parameters: tool.parameters },
     })) } : {}),

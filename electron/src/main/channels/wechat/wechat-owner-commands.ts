@@ -2,6 +2,8 @@ import { parseCareFrequencyCommand, type CareFrequencyCommand } from '../../../s
 import type { CareFrequencyCommit } from '../../domain/event-proactive-service';
 import { createHash } from 'node:crypto';
 import { nextCronOccurrence, parseCronExpression } from '../../domain/cron-expression';
+import { parseChatCommand, parseOwnerPhrase } from '../../domain/chat-commands';
+import type { ChatCommand, OwnerPhrase } from '../../domain/chat-commands';
 import { parseDirectToolCommand } from '../../domain/direct-tool-command';
 import { compactWeChatCheckup } from '../../domain/doctor-wechat-checkup';
 import type { DomainRepository } from '../../domain/repository';
@@ -43,6 +45,8 @@ export interface WeChatOwnerHost {
   currentBinding(): Promise<string | null>;
   status(): Promise<string>;
   model(): Promise<string>;
+  /** The commands every place shares. Null when an everyday phrase answers nothing that is waiting. */
+  chat?(request: { command: ChatCommand } | { phrase: OwnerPhrase }, binding: string): Promise<string | null>;
   checkup?(): Promise<string>;
   careFrequency?(command: CareFrequencyCommand, commit: CareFrequencyCommit): Promise<string>;
   deliver(input: WeChatOwnerDelivery): Promise<'sent' | 'retry' | 'uncertain'>;
@@ -62,7 +66,7 @@ type Cron =
   | { kind: 'cron-cancel'; id: string };
 type Command = OneOff | Cron | CareFrequencyCommand | WeChatScheduledCommand | { kind: 'help-all' | 'ping' | 'status' | 'model' | 'checkup' };
 
-const commandsHelp = '微信私聊指令：体检（/checkup）、/ping、/status、/model；/search 关键词、/read 链接、/calc 算式、/time；/queue、/pause-queue、/resume-queue、/cancel-queue；/sticker 优先用微信收藏，/sticker library 只用图库。可以说“十分钟后提醒我喝水”，或发 /reminders 查看。发 /cron 查看周期提醒和模型任务用法。也可以说“以后少主动找我”或“查看陪伴频率”。';
+const commandsHelp = '微信私聊指令：/help 看常用的；体检（/checkup）、/ping、/status、/model；/search 关键词、/read 链接、/calc 算式、/time；/queue、/pause-queue、/resume-queue、/cancel-queue；/sticker 优先用微信收藏，/sticker library 只用图库。可以说“十分钟后提醒我喝水”，或发 /reminders 查看。发 /cron 查看周期提醒和模型任务用法。也可以说“以后少主动找我”或“查看陪伴频率”。';
 const remindersHelp = '可说“十分钟后提醒我喝水”或“明早八点半提醒我出门”。发 /reminders 查看，发 /cancel-reminder 编号 取消。';
 const cronHelp = '固定提醒：/cron add 分 时 日 月 周 -- 提醒内容。模型任务：/cron task 分 时 日 月 周 -- 任务内容，或 /cron once 40s -- 任务内容（确认后计时）。用 /cron list 查看，/cron cancel 编号 取消。';
 const recurringGraceMs = 5 * 60_000;
@@ -168,8 +172,18 @@ function schedule(state: State, input: WeChatOwnerInput, label: string, dueAt: n
   return id.slice(0, 8);
 }
 
+type SharedRequest = { command: ChatCommand } | { phrase: OwnerPhrase };
+function sharedRequest(text: string): SharedRequest | null {
+  const command = parseChatCommand(text);
+  if (command) return { command };
+  const phrase = parseOwnerPhrase(text);
+  return phrase ? { phrase } : null;
+}
+
 export class WeChatOwnerCommands {
   #ticking: Promise<void> | null = null;
+  /** WeChat may hand over the same message again while the first answer is still being worked out. */
+  readonly #answering = new Map<string, Promise<string | null>>();
   readonly #tasks: WeChatScheduledTasks;
 
   constructor(private readonly repository: DomainRepository, private readonly host: WeChatOwnerHost) {
@@ -177,8 +191,28 @@ export class WeChatOwnerCommands {
   }
 
   async handle(input: WeChatOwnerInput): Promise<string | null> {
+    const shared = this.host.chat ? sharedRequest(input.text) : null;
+    if (shared) {
+      const key = `${input.binding}\0${input.eventId}`;
+      const work = this.#answering.get(key) ?? this.#answerShared(input, shared).finally(() => { this.#answering.delete(key); });
+      this.#answering.set(key, work);
+      const reply = await work;
+      if (reply !== null || 'phrase' in shared) return reply;
+    }
     const command = matchWeChatOwnerCommand(input.text, new Date(this.host.now?.() ?? Date.now()));
     return command ? this.#handle(input, command) : null;
+  }
+
+  /** Done once per message: the answer is remembered, and a repeat of the message gets the same words. */
+  async #answerShared(input: WeChatOwnerInput, request: SharedRequest): Promise<string | null> {
+    if (!wechatOwnerDigest.safeParse(input.eventId).success || !wechatOwnerDigest.safeParse(input.binding).success) throw new Error('wechat.ownerCommandInvalid');
+    if (!await this.#bound(input.binding)) throw new Error('wechat.ownerBindingChanged');
+    const textDigest = digest(input.text);
+    const previous = this.#prior(this.repository.read('wechatOwnerCommands'), input, textDigest);
+    if (previous) return previous;
+    const reply = await this.host.chat!(request, input.binding);
+    return reply === null ? null : this.repository.transaction(profile =>
+      this.#prior(profile.wechatOwnerCommands, input, textDigest) ?? this.#remember(profile.wechatOwnerCommands, input, textDigest, reply));
   }
 
   /** The host supplies this verified owner turn. The model supplies no task text or destination. */

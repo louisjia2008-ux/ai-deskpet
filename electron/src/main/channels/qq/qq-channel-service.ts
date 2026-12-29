@@ -754,7 +754,7 @@ export class QqChannelService {
 
   async handleInbound(message: QqInboundMessage): Promise<void> {
     // /stop bypasses both the admission queue and the model's running promise.
-    if (message.group === undefined && message.content === '/stop') {
+    if (message.group === undefined && parseChatCommand(message.content)?.name === 'stop') {
       try { if (message.senderOpenId === this.authority().senderId) await this.emergencyStop(); } catch { /* fail closed */ }
       return;
     }
@@ -811,7 +811,7 @@ export class QqChannelService {
     const chatCommand = this.#deps.host.chatCommand ? parseChatCommand(message.content) : null;
     const checkup = this.#deps.host.checkup !== undefined && /^\/?(?:体检|checkup)$/iu.test(message.content.trim());
     if (!webBudgetCommand && !queueCommand && !chatCommand && !checkup && !message.content.startsWith('/pair')
-      && message.content !== '/ping' && message.content !== '/status' && !message.content.startsWith('/confirm')) {
+      && message.content !== '/ping' && !message.content.startsWith('/confirm')) {
       return this.#admitPrivateMessage(message, authority, generation);
     }
     if (queueCommand) return this.#handleQueueCommand(queueCommand, message, authority);
@@ -833,7 +833,9 @@ export class QqChannelService {
       return () => this.#flush();
     }
     if (chatCommand) {
-      const content = await this.#deps.host.chatCommand!(chatCommand, { key: 'qq', locale: 'zh-CN',
+      const content = await this.#deps.host.chatCommand!(chatCommand, { key: 'qq', place: 'qq', locale: 'zh-CN',
+        sessionId: () => authority.sessionId, stop: () => false,
+        status: () => `QQ：${this.status().connection}；今日请求 ${this.status().dailyRequests}/${state.config.dailyRequestLimit}。`,
         selection: () => { const { providerId, model } = this.#store.snapshot().config; return { providerId, model }; },
         select: (providerId, model) => this.#selectModel(authority, providerId, model) });
       this.assertAuthorized(authority);

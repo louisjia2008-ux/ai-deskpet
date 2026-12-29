@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { approvalRows } from './ApprovalPreview';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ChatApprovalRequest } from '../../shared/contracts';
+import { ApprovalPreview, approvalRows } from './ApprovalPreview';
+
+afterEach(cleanup);
 
 const ask = (toolId: string, input: object, inputTruncated = false) => ({ toolId, inputPreview: JSON.stringify(input, null, 2), inputTruncated });
 
@@ -22,4 +26,11 @@ describe('what an approval says in plain words', () => {
     expect(approvalRows(ask('browser.open', { url: 'https://a.test/' }, true), true)).toBeNull();
     expect(approvalRows(ask('files.write', { path: 'a' }), true)).toBeNull();
   });
+});
+
+it('reads a settings question as a sentence, and shows anything unexpected as it is', () => {
+  const show = (toolId: string, input: unknown): void => { cleanup(); render(<ApprovalPreview approval={{ toolId, inputPreview: JSON.stringify(input), inputTruncated: false } as ChatApprovalRequest} label="参数" zh />); };
+  show('settings.change', '要把「自动记忆」从开改成关吗？'); expect(screen.getByText('要把「自动记忆」从开改成关吗？').tagName).toBe('P');
+  show('settings.change', { setting: 'x' }); expect(screen.getByText('参数')).toBeTruthy();
+  show('shell.run', '要把「自动记忆」从开改成关吗？'); expect(screen.getByText('参数')).toBeTruthy();
 });

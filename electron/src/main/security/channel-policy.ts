@@ -71,19 +71,19 @@ const TELEGRAM_TOOLS: ReadonlySet<string> = new Set([
 const WECHAT_ONLY_TOOLS: ReadonlySet<string> = new Set(['task.delegate', 'reminder.create', 'reminder.list', 'reminder.cancel', 'calendar.undo']);
 
 /** The owner's bound WeChat private chat: public research, the conversation's
- * own task records, recurring tasks, one-time reminders, the calendar and check-in preferences. Mail, other settings, files,
+ * own task records, recurring tasks, one-time reminders, the calendar and the settings she may change. Mail, files, permissions,
  * shell and credentials stay on the desktop. */
 export const WECHAT_TOOLS: ReadonlySet<string> = new Set([
   'time.current', 'math.calculate', 'web.search', 'web.read', 'task.update', 'task.list', 'task.get',
   'cron.create', 'cron.update', 'cron.resume', 'cron.pause', 'cron.cancel', 'cron.list', 'cron.history',
-  'moments.propose', 'care.getFrequency', 'care.setFrequency', 'calendar.list', 'calendar.add', ...WECHAT_ONLY_TOOLS,
+  'moments.propose', 'settings.list', 'settings.change', 'settings.undo', 'calendar.list', 'calendar.add', ...WECHAT_ONLY_TOOLS,
   ...NOTES_TOOLS,
 ]);
 
 /** Capabilities the host grants a WeChat run one operation at a time, without a
  * console card. Recurring tasks created here may keep only WECHAT_CRON_CAPABILITIES. */
 // A Moments draft only reaches the owner's preview; posting needs their WeChat reply.
-export const WECHAT_AUTO_APPROVE_CAPABILITIES: ReadonlySet<string> = new Set(['web.search', 'web.read', 'math.calculate', 'time.read', 'task.records', 'chat.cron', 'wechat.moments', 'care.read', 'care.configure', 'notes.read', 'notes.write',
+export const WECHAT_AUTO_APPROVE_CAPABILITIES: ReadonlySet<string> = new Set(['web.search', 'web.read', 'math.calculate', 'time.read', 'task.records', 'chat.cron', 'wechat.moments', 'settings.read', 'settings.write', 'notes.read', 'notes.write',
   'timer.write', 'calendar.read', 'calendar.write']);
 export const WECHAT_CRON_CAPABILITIES: readonly string[] = QQ_CRON_CAPABILITIES;
 

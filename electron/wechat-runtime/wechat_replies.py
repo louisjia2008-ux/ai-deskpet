@@ -333,6 +333,23 @@ def care_frequency_candidate(text):
     ))
 
 
+SHARED_COMMAND = re.compile(
+    r'/(?:help|commands|帮助|指令|status|状态|models?|模型(?:列表)?|providers?|服务|effort|think|思考|new|reset|新对话|stop|停'
+    r'|tasks|任务|today|小结|set|settings|设置|undo|撤销|quiet|安静|usage|用量)(?:\s.*)?', re.IGNORECASE)
+# Short answers that mean something only while the desktop app waits for one; it declines the rest and the chat goes on.
+# Keep these in step with parseOwnerPhrase in chat-commands.ts.
+OWNER_PHRASE = re.compile(
+    r'(?:改吧|就这么改|确认修改|不改了|别改了?|先不改|撤销|撤销刚才的(?:设置|改动)'
+    r'|今日小结|今天的?小结|今天做了什么|go ahead|yes,? change it|leave it|don[\'’]?t change it|undo|what did you do today'
+    r'|(?:以后(?:都)?直接[做发]|do it automatically|停掉(?:这个任务)?|不要这个任务了|stop this task)(?:\s*[「“"]?[^「」“”"]{1,60}[」”"]?)?)'
+    r'[。.!?~～]*', re.IGNORECASE)
+
+
+def owner_phrase_candidate(text):
+    text = normalize('NFKC', text).strip()
+    return len(text) <= 80 and '\n' not in text and OWNER_PHRASE.fullmatch(text) is not None
+
+
 def delegation_candidate(text):
     return re.fullmatch(r"(?:后台任务|交给后台)[：:]\s*[^\r\n]{1,145}", text.strip()) is not None
 
@@ -345,10 +362,11 @@ def owner_command_candidate(text):
         return True
     if stripped in ARTICLE_ACTIONS or ARTICLE_COLLECTION_COMMAND.fullmatch(stripped) or article_question(stripped):
         return True
-    if care_frequency_candidate(stripped):
+    if care_frequency_candidate(stripped) or owner_phrase_candidate(stripped):
         return True
     if stripped.startswith("／"):
-        return bool(re.match(r"^/(?:cron|task|confirm)(?:\s|$)", normalize("NFKC", stripped), re.IGNORECASE))
+        folded = normalize("NFKC", stripped)
+        return bool(re.match(r"^/(?:cron|task|confirm)(?:\s|$)", folded, re.IGNORECASE) or SHARED_COMMAND.fullmatch(folded))
     if delegation_candidate(stripped):
         return True
     return stripped.startswith("/") or any(word in text.lower() for word in (

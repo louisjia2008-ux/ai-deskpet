@@ -1,4 +1,5 @@
 import type { DailyBackupAPI } from './daily-backup';
+import type { OwnerControlsAPI } from './owner-controls';
 import type { CalendarReceipt, PersonalSourcesApi } from './personal-sources';
 import type { MemoryRecallAPI } from './memory-recall';
 import type { ResearchTasksApi } from './research-tasks';
@@ -621,6 +622,7 @@ export interface DeskPetApi {
   wechatDigests?: WeChatDigestsAPI;
   wechatFollowup?: WeChatFollowupAPI;
   persona: { get(): Promise<Persona>; update(persona: Persona): Promise<Persona>; getCharacter(): Promise<CharacterProfile>; updateCharacter(profile: CharacterProfile): Promise<CharacterProfile> };
+  owner?: OwnerControlsAPI;
   attention: AttentionAPI & { onOpenRequested(listener: () => void): Unsubscribe };
   rea: ReaAPI;
   usage: UsageAPI;

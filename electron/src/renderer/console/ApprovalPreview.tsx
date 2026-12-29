@@ -37,8 +37,15 @@ export const approvalRows = (approval: Pick<ChatApprovalRequest, 'toolId' | 'inp
   } catch { return null; }
 };
 
+/** A settings change arrives as the sentence the app itself wrote; it is read, not parsed. */
+const settingQuestion = ({ toolId, inputPreview, inputTruncated }: ChatApprovalRequest): string | null => {
+  if (inputTruncated || (toolId !== 'settings.change' && toolId !== 'settings.undo')) return null;
+  try { const question: unknown = JSON.parse(inputPreview); return typeof question === 'string' ? question : null; } catch { return null; }
+};
+
 export const ApprovalPreview = ({ approval, label, zh }: { approval: ChatApprovalRequest; label: string; zh: boolean }): JSX.Element => {
-  const rows = approvalRows(approval, zh);
+  const rows = approvalRows(approval, zh), question = settingQuestion(approval);
+  if (question) return <p className="chat-approval-question">{question}</p>;
   if (!rows) return <details open><summary>{label}</summary><pre>{approval.inputPreview}</pre></details>;
   return <dl className="chat-approval-rows">{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
 };

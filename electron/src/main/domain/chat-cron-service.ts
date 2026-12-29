@@ -15,6 +15,8 @@ import { intersectQqCronCapabilities } from '../security/channel-policy';
 interface Options {
   now?: () => number;
   changed?: () => void;
+  /** A new task was saved. Not called again when the same request is replayed. */
+  created?(schedule: ChatCronSchedule): Promise<void>;
   execute(schedule: ChatCronSchedule, runId: string, signal: AbortSignal, assertCurrent: () => void, wechatBinding?: string): Promise<void | WeChatCronSource>;
   wechat?: {
     available(): boolean;
@@ -117,7 +119,8 @@ export class ChatCronService {
       finally { this.#operations--; }
     }
     const id = operationId(idempotencyKey), now = this.#now(), nextRunAt = this.#next(input, now);
-    return this.#write((state) => {
+    let added = false;
+    const saved = await this.#write((state) => {
       assertAuthorized(); if (this.#closed) throw new Error('cron.closed'); this.#session(state, owner.sessionId);
       if (state.chatSessions.find(item => item.id === owner.sessionId)?.channelBindingId) throw new Error('qq.confirmationRequired');
       const existing = state.chatCronSchedules.find((item) => item.id === id);
@@ -127,8 +130,10 @@ export class ChatCronService {
       }
       if (state.chatCronSchedules.length >= 200) throw new Error('cron.scheduleLimit');
       const schedule: ChatCronSchedule = { ...owner, ...input, ...(origin?.kind === 'owner' ? { wechatOwnerBinding: origin.binding } : {}), id, enabled: true, revision: 1, nextRunAt, createdAt: instant(now), updatedAt: instant(now), cancelledAt: null, ...(channel === undefined ? {} : { channel }) };
-      state.chatCronSchedules.push(schedule); return structuredClone(schedule);
+      state.chatCronSchedules.push(schedule); added = true; return structuredClone(schedule);
     });
+    if (added) await this.options.created?.(saved);
+    return saved;
   }
   /** One atomic, revision-bound, idempotent commit after the QQ service has
    * durably consumed the host confirmation. No check-then-write metadata patch. */

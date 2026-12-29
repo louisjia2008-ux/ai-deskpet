@@ -574,7 +574,7 @@ export class TelegramChannelService {
         diagnostic(s, 'message', 'binding.owner');
         return;
       }
-      if (update.text.trim() === '/stop') {
+      if (parseChatCommand(update.text)?.name === 'stop') {
         const active = this.#running;
         const isActive = active && same(authority, active.authority);
         if (isActive)
@@ -628,7 +628,9 @@ export class TelegramChannelService {
   async #command(command: ChatCommand, authority: TelegramAuthority, epoch: number): Promise<void> {
     const content = await this.#deps.host.chatCommand!(command, {
       key: 'telegram',
+      place: 'telegram',
       locale: 'zh-CN',
+      sessionId: () => authority.sessionId,
       selection: () => {
         const { providerId, model } = this.#store.snapshot();
         return { providerId, model };

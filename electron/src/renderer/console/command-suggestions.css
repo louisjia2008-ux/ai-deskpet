@@ -1,0 +1,17 @@
+/* In the flow, inside the box: the composer region scrolls, so anything placed above it would be cut off. */
+.app-shell .command-suggestions { margin: -4px -6px 8px; padding: 0 0 6px; list-style: none; max-height: min(236px, 28vh); overflow-y: auto; border-bottom: 1px solid var(--hairline); }
+.app-shell .command-suggestions li { display: flex; align-items: baseline; gap: 10px; padding: 7px 10px; border-radius: 9px; cursor: pointer; }
+.app-shell .command-suggestions li:hover { background: color-mix(in srgb, var(--soft) 40%, transparent); }
+.app-shell .command-suggestions li[aria-selected=true] { background: var(--soft); }
+.app-shell .command-suggestions code { font-weight: 600; background: none; padding: 0; }
+.app-shell .command-suggestions small { color: var(--muted); }
+.app-shell .command-suggestions span { margin-left: auto; color: var(--muted); text-align: right; }
+/* The question itself is what the owner says yes to. */
+.message .chat-approval .chat-approval-question { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--base); font-size: 14px; }
+.app-shell .owner-controls { margin-top: 32px; }
+.app-shell .owner-controls input[type=time] { width: auto; min-width: 118px; margin-right: 12px; }
+.app-shell .owner-changes { list-style: none; margin: 0; padding: 0; }
+.app-shell .owner-changes li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.app-shell .owner-changes li:last-child { border-bottom: 0; }
+.app-shell .owner-changes li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.app-shell .owner-changes time { color: var(--muted); font-size: 12px; }

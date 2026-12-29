@@ -609,3 +609,35 @@ it('changes only the paired owner’s requested frequency and keeps receipt and 
   }
   expect(tasks.submit).not.toHaveBeenCalled();
 });
+
+it('answers a shared command once per message, even when WeChat hands it over again', async () => {
+  const f = await fixture();
+  let release = (): void => undefined;
+  const chat = vi.fn<NonNullable<WeChatOwnerHost['chat']>>(async () => { await new Promise<void>(resolve => { release = resolve; }); return '已切换：OpenAI · gpt-6.1-sol'; });
+  const commands = new WeChatOwnerCommands(f.repository, { ...f.host, chat });
+  const first = commands.handle(event('/model sol')), again = commands.handle(event('/model sol'));
+  await vi.waitFor(() => expect(chat).toHaveBeenCalledOnce());
+  release();
+  expect(await first).toBe('已切换：OpenAI · gpt-6.1-sol'); expect(await again).toBe('已切换：OpenAI · gpt-6.1-sol');
+  // A restart in between still repeats the same words instead of switching twice.
+  const later = new WeChatOwnerCommands(await f.reopen(), { ...f.host, chat });
+  expect(await later.handle(event('/model sol'))).toBe('已切换：OpenAI · gpt-6.1-sol'); expect(chat).toHaveBeenCalledOnce();
+});
+
+it('lets an everyday phrase through to her when nothing waits for it, and keeps the older commands', async () => {
+  const f = await fixture();
+  const chat = vi.fn<NonNullable<WeChatOwnerHost['chat']>>(async request => 'phrase' in request ? null : 'shared');
+  const commands = new WeChatOwnerCommands(f.repository, { ...f.host, chat });
+  expect(await commands.handle(event('改吧'))).toBeNull(); expect(await commands.handle(event('停掉音乐'))).toBeNull();
+  expect(await commands.handle(event('／状态'))).toBe('shared');
+  expect(await commands.handle(event('/ping'))).toContain('在呢'); expect(await commands.handle(event('/cron list'))).toContain('没有待运行');
+  expect(await commands.handle(event('/没有这个指令'))).toContain('微信私聊指令');
+  expect(chat).toHaveBeenCalledTimes(3);
+});
+
+it('does nothing for a chat that is no longer the owner’s', async () => {
+  const f = await fixture(), chat = vi.fn<NonNullable<WeChatOwnerHost['chat']>>(async () => 'shared');
+  const commands = new WeChatOwnerCommands(f.repository, { ...f.host, chat });
+  f.setBinding(formerOwner);
+  await expect(commands.handle(event('/set 写日记 开'))).rejects.toThrow('wechat.ownerBindingChanged'); expect(chat).not.toHaveBeenCalled();
+});

@@ -93,6 +93,8 @@ import { ProviderSettings } from './ProviderSettings';
 import { PermissionSettings } from './PermissionSettings';
 import { PersistentSchedules } from './PersistentSchedules';
 import { ScheduleOverview } from './ScheduleOverview';
+import { CommandSuggestions, useCommandSuggestions } from './CommandSuggestions';
+import { OwnerControlsSettings } from './OwnerControlsSettings';
 import { PersonalSources } from './PersonalSources';
 import { BrowserData } from './BrowserData';
 import { ApprovalPreview } from './ApprovalPreview';
@@ -177,7 +179,10 @@ const MainConsoleApp = (): JSX.Element => {
   const [attentionTarget, setAttentionTarget] = useState<AttentionTarget | null>(null);
   const [attentionNavigationRevision, setAttentionNavigationRevision] = useState(0);
   useEffect(() => window.deskpet.attention.onOpenRequested(() => setView('attention')), []);
-  const [settingsTab, setSettingsTab] = useState<SettingsEntry>('general');
+  useEffect(() => window.deskpet.owner?.onSettingsRequested(page => { setSettingsTab(page as SettingsTab); setSettingsRequest(count => count + 1); setView('settings'); }), []);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  // A page she opens while another settings page is showing has to replace it.
+  const [settingsRequest, setSettingsRequest] = useState(0);
   const [healthIssues, setHealthIssues] = useHealthIssues(window.deskpet.attention);
   const [selectedChat, setSelectedChat] = useState<string | null>(null);
   const [artifactDraftRequest, setArtifactDraftRequest] = useState<{ reference: ChatArtifactReference; revision: number } | null>(null);
@@ -389,7 +394,7 @@ const MainConsoleApp = (): JSX.Element => {
         {view === 'focus' && <FocusPage snapshot={snapshot} t={t} refresh={refresh} />}
         {view === 'memory' && <MemoryPage conversationBusy={conversationBusy} onUseQuery={continueMemoryQuery} currentSessionTitle={memorySession?.title ?? ''} items={snapshot.memories} t={t} refresh={refresh} providers={snapshot.providers} activeProviderId={snapshot.app.activeProviderId ?? null} openBatchId={attentionTarget?.kind === 'consolidation' && attentionTarget.sessionId === activeSessionId ? attentionTarget.id : undefined} currentSessionId={memorySession?.id ?? ''} locale={snapshot.app.resolvedLocale} onStartSession={async () => { if (conversationBusy) throw new Error('chat.busy'); const session = await window.deskpet.chat.createSession({ title: snapshot.app.resolvedLocale === 'zh-CN' ? '记忆审阅' : 'Memory review', kind: 'normal' }); setSelectedChat(session.id); await refresh(); }} />}
         {view === 'day' && window.deskpet.personal && <PersonalSources api={window.deskpet.personal} locale={snapshot.app.resolvedLocale} onOpenCare={() => openCompanion('care')} />}
-        {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} mac={snapshot.app.platform === 'darwin'} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
+        {view === 'schedules' && <ScheduleOverview api={window.deskpet.chatWork} {...(window.deskpet.owner ? { onKeepTrial: window.deskpet.owner.keepTrial } : {})} telegram={window.deskpet.telegram} qq={window.deskpet.qq} sessions={snapshot.sessions} locale={snapshot.app.resolvedLocale} onOpenSession={selectChat} timers={<TimerList t={t} mac={snapshot.app.platform === 'darwin'} />}><PersistentSchedules api={window.deskpet.automation} providers={snapshot.providers} locale={snapshot.app.resolvedLocale} /></ScheduleOverview>}
         {view === 'attention' && <AttentionCenter api={window.deskpet.attention} locale={locale} onOpen={openAttentionTarget} />}
         {view === 'usage' && <UsagePage api={window.deskpet.usage} providers={snapshot.providers} providerApi={window.deskpet.providers} locale={snapshot.app.resolvedLocale} />}
         {view === 'jobs' && <>{window.deskpet.research && <ResearchTasks state={research} api={window.deskpet.research} locale={locale} onAsk={() => selectChat('')} onOpenSession={selectChat} />}
@@ -404,7 +409,7 @@ const MainConsoleApp = (): JSX.Element => {
           {window.deskpet.minecraftDedicated && <MinecraftDedicatedStatus api={window.deskpet.minecraftDedicated} locale={locale} onSettings={openDedicatedSettings} />}
         </HealthPanel>
           {window.deskpet.attention.doctor && <section aria-label={zh ? '医生' : 'Doctor'}><h2 className="section-title">{zh ? '医生' : 'Doctor'}</h2><DoctorPanel api={window.deskpet.attention} locale={locale} /></section>}</div>}
-        {view === 'settings' && <SettingsPage snapshot={snapshot} t={t} refresh={refresh} initialTab={settingsTab} onOpenSession={selectChat} />}
+        {view === 'settings' && <SettingsPage key={settingsRequest} snapshot={snapshot} t={t} refresh={refresh} initialTab={settingsTab} onOpenSession={selectChat} />}
         </div></div>}
       </main>
       {conversations.feedback}
@@ -553,6 +558,7 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
   const [progressByMessage, setProgress] = useState<Record<string, ChatProgress>>({});
   const [liveMessageId, setLiveMessageId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const commands = useCommandSuggestions(draft, setDraft);
   // Each conversation keeps its own unsent draft, so switching never carries text into another chat.
   const drafts = useRef(new Map<string, string>());
   const draftSession = useRef(sessionId);
@@ -1031,12 +1037,15 @@ const ChatPage = ({ researchTasks, memoryDraftRequest, artifactDraftRequest, onC
         {taskShown && window.deskpet.research ? <ResearchCard task={taskShown} api={window.deskpet.research} locale={snapshot.app.resolvedLocale} onOpenOrigin={selectSession} />
         : wechatTranscript ? <p className="chat-interaction-note">{t('conversation.wechatReadOnly')}</p> : <>
         <form ref={composerForm} className="composer" onSubmit={(event) => void send(event)}>
+          <CommandSuggestions list={running === null ? commands.list : []} index={commands.index} locale={snapshot.app.resolvedLocale} onChoose={commands.choose} />
           <textarea disabled={archived} aria-label={t('chat.placeholder')} aria-describedby="chat-composer-hint"
+            aria-controls={running === null && commands.list.length ? 'command-suggestions' : undefined} aria-activedescendant={running === null && commands.list.length ? `command-${commands.list[commands.index]!.name}` : undefined}
             placeholder={t(running === null ? 'chat.placeholder' : 'chat.interaction.followup')}
             maxLength={running === null ? undefined : 8_000} value={draft} onChange={(event) => {
               setDraft(event.target.value);
               if (Date.now() - lastTypingSignal.current > 5_000) { lastTypingSignal.current = Date.now(); void window.deskpet.proactive?.noteInteraction().catch(() => undefined); }
             }} onKeyDown={(event) => {
+              if (running === null && commands.onKeyDown(event)) return;
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) void send(event);
             }} />
           <div className="composer-tools"><small id="chat-composer-hint" className="composer-hint">{t(running === null ? 'chat.composerHint' : 'chat.interaction.followupHint')}</small>
@@ -1260,7 +1269,7 @@ const SETTINGS_ICONS: Record<SettingsTab, { icon: JSX.Element; tint: string }> =
   permissions: { icon: <ShieldCheck weight="fill" />, tint: 'blue' }, privacy: { icon: <LockKey weight="fill" />, tint: 'gray' },
   advanced: { icon: <Stethoscope weight="fill" />, tint: 'red' },
 };
-const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void>; initialTab: SettingsEntry; onOpenSession(id: string): void }): JSX.Element => {
+const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void>; initialTab: SettingsTab; onOpenSession(id: string): void }): JSX.Element => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [diagnostics, setDiagnostics] = useState<DiagnosticSnapshot | null>(null);
   // Opening the diagnostics tab runs the check; the button only repeats it.
@@ -1271,7 +1280,7 @@ const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { sna
     <span className="settings-tab-heading">{zh ? group.zh : group.en}</span>
     {group.tabs.filter(id => id !== 'minecraft' || dedicated).map(id => <button type="button" role="tab" aria-selected={tab === id} key={id} onClick={() => setTab(id)}><span className="settings-tab-icon" data-tint={SETTINGS_ICONS[id].tint} aria-hidden="true">{SETTINGS_ICONS[id].icon}</span><span>{id === 'minecraft' ? 'Minecraft' : t(`settings.${id}`)}</span></button>)}
   </div>)}</div><div className="settings-panel" key={tab}>
-    {tab === 'general' && <GeneralSettings snapshot={snapshot} t={t} refresh={refresh} />}
+    {tab === 'general' && <><GeneralSettings snapshot={snapshot} t={t} refresh={refresh} />{window.deskpet.owner && <OwnerControlsSettings api={window.deskpet.owner} locale={snapshot.app.resolvedLocale} />}</>}
     {tab === 'providers' && <><ProviderSettings providers={snapshot.providers} activeId={snapshot.app.activeProviderId ?? snapshot.providers.find((item) => item.enabled)?.id ?? null} t={t} refresh={refresh} /><LocalEngineSettings locale={snapshot.app.resolvedLocale} refresh={refresh} /></>}
     {tab === 'plugins' && <PluginsSettings providers={snapshot.providers} locale={snapshot.app.resolvedLocale} onPermissions={() => setTab('permissions')} onOpenSession={onOpenSession} refresh={refresh} />}
     {(tab === 'skills' || tab === 'mcp') && <DesktopExtensionsPanel key={tab} section={tab} api={window.deskpet.plugins.extensions} providers={snapshot.providers.filter(provider => provider.kind === 'ollama' && routingDestination(provider) === 'local')} zh={snapshot.app.resolvedLocale === 'zh-CN'} />}

@@ -1,3 +1,4 @@
+import { ownerSwitches } from './owner-controls';
 import { personalSourceSchema } from './personal-sources';
 import { codingTaskIdSchema, codingTaskStartSchema } from './coding-tasks';
 import { mediaAssetIdSchema, mediaGenerateSchema, mediaSettingsSchema, mediaUpdateSchema } from './media';
@@ -375,6 +376,10 @@ export const invokePayloadSchemas = {
   'chat-work:search-history': z.object({sessionId:idSchema,query:z.string().trim().min(1).max(200),limit:z.number().int().min(1).max(50).optional(),targetSessionId:idSchema.optional()}).strict(),
   'chat-work:read-history': z.object({sessionId:idSchema,messageId:idSchema,offset:z.number().int().min(0).optional(),maxCharacters:z.number().int().min(1).max(8000).optional()}).strict(),
   'chat-work:list-cron': z.object({sessionId:idSchema}).strict(),
+  'owner:get': emptySchema,
+  'owner:set': z.object({ setting: z.enum(ownerSwitches), value: z.string().regex(/^(?:on|off|(?:[01]\d|2[0-3]):[0-5]\d)$/u) }).strict(),
+  'owner:undo': z.object({ id: idSchema }).strict(),
+  'owner:keep-trial': z.object({ scheduleId: idSchema }).strict(),
   'chat-work:pause-cron': z.object({sessionId:idSchema,id:idSchema}).strict(),
   'chat-work:resume-cron': z.object({sessionId:idSchema,id:idSchema,expectedRevision:z.number().int().positive(),allowedCapabilities:z.array(z.enum(CHAT_CRON_CAPABILITIES)).max(CHAT_CRON_CAPABILITIES.length)}).strict(),
   'chat-work:cancel-cron': z.object({sessionId:idSchema,id:idSchema}).strict(),
@@ -494,6 +499,7 @@ export const eventChannels = [
   'attention:open-requested',
   'proactive:changed',
   'chat:open-requested',
+  'app:settings-requested',
   'minecraft-companion:changed',
   'minecraft-dedicated:changed',
   'app:changed',

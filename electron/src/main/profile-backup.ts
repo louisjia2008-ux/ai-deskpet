@@ -112,8 +112,11 @@ export const decryptBackup = async (contents: Buffer, password: string): Promise
   finally { key.fill(0); }
 };
 
-/** Writes an encrypted archive beside its destination, reads it back, and only then gives it its name. */
-const writeEncrypted = async (source: Readable, destination: string, password: string): Promise<number> => {
+/**
+ * Writes an encrypted archive beside its destination, reads it back, and only then gives it its name.
+ * The source starts only here: a file that vanishes while the key is derived would otherwise fail with nobody listening.
+ */
+const writeEncrypted = async (source: () => Readable, destination: string, password: string): Promise<number> => {
   if (password.length < 12 || password.length > 256) throw new Error('backup.error.passwordLength');
   const salt = randomBytes(16), nonce = randomBytes(12), key = await deriveKey(password, salt, 32) as Buffer;
   const temporary = join(dirname(destination), `.${basename(destination)}.${randomUUID()}.tmp`);
@@ -123,7 +126,7 @@ const writeEncrypted = async (source: Readable, destination: string, password: s
     try {
       const cipher = createCipheriv('aes-256-gcm', key, nonce);
       cipher.setAAD(MAGIC);
-      await pipeline(source, cipher, new Writable({ highWaterMark: 4 * 1024 * 1024, write(chunk: Buffer, _encoding, done) {
+      await pipeline(source(), cipher, new Writable({ highWaterMark: 4 * 1024 * 1024, write(chunk: Buffer, _encoding, done) {
         const at = bytes; bytes += chunk.length;
         if (bytes > MAX_BYTES) { done(new Error('backup.error.size')); return; }
         handle.write(chunk, 0, chunk.length, at).then(() => done(), done);
@@ -210,8 +213,7 @@ export class ProfileBackupService {
         if (value !== null) { zip.file(COMPANION[name].entry, JSON.stringify(value)); companions += 1; }
       }
       zip.file('backup-manifest.json', JSON.stringify({ version: 1, createdAt: new Date().toISOString(), appVersion: this.appVersion, vaultKey: key.toString('base64'), providerSecrets: secrets }));
-      const archive = new Readable().wrap(zip.generateNodeStream({ streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 3 } }));
-      const bytes = await writeEncrypted(archive, destination, password);
+      const bytes = await writeEncrypted(() => new Readable().wrap(zip.generateNodeStream({ streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 3 } })), destination, password);
       return { path: destination, files: files.size + 1 + companions, bytes };
     } finally { key.fill(0); for (const id of Object.keys(secrets)) delete secrets[id]; }
   }

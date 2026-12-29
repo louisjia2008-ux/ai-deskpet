@@ -51,6 +51,8 @@ export interface WeChatCronDelivery extends WeChatCronSource {
   lastErrorCode: string | null;
 }
 export type ChatCronScheduleView = ChatCronSchedule & {
+  /** Its first results are shown to the owner before it may save files on its own. */
+  trial?: boolean | undefined;
   latestWeChat?: { status: WeChatCronStatus; updatedAt: string; firstFailureAt: string | null; reason?: string | null | undefined; nextAttemptAt?: string | null | undefined } | undefined;
 };
 export interface ChatCronRun {

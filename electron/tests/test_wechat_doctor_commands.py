@@ -36,6 +36,15 @@ class DoctorCommandsTest(unittest.TestCase):
         for text in ('她说以后少主动找我', '我想知道该怎么查看陪伴频率', 'We should check in at the hotel', '以后少主动找我？'):
             self.assertFalse(replies.care_frequency_candidate(text), text)
 
+    def test_shared_commands_and_short_answers_reach_only_the_owner_lane(self):
+        for text in ('/model sol', '／模型 sol', '／状态', '／set 写日记 开', '/撤销'):
+            self.assertTrue(replies.owner_command_candidate(text), text)
+        for text in ('改吧', '改吧。', '不改了', '撤销', '以后直接做', '以后直接做「早间新闻」', '停掉 周报', '今日小结', '今天做了什么？', 'Go ahead'):
+            self.assertTrue(replies.owner_command_candidate(text), text)
+            self.assertFalse(friend_owner_command(text), text)
+        for text in ('那就改吧我觉得可以', '今天做了什么好吃的', '好的', '改吧\n再说', '以后直接做' + '很长' * 40):
+            self.assertFalse(replies.owner_phrase_candidate(text), text)
+
     def test_friend_cannot_inject_an_owner_command_flag(self):
         request = {'target': 'friend', 'groupId': None, 'friendId': 'e' * 32, 'binding': 'a' * 64,
                    'eventId': 'b' * 64, 'text': '体检', 'history': [], 'split': False, 'stickers': False}

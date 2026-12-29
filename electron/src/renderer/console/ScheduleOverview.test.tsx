@@ -89,3 +89,12 @@ it.each([['retry', '等待重试'], ['sent', '重试后已发送'], ['uncertain'
     expect(await screen.findByText(label, { exact: false })).toBeTruthy();
     expect(screen.getByText('最近一次微信结果')).toBeTruthy();
   });
+
+it('shows that a new task is still on trial and lets the owner trust it', async () => {
+  const api = { listCron: vi.fn(async () => [{ ...schedule, trial: true }]), pauseCron: vi.fn(), resumeCron: vi.fn(), cancelCron: vi.fn(), onChanged: () => () => undefined } as unknown as ChatWorkPanelApi;
+  const keep = vi.fn(async () => undefined);
+  render(<ScheduleOverview api={api} sessions={[{ id: 's1', title: '早安' }] as unknown as ChatSession[]} locale="zh-CN" onOpenSession={vi.fn()} onKeepTrial={keep}><p>x</p></ScheduleOverview>);
+  expect(await screen.findByText('试做中')).toBeTruthy(); expect(screen.getByText(/你同意之前/u)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '以后直接做' }));
+  await waitFor(() => expect(keep).toHaveBeenCalledExactlyOnceWith('c1'));
+});

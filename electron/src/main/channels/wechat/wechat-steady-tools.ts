@@ -39,7 +39,7 @@ export const wechatToolRefusal = (toolId: string, turn: { delegation: boolean; n
     ? 'This message cannot go to the background. Nothing was started. Answer it here.'
     : toolId === 'notes.save' && !turn.noteSave
       ? 'Nothing was saved: this message does not clearly ask for a note. Answer it, and if the owner seems to want a note, ask what to save.'
-      : (/^(?:care|reminder|calendar)\./u.test(toolId)) && !turn.ownerWords
+      : (/^(?:settings|reminder|calendar)\./u.test(toolId)) && !turn.ownerWords
         ? 'Not done: this message quotes someone else’s words, so reminders, the calendar and settings are off for it. Tell the owner to ask again without the quote.'
         : null;
   return message === null ? undefined : { failure: new ToolFailure('tool.notRequested'), message };
