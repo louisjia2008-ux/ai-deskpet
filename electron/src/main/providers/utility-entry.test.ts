@@ -54,7 +54,7 @@ const dispatch = (config: ProviderConfig, chat: ProviderChatRequest): Promise<Pr
   });
 };
 const expectMatchingWire = (responses: ProviderUtilityResponse[], chat: ProviderChatRequest): void => {
-  expect(responses.at(-1)?.kind).toBe('provider:complete');
+  expect(responses.at(-1)).toMatchObject({ kind: 'provider:complete' });
   const expected = prepareProviderChatRequest(chat);
   const observations = responses.flatMap((response) => response.kind === 'provider:event' && response.event.type === 'request-observation' ? [response.event.observation] : []);
   expect(observations.map((observation) => observation.phase)).toEqual(['fetch-invoked', 'response-received', 'terminal']);
@@ -90,8 +90,11 @@ describe('real provider utility entry boundary', () => {
     vi.mocked(net.fetch).mockResolvedValueOnce(done('text/event-stream', 'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
     expectMatchingWire(await dispatch(engine, slotted), slotted);
     expect(JSON.parse(String(vi.mocked(net.fetch).mock.calls[0]?.[1]?.body))).toMatchObject({ id_slot: 2 });
-    const ollama = provider('ollama');
-    const shaped: ProviderChatRequest = { ...request(ollama), ollamaNumCtx: 8_192, ollamaFormat: { type: 'object' } };
+    // The place is chosen after the receipt was written, so the receipt must not depend on it.
+    const { engineSlot: _later, ...planned } = slotted; void _later;
+    expect(prepareProviderChatRequest(slotted)).toMatchObject({ bodySHA256: prepareProviderChatRequest(planned).bodySHA256, inputEstimate: prepareProviderChatRequest(planned).inputEstimate });
+    const ollama = { ...provider('ollama'), ollamaNumCtx: 8_192 };
+    const shaped: ProviderChatRequest = { ...request(ollama), ollamaFormat: { type: 'object' } };
     vi.mocked(net.fetch).mockResolvedValueOnce(done('application/x-ndjson', '{"message":{"role":"assistant","content":"{}"},"done":true,"done_reason":"stop"}\n'));
     expectMatchingWire(await dispatch(ollama, shaped), shaped);
     expect(JSON.parse(String(vi.mocked(net.fetch).mock.calls[1]?.[1]?.body))).toMatchObject({ format: { type: 'object' } });

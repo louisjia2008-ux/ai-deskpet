@@ -145,7 +145,6 @@ const wireRequest = (request: ProviderChatRequest) => {
     })),
     stream: true,
     stream_options: { include_usage: true },
-    ...(request.engineSlot === undefined ? {} : { id_slot: request.engineSlot }),
     ...(request.ollamaKeepAlive ? { keep_alive: request.ollamaKeepAlive } : {}),
     ...(request.executionMode === 'background-text' ? { tool_choice: 'none' } : {}),
     ...(request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort }),
@@ -218,7 +217,10 @@ export const prepareProviderChatRequest = (request: ProviderChatRequest) => {
   const bodyText = JSON.stringify(body);
   const inputEstimate = estimate(bodyText, request);
   if (maxInputTokens !== null && inputEstimate > maxInputTokens) throw new ProviderRequestBudgetError();
-  return { body, bodyText, bodySHA256: createHash('sha256').update(bodyText).digest('hex'), toolNames, inputEstimate, maxInputTokens };
+  const bodySHA256 = createHash('sha256').update(bodyText).digest('hex');
+  // Which of her engine's places answers is settled last and says nothing about what is sent, so the receipt does not cover it.
+  return request.engineSlot === undefined ? { body, bodyText, bodySHA256, toolNames, inputEstimate, maxInputTokens }
+    : { body, bodyText: JSON.stringify({ ...body, id_slot: request.engineSlot }), bodySHA256, toolNames, inputEstimate, maxInputTokens };
 };
 
 export const assertProviderRequestBudget = (request: ProviderChatRequest): { inputEstimate: number; maxInputTokens: number | null } => {
