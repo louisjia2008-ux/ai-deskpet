@@ -1,7 +1,7 @@
 import { spawn as spawnProcess, execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -59,6 +59,17 @@ export interface InstalledEngine { server: string; model: string; name: string; 
 
 const fileInfo = async (path: string) => stat(path).then(info => info.isFile() && info.size > 0 ? info : null, () => null);
 
+/** A part holding one table of over 4 GiB is looked up on disk, a row at a time, and takes no room in memory. */
+const inMemory = async (path: string, size: number): Promise<number> => {
+  if (size <= 4 * 1024 ** 3) return size;
+  const file = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(16);
+    await file.read(head, 0, 16, 0);
+    return head.toString('latin1', 0, 4) === 'GGUF' && head.readBigUInt64LE(8) === 1n ? 0 : size;
+  } finally { await file.close(); }
+};
+
 /** What the owner's folder holds, or what it still lacks. */
 export const findEngine = async (dir: string | null): Promise<InstalledEngine | LocalEngineProblem> => {
   if (dir === null || !isAbsolute(dir)) return 'folder';
@@ -74,7 +85,8 @@ export const findEngine = async (dir: string | null): Promise<InstalledEngine | 
   const names = parts === 1 ? [first] : Array.from({ length: parts }, (_, index) => first.replace('-00001-of-', `-${String(index + 1).padStart(5, '0')}-of-`));
   const infos = await Promise.all(names.map(name => fileInfo(join(dir, 'model', name))));
   if (infos.some(info => info === null)) return 'model';
-  return { server, model: join(dir, 'model', first), name: first.replace(/(-00001-of-\d{5})?\.gguf$/u, ''), bytes: infos.reduce((sum, info) => sum + info!.size, 0),
+  const sizes = await Promise.all(names.map((name, index) => inMemory(join(dir, 'model', name), infos[index]!.size).catch(() => infos[index]!.size)));
+  return { server, model: join(dir, 'model', first), name: first.replace(/(-00001-of-\d{5})?\.gguf$/u, ''), bytes: sizes.reduce((sum, size) => sum + size, 0),
     // What was read by one model or engine means nothing to another.
     fingerprint: JSON.stringify([names, infos.map(info => [info!.size, info!.mtimeMs]), program.size, program.mtimeMs]) };
 };

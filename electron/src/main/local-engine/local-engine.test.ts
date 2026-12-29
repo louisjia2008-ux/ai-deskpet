@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -196,6 +196,17 @@ describe('LocalEngine', () => {
       await vi.advanceTimersByTimeAsync(2_100); vi.useRealTimers();
       await vi.waitFor(() => expect(engine.status().state).toBe('asleep'));
     } finally { vi.useRealTimers(); }
+  });
+
+  it('leaves out a big table that is only looked up on disk', async () => {
+    const part = join(folder, 'model', 'Her-Q4-00002-of-00002.gguf'), head = Buffer.alloc(24);
+    head.write('GGUF'); head.writeUInt32LE(3, 4); head.writeBigUInt64LE(1n, 8);
+    const size = 5 * 1024 ** 3;
+    await writeFile(part, head); await truncate(part, size);
+    expect(await findEngine(folder)).toMatchObject({ bytes: 3 });
+    head.writeBigUInt64LE(2n, 8);
+    await writeFile(part, head); await truncate(part, size);
+    expect(await findEngine(folder)).toMatchObject({ bytes: 3 + size });
   });
 
   it('counts memory the Mac could give away', () => {
