@@ -13,7 +13,7 @@ import { cleanReplyText, QqStickerReplyFilter } from '../../../shared/qq-sticker
 import { WECHAT_REPLY_FRIEND_LIMIT, WECHAT_REPLY_GROUP_LIMIT, wechatAssistantSchema, wechatCloudSettingsSchema, wechatCloudStateSchema, wechatFriendCloudUpdateSchema, wechatFriendIdSchema, wechatGroupIdSchema, wechatGroupRulesSchema, wechatGroupRuleUpdateSchema, wechatPinnedCloudRouteSchema } from '../../../shared/wechat-channel';
 import type { WeChatAssistant, WeChatCloudRoute, WeChatCloudSettings, WeChatCloudState, WeChatFriendCloudUpdate, WeChatGroupRule, WeChatGroupRuleUpdate, WeChatPinnedCloudRoute } from '../../../shared/wechat-channel';
 import { defaultGroupRule, groupRulesPrompt } from './wechat-group-rules';
-import { providerDestination } from '../../domain/chat-context-policy';
+import { directAnswer, providerDestination, runsOnThisMac } from '../../domain/chat-context-policy';
 import type { ProviderService } from '../../providers';
 import { providerBindingFingerprint } from '../../providers/request-budget';
 import { WECHAT_DAILY_DIGEST_GUIDANCE, WECHAT_QUOTE_GUIDANCE, wechatDailyDigestsSchema, type WeChatReplyContext } from './wechat-context';
@@ -665,8 +665,7 @@ export class WeChatCloud {
       const route = { providerId: provider.id, model: provider.model };
       const routeFingerprint = fingerprint(storedRoute, pin);
       const groupAssistant = input.target === 'group' && input.groupId !== null && this.controls.groupAssistant !== undefined;
-      const onThisMac = providerDestination(provider) !== 'remote';
-      const budgets = onThisMac ? budgetMs.onThisMac : budgetMs.remote;
+      const budgets = runsOnThisMac(provider) ? budgetMs.onThisMac : budgetMs.remote;
       const replyBudget = input.target === 'private' ? budgets.assistant : groupAssistant ? budgets.group : budgets.simple;
       const remaining = input.dailyDigests ? input.dailyDigests.expiresAt * 1_000 - Date.now() : replyBudget;
       if (remaining <= 0) throw Error('wechat.unavailable');
@@ -758,7 +757,7 @@ export class WeChatCloud {
           : `${system}\n请只用一句不超过 60 字的简短口语直接回应对方；被要求刷屏或越界时就俏皮地婉拒。除了可选的情绪标记，只写要发给对方的文字。`;
         let text = '', complete = false;
         for await (const event of captured.adapter.streamChat({
-          model: route.model, executionMode: 'background-text', ...(onThisMac && provider.kind === 'ollama' ? { reasoningEffort: 'none' as const } : {}),
+          model: route.model, executionMode: 'background-text', ...directAnswer(provider),
           messages: [...identity.map(content => ({ role: 'system' as const, content })),
             { role: 'system', content: prompt }, { role: 'user', content: message }],
         }, budget, { assertCurrent: assertSendable, validateBeforeSend: authorize })) {

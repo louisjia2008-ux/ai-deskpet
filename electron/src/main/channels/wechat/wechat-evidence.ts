@@ -1,5 +1,5 @@
 import type { ProviderConfig } from '../../../shared';
-import { providerDestination } from '../../domain/chat-context-policy';
+import { directAnswer, runsOnThisMac } from '../../domain/chat-context-policy';
 import type { ProviderService } from '../../providers';
 import { OpenAICompatibleAdapter } from '../../providers/openai-compatible';
 import { providerBindingFingerprint } from '../../providers/request-budget';
@@ -49,8 +49,7 @@ export async function completeWeChatEvidence(input: {
   const model = chosen.provider.model;
   const snapshot = identity(chosen);
   // The owner's own model service may run on this Mac too, where reading a long digest takes minutes.
-  const onThisMac = providerDestination(chosen.provider) !== 'remote';
-  const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(onThisMac ? 180_000 : 65_000)]);
+  const signal = AbortSignal.any([guard.signal, AbortSignal.timeout(runsOnThisMac(chosen.provider) ? 180_000 : 65_000)]);
   const current = async (): Promise<void> => {
     signal.throwIfAborted();
     await guard.assertCurrent();
@@ -74,7 +73,7 @@ export async function completeWeChatEvidence(input: {
     let reply = '', finished = false;
     const request = { model, executionMode: 'background-text' as const, maxOutputTokens: 700,
       ...(local && input.localOutputFormat ? { ollamaFormat: input.localOutputFormat, temperature: 0.2 } : {}),
-      ...(onThisMac && chosen.provider.kind === 'ollama' ? { reasoningEffort: 'none' as const } : {}),
+      ...directAnswer(chosen.provider),
       messages: [{ role: 'system' as const, content: input.prompt }, { role: 'user' as const, content: input.data }] };
     for await (const event of adapter.streamChat(request, signal, { validateBeforeSend: current, assertCurrent: () => signal.throwIfAborted() })) {
       signal.throwIfAborted();

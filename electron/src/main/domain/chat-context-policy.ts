@@ -47,6 +47,12 @@ export const resolveContextDestination = (binding?: ChatContextBinding): Context
 export const providerDestination = (provider: ProviderConfig): ContextDestination => resolveContextDestination({ providerId: provider.id,
   kind: provider.kind, baseUrl: provider.baseUrl, model: provider.model, localExecutionConfirmed: provider.localExecutionConfirmed === true });
 
+/** A model on this Mac reads and writes far slower than a cloud one, so callers give it more time. */
+export const runsOnThisMac = (provider: ProviderConfig): boolean => providerDestination(provider) !== 'remote';
+/** Thinking first would keep someone waiting for minutes. */
+export const directAnswer = (provider: ProviderConfig): { reasoningEffort?: 'none' } =>
+  provider.kind === 'ollama' && runsOnThisMac(provider) ? { reasoningEffort: 'none' } : {};
+
 export const contextScopeAllows = (scope: ContextScope, sessionId: string): boolean =>
   scope.kind === 'global' || (scope.kind === 'session' && scope.sessionId === sessionId);
 

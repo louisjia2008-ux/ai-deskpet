@@ -7,7 +7,7 @@ import type { WeChatOwnerCommandState, WeChatScheduledTaskAuthority } from './we
 import type { WeChatOwnerHost, WeChatOwnerInput } from './wechat-owner-commands';
 
 export const WECHAT_SCHEDULED_TASK_TOOLS = ['time.current', 'math.calculate', 'web.search', 'web.read'] as const;
-export const WECHAT_SCHEDULED_TASK_LIMITS = Object.freeze({ modelCalls: 4, webCalls: 4, outputTokens: 1_024, runtimeMs: 90_000 });
+export const WECHAT_SCHEDULED_TASK_LIMITS = Object.freeze({ modelCalls: 4, webCalls: 4, outputTokens: 1_024, runtimeMs: 240_000 });
 export interface WeChatScheduledTaskRun {
   binding: string; runId: string; taskId: string; instruction: string; authority: WeChatScheduledTaskAuthority;
   allowedTools: typeof WECHAT_SCHEDULED_TASK_TOOLS; limits: typeof WECHAT_SCHEDULED_TASK_LIMITS; signal: AbortSignal;
