@@ -67,7 +67,7 @@ function send(socketPath: string, value: unknown): Promise<unknown> {
   });
 }
 
-async function fixture(extensions: Partial<Pick<Controls, 'upcoming' | 'readTool' | 'selectSticker' | 'article' | 'ownerCommand' | 'assistant' | 'groupAssistant' | 'context' | 'friendName' | 'knowledgePolicyToken' | 'completed' | 'mood' | 'modelFailed' | 'modelSucceeded'>> = {},
+async function fixture(extensions: Partial<Pick<Controls, 'upcoming' | 'readTool' | 'selectSticker' | 'article' | 'ownerCommand' | 'assistant' | 'groupAssistant' | 'room' | 'context' | 'friendName' | 'knowledgePolicyToken' | 'completed' | 'mood' | 'modelFailed' | 'modelSucceeded'>> = {},
   includeFriends = false, transport?: (provider: ProviderConfig) => ProviderAdapter) {
   const root = await mkdtemp('/private/tmp/wechat-cloud-');
   const runtime = join(root, 'listener');
@@ -104,6 +104,7 @@ async function fixture(extensions: Partial<Pick<Controls, 'upcoming' | 'readTool
     if (input.readTool) return 'read-tool';
     if (input.stickerSelection) return 'sticker-selection';
     if (input.article) return 'article';
+    if (input.room) return 'room-talk';
     if (input.ownerCommand) return 'owner-command';
     const state = await readFile(settingsPath, 'utf8').then(text => JSON.parse(text), () => null);
     const saved = scope === 'private' ? state?.private : state?.groups[scope];
@@ -1006,4 +1007,28 @@ it('writes to the owner and to a group at the same time, and answers a command m
   const again = send(f.socket, request());
   await vi.waitFor(() => expect(waiting).toHaveLength(3)); waiting[2]!();
   expect(await again).toMatchObject({ reply: '写好了。' });
+});
+
+it('asks whether to join a group without any other context, and only ever as a group', async () => {
+  const room = vi.fn<NonNullable<Controls['room']>>(async () => '这叫喂鱼积德');
+  const groupAssistant = vi.fn<NonNullable<Controls['groupAssistant']>>(async () => ({ reply: '在', sticker: false }));
+  const f = await fixture({ room, groupAssistant });
+  await f.bridge.configureGroupRule({ groupId, rule: { level: 'strict', extra: '', web: true } });
+  const talk = { level: 'normal' as const, called: false, lines: [{ who: 'A', text: '我的球全捐给湖了' }] };
+  const input = request({ target: 'group', groupId, binding: groupBinding, text: '我的球全捐给湖了', history: [], split: false, stickers: false, room: talk });
+  expect(await send(f.socket, input)).toEqual({ reply: '这叫喂鱼积德' });
+  expect(room.mock.calls[0]![0]).toMatchObject({ groupId, room: talk });
+  expect(room.mock.calls[0]![1]).toEqual({ level: 'strict', extra: '', web: true });
+  room.mockResolvedValueOnce(null);
+  expect(await send(f.socket, input)).toEqual({ reply: null });
+  for (const forbidden of [{ target: 'private', groupId: null, binding: privateBinding }, { history: request().history }, { stickers: true }, { split: true },
+    { readTool: true }, { localModel: 'fixture-local' }, { room: { ...talk, lines: [{ who: '阿明', text: 'x' }] } }, { around: talk.lines }]) {
+    expect(await send(f.socket, { ...input, ...forbidden }), JSON.stringify(forbidden)).toEqual(failure);
+  }
+  expect(room).toHaveBeenCalledTimes(2);
+  // No reply service is needed for this, and none is asked.
+  expect(f.captureBinding).not.toHaveBeenCalled();
+  await f.bridge.configure({ private: null, groups: { [groupId]: f.route } });
+  await send(f.socket, request({ target: 'group', groupId, binding: groupBinding, text: '@小桌宠 你觉得呢', history: [], around: talk.lines }));
+  expect(groupAssistant.mock.calls[0]![0]).toMatchObject({ around: talk.lines });
 });

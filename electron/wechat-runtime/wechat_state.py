@@ -12,6 +12,7 @@ import time
 import unicodedata
 
 from wechat_rich_message import chat_quote_excerpt
+from wechat_room import ROOM_KEPT, ROOM_KEPT_SECONDS, ROOM_PATIENCE, is_room_turn, may_join
 
 
 HISTORY_TURNS = 3
@@ -262,6 +263,22 @@ class WeChatState:
                     at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS wechat_group_social_by_room ON wechat_group_social_slots(room, at);
+                CREATE TABLE IF NOT EXISTS wechat_room_lines (
+                    position INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT NOT NULL UNIQUE,
+                    binding TEXT NOT NULL,
+                    at INTEGER NOT NULL,
+                    who TEXT NOT NULL,
+                    text TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS wechat_room_lines_by_room ON wechat_room_lines(binding, at);
+                CREATE TABLE IF NOT EXISTS wechat_room_turns (
+                    id TEXT PRIMARY KEY,
+                    room TEXT NOT NULL,
+                    since REAL NOT NULL,
+                    at REAL NOT NULL,
+                    spoken INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS wechat_daily_digest (
                     position INTEGER PRIMARY KEY AUTOINCREMENT,
                     id TEXT NOT NULL UNIQUE,
@@ -418,7 +435,7 @@ class WeChatState:
         ).fetchone()
         return (row[0], json.loads(row[1])) if row is not None else None
 
-    def commit_database_batch(self, scopes, *, baseline, max_queue, ignored_owner_at, skipped=()):
+    def commit_database_batch(self, scopes, *, baseline, max_queue, ignored_owner_at, skipped=(), rooms=None):
         """Commit selected cursor changes, stable event IDs, and transcript rows as one unit."""
         full = set()
         with self.db:
@@ -449,6 +466,7 @@ class WeChatState:
                             AND json_type(observation,'$.database')='object'
                         """, (binding,))
                     self.db.execute("DELETE FROM wechat_mentions WHERE binding = ?", (binding,))
+                    self.db.execute("DELETE FROM wechat_room_lines WHERE binding = ?", (binding,))
                 else:
                     if binding in ignored_owner_at:
                         # DB timestamps are seconds. An ignored row in the preview's second is ambiguous.
@@ -467,12 +485,48 @@ class WeChatState:
                     INSERT INTO wechat_db_cursors(binding, revision, cursors) VALUES (?, ?, ?)
                     ON CONFLICT(binding) DO UPDATE SET revision=excluded.revision,cursors=excluded.cursors
                 """, (binding, revision, _encode_observation(cursors)))
+            if not baseline:
+                self._keep_room_lines({binding: lines for binding, lines in (rooms or {}).items() if binding in scopes})
             if not baseline and skipped:
                 self.db.executemany("INSERT INTO wechat_skipped (binding, kind, at) VALUES (?, ?, ?)",
                                     [entry for entry in skipped if entry[0] in scopes])
                 self.db.execute("DELETE FROM wechat_skipped WHERE at < (SELECT MAX(at) FROM wechat_skipped) - ?",
                                 (7 * 24 * 60 * 60,))
         return full
+
+    def _keep_room_lines(self, rooms):
+        """A short, expiring view of the groups she may join. Nothing here is copied into her transcripts."""
+        self.db.execute("DELETE FROM wechat_room_lines WHERE at < ?", (time.time() - ROOM_KEPT_SECONDS,))
+        for binding, lines in rooms.items():
+            self.db.executemany("INSERT OR IGNORE INTO wechat_room_lines(id, binding, at, who, text) VALUES (?, ?, ?, ?, ?)",
+                                ((line, binding, at, who, text) for line, at, who, text in sorted(lines, key=lambda item: item[1])))
+            self.db.execute("""
+                DELETE FROM wechat_room_lines WHERE binding = ? AND position <= (
+                    SELECT position FROM wechat_room_lines WHERE binding = ? ORDER BY position DESC LIMIT 1 OFFSET ?)
+            """, (binding, binding, ROOM_KEPT))
+
+    def room_lines(self, binding):
+        return self.db.execute("SELECT who, text FROM wechat_room_lines WHERE binding = ? AND at >= ? ORDER BY at, position",
+                               (binding, time.time() - ROOM_KEPT_SECONDS)).fetchall()
+
+    def _take_room_turn(self, event_id, source, trigger, waiting):
+        """The newest line stands for what she is about to consider, until the room pauses."""
+        now = time.time()
+        room = binding_key(source["account_id"], "group", source["conversation_id"], "room")
+        self.db.execute("DELETE FROM wechat_room_turns WHERE at <= ?", (now - 86400,))
+        if waiting is not None:
+            held = self.db.execute("SELECT since FROM wechat_room_turns WHERE id = ?", (waiting,)).fetchone()
+            if held is None or not 0 <= now - held[0] < ROOM_PATIENCE:
+                return False
+            self.db.execute("UPDATE wechat_room_turns SET id = ?, at = ? WHERE id = ?", (event_id, now, waiting))
+            self.db.execute("UPDATE wechat_occurrences SET status = 'skipped', observation = NULL WHERE id = ? AND status = 'pending'",
+                            (waiting,))
+            return True
+        rows = self.db.execute("SELECT at, spoken FROM wechat_room_turns WHERE room = ?", (room,)).fetchall()
+        if not may_join(trigger, now, [at for at, spoken in rows if spoken], [at for at, spoken in rows if not spoken]):
+            return False
+        self.db.execute("INSERT INTO wechat_room_turns VALUES (?, ?, ?, ?, 0)", (event_id, room, now, now))
+        return True
 
     def _append_database_events(self, binding, candidates, cursors, max_queue):
         pending = self.pending(binding)
@@ -510,7 +564,13 @@ class WeChatState:
                     ordinary += 1
                 ready[event_id] = observation
 
-        if social and ordinary == 0 and max_queue > 0:
+        if social and is_room_turn(social[-1][1]) and max_queue > 0:
+            waiting = next((event for event in pending if is_room_turn(event.observation)), None) if pending_social else None
+            event_id, observation = max(social, key=_database_event_order)
+            if ordinary == (waiting is not None) and (waiting is None or waiting.status == "pending") and self._take_room_turn(
+                    event_id, observation["database"], observation["group_social_trigger"], waiting and waiting.id):
+                ready[event_id] = observation
+        elif social and ordinary == 0 and max_queue > 0:
             # Within this room's poll, prefer the newest explicit keyword over a random opening.
             # Unselected voluntary rows can advance their cursors without holding up direct requests.
             event_id, observation = max(
@@ -550,7 +610,8 @@ class WeChatState:
                 INSERT INTO wechat_occurrences(id, binding, sequence, observation, status)
                 VALUES (?, ?, ?, ?, 'pending')
             """, (event_id, binding, sequence, _encode_observation(incoming)))
-            if "rich" not in incoming and not incoming.get("forwardCommand"):
+            # A line she only thinks about is kept with her answer, or not at all.
+            if "rich" not in incoming and not incoming.get("forwardCommand") and not is_room_turn(incoming):
                 self._transcript_event(event_id, binding, "user", incoming["text"], incoming.get("sender"),
                                        incoming["database"]["created_at"])
         return blocked
@@ -564,6 +625,7 @@ class WeChatState:
             RETURNING id
         """, (binding,)).fetchall()
         self.db.executemany("DELETE FROM wechat_group_social_slots WHERE id=?", cancelled)
+        self.db.executemany("DELETE FROM wechat_room_turns WHERE id=?", cancelled)
         return len(cancelled)
 
     def _reserve_group_social_slot(self, event_id, source):
@@ -921,6 +983,7 @@ class WeChatState:
             self.db.execute("UPDATE wechat_moment_previews SET interrupted=1 WHERE binding=?", (row[0],))
             if row[1] == 'text':
                 self.db.execute("UPDATE wechat_group_social_slots SET at = ? WHERE id = ?", (time.time(), event_id))
+                self.db.execute("UPDATE wechat_room_turns SET at = ?, spoken = 1 WHERE id = ?", (time.time(), event_id))
             return True
 
     def _friend_rate_allowed(self, friend, now):
@@ -1040,7 +1103,7 @@ class WeChatState:
             if ("rich" in decoded and not legacy_chat_quote) or decoded.get("forwardCommand") or (decoded.get("presentation") or {}).get("ephemeralReply") is True:
                 self.db.execute("UPDATE wechat_occurrences SET observation = NULL, reply = NULL WHERE id = ?", (event_id,))
                 return True
-            if legacy_chat_quote:
+            if legacy_chat_quote or is_room_turn(decoded):
                 self._transcript_event(event_id, binding, "user", decoded["text"], decoded.get("sender"),
                                        decoded["database"]["created_at"])
             sent_at = time.time()

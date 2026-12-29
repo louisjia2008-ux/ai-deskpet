@@ -4,6 +4,7 @@ import type { ResolvedLocale } from '../../shared';
 import { wechatGroupPolicySchema } from '../../shared/wechat-channel';
 import { WECHAT_FRIEND_REPLY_RATE, WECHAT_REPLY_FRIEND_LIMIT, WECHAT_REPLY_GROUP_LIMIT } from '../../shared/wechat-channel';
 import type { WeChatChannelAPI, WeChatChannelState, WeChatReplyFriend, WeChatReplyGroupCandidate } from '../../shared/wechat-channel';
+import { ROOM_TALK_LEVELS, ROOM_TALK_LIMITS, type RoomTalkLevel } from '../../shared/wechat-room';
 import { WeChatCloudSettingsPanel } from './WeChatCloudSettings';
 import { WeChatInboxExportSettings } from './WeChatInboxPanel';
 import { WeChatGroupDigestSettings } from './WeChatGroupDigests';
@@ -14,7 +15,7 @@ import { MomentAutomation, WeChatMomentInteractions } from './WeChatMomentIntera
 import './wechat-settings.css';
 
 type Policy = WeChatChannelState['groupPolicy'];
-type PolicyDraft = { mode: Policy['mode']; sender: string; keywords: string; randomPercent: string };
+type PolicyDraft = { mode: Policy['mode']; sender: string; keywords: string; randomPercent: string; level: RoomTalkLevel };
 type Group = WeChatChannelState['groups'][number];
 type Reply = WeChatChannelState['reply'];
 
@@ -123,10 +124,16 @@ const en = {
   cancel: 'Cancel',
   groupRemoved: 'WeChat group removed.',
   mode: 'When to reply in the group',
-  modes: { mentions: 'Only when @-mentioned', sender: 'Messages from a specific member', social: '@-mentions, keywords or a random chance', all: 'All new messages', off: 'Group replies off' },
+  modes: { mentions: 'Only when @-mentioned', sender: 'Messages from a specific member', room: 'Joins in like a member of the group', social: '@-mentions, keywords or a random chance', all: 'All new messages', off: 'Group replies off' },
   keywords: 'Keywords (one per line)', keywordHelp: 'Match any part of a message, ignoring case. Enter up to 12 keywords of up to 32 characters each.',
   randomPercent: 'Random reply chance (%)', randomHelp: 'Set to 0 for keywords only, or leave keywords empty for random replies only.',
   socialHelp: 'DeskPet still answers @-mentions. For other new text messages in this group, it can join in once every 30 minutes, up to three times in 24 hours.',
+  roomHelp: 'She reads along and joins in when she has something to add, such as a joke or an answer nobody else has. Most of the time she stays quiet. @-mentions still get an answer.',
+  roomLevel: 'How much she says', roomLevels: { quiet: 'Little', normal: 'Some', lively: 'A lot' },
+  roomLimit: (minutes: number, day: number) => `At most one line every ${minutes} minutes on her own, and ${day} a day. She may go on for a few lines when someone answers her. Between midnight and 8 she only speaks when someone says her name.`,
+  roomPrivacy: 'Only her own model on this Mac reads along, and it cannot use tools, your memories or other chats here. The last 40 lines are kept for three hours without names. Nothing goes to a cloud service.',
+  roomEngine: 'She needs her own model on this Mac for this. Choose it in Settings → Model services; until then she only answers @-mentions.',
+  roomStranger: 'People in the group may not know she is an AI. Tell them, or give her an account name that says so. If someone asks, she says it.',
   socialInvalid: 'Check the keyword limits and enter a whole percentage from 0 to 100. A 0% chance needs at least one keyword.',
   socialUpgrade: 'Start or update the WeChat listener to use keyword and random replies.',
   sender: 'Exact nickname shown in this group',
@@ -271,10 +278,16 @@ const zh: typeof en = {
   cancel: '取消',
   groupRemoved: '已移除微信群聊。',
   mode: '什么时候在群里回复',
-  modes: { mentions: '仅在被 @ 时回复', sender: '回复指定成员的消息', social: '被 @、命中关键词或随机参与', all: '回复所有新消息', off: '关闭群聊回复' },
+  modes: { mentions: '仅在被 @ 时回复', sender: '回复指定成员的消息', room: '像群友一样聊，不用 @ 她', social: '被 @、命中关键词或随机参与', all: '回复所有新消息', off: '关闭群聊回复' },
   keywords: '关键词（每行一个）', keywordHelp: '消息中包含任意一个词即可触发，英文忽略大小写。最多 12 个词，每个最多 32 个字符。',
   randomPercent: '随机参与概率（%）', randomHelp: '只按关键词参与时设为 0。只随机参与时留空关键词。',
   socialHelp: '被 @ 时照常回复。对于这个群的其他新文字消息，桌宠每 30 分钟最多参与一次，24 小时内最多三次。',
+  roomHelp: '她会一直看着群里的聊天，有梗能接、有人问了没人答的问题时，自己插一句；多数时候安静看着。被 @ 时照常回复。',
+  roomLevel: '话多还是话少', roomLevels: { quiet: '话少', normal: '正常', lively: '活跃' },
+  roomLimit: (minutes: number, day: number) => `主动开口最多每 ${minutes} 分钟一句，一天 ${day} 句；有人接她的话时，可以多聊几句。凌晨 0 点到 8 点，只有提到她的名字才说话。`,
+  roomPrivacy: '只有她自己的本机模型在看，不会发给云端。这时她用不了任何工具，也看不到你的记忆和别的聊天。群里最近 40 句会不带名字地存 3 小时，然后删掉。',
+  roomEngine: '这需要她自己的本机模型。请先到“设置 → 模型服务”选好，在那之前她只回 @ 她的消息。',
+  roomStranger: '群友可能不知道她是 AI，建议跟大家说一声，或者在微信昵称里写明。有人问起时，她会照实说。',
   socialInvalid: '请检查关键词数量和长度，概率须为 0 到 100 的整数。概率为 0 时至少填写一个关键词。',
   socialUpgrade: '请启动或更新微信监听服务，以使用关键词和随机发言。',
   sender: '成员在这个群里显示的准确昵称',
@@ -314,7 +327,7 @@ const zh: typeof en = {
   memoryHelp: 'DeskPet 运行时，微信回复可使用你已设置的人格。在「记忆」中，可以逐条选择主号私聊可使用的记忆。',
 };
 
-const modes: readonly Policy['mode'][] = ['mentions', 'sender', 'social', 'all', 'off'];
+const modes: readonly Policy['mode'][] = ['mentions', 'room', 'sender', 'social', 'all', 'off'];
 const senderMaxInputLength = 160;
 const statusIntervalMs = 3000;
 const actionErrors = {
@@ -355,24 +368,26 @@ const statusLabel = (status: string | null, copy: typeof en): string | null => {
   }
 };
 
-function GroupPolicyForm({ copy, group, disabled, busy, save, remove, canRemove, socialSupported }: {
+function GroupPolicyForm({ copy, group, disabled, busy, save, remove, canRemove, socialSupported, roomSupported, ownModel }: {
   copy: typeof en; group: Group; disabled: boolean; busy: Action | null;
-  save(policy: Policy): Promise<boolean>; remove(): Promise<boolean>; canRemove: boolean; socialSupported: boolean;
+  save(policy: Policy): Promise<boolean>; remove(): Promise<boolean>; canRemove: boolean; socialSupported: boolean; roomSupported: boolean; ownModel: boolean;
 }): JSX.Element {
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const policy = draft ?? {
+  const policy: PolicyDraft = draft ?? {
     mode: group.policy.mode, sender: group.policy.sender ?? '',
     keywords: group.policy.mode === 'social' ? group.policy.keywords.join('\n') : '',
     randomPercent: group.policy.mode === 'social' ? String(group.policy.randomPercent) : '5',
+    level: group.policy.mode === 'room' ? group.policy.level : 'normal',
   };
   const { mode } = policy;
-  const candidate = wechatGroupPolicySchema.safeParse(mode === 'social' ? {
+  const candidate = wechatGroupPolicySchema.safeParse(mode === 'room' ? { mode, sender: null, level: policy.level } : mode === 'social' ? {
     mode, sender: null, keywords: policy.keywords.split('\n').map(line => line.trim()).filter(Boolean),
     randomPercent: policy.randomPercent === '' ? null : Number(policy.randomPercent),
   } : { mode, sender: mode === 'sender' ? policy.sender.trim() : null });
-  const canSave = !disabled && (mode !== 'social' || socialSupported) && candidate.success && (
+  const canSave = !disabled && (mode !== 'social' || socialSupported) && (mode !== 'room' || roomSupported) && candidate.success && (
     group.policy.mode !== mode || group.policy.sender !== candidate.data.sender
+    || (group.policy.mode === 'room' && candidate.data.mode === 'room' && group.policy.level !== candidate.data.level)
     || (group.policy.mode === 'social' && candidate.data.mode === 'social' && (
       group.policy.randomPercent !== candidate.data.randomPercent || group.policy.keywords.join('\n') !== candidate.data.keywords.join('\n')
     ))
@@ -391,13 +406,23 @@ function GroupPolicyForm({ copy, group, disabled, busy, save, remove, canRemove,
     <form className="stack-form" onSubmit={event => void submit(event)}>
       <label>{copy.mode}<select value={mode} disabled={disabled} onChange={event => {
         setDraft({ ...policy, mode: event.target.value as Policy['mode'] });
-      }}>{modes.map(value => <option key={value} value={value} disabled={value === 'social' && !socialSupported}>{copy.modes[value]}</option>)}</select></label>
+      }}>{modes.map(value => <option key={value} value={value} disabled={(value === 'social' && !socialSupported) || (value === 'room' && !roomSupported)}>{copy.modes[value]}</option>)}</select></label>
       {mode === 'sender' && <label>{copy.sender}
         <input value={policy.sender} maxLength={senderMaxInputLength} disabled={disabled} onChange={event => {
           setDraft({ ...policy, sender: event.target.value });
         }} aria-describedby={`wechat-sender-help-${group.id}`} />
         <small id={`wechat-sender-help-${group.id}`}>{copy.senderHelp}</small>
       </label>}
+      {mode === 'room' && <>
+        <p>{copy.roomHelp}</p>
+        {!ownModel && <p role="status" className="notice">{copy.roomEngine}</p>}
+        <fieldset className="wechat-room-level"><legend>{copy.roomLevel}</legend>{ROOM_TALK_LEVELS.map(level => <label key={level}>
+          <input type="radio" name={`wechat-room-${group.id}`} checked={policy.level === level} disabled={disabled} onChange={() => setDraft({ ...policy, level })} />{copy.roomLevels[level]}
+        </label>)}</fieldset>
+        <small className="muted">{copy.roomLimit(ROOM_TALK_LIMITS[policy.level].gapMinutes, ROOM_TALK_LIMITS[policy.level].perDay)}</small>
+        <small className="muted">{copy.roomPrivacy}</small>
+        <small className="muted">{copy.roomStranger}</small>
+      </>}
       {mode === 'social' && <>
         <p>{copy.socialHelp}</p>
         <label>{copy.keywords}
@@ -548,6 +573,7 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
   const [friends, setFriends] = useState<WeChatReplyFriend[] | null>(null);
   const [friendLoadFailed, setFriendLoadFailed] = useState(false);
   const [friendReload, setFriendReload] = useState(0);
+  const [ownModel, setOwnModel] = useState(true);
   const request = useRef(0);
   const friendMutation = useRef(0);
   const updating = useRef(false);
@@ -588,6 +614,12 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
       invalidateRequests();
     };
   }, [api, invalidateRequests, refresh]);
+
+  useEffect(() => {
+    let live = true;
+    void window.deskpet?.character?.getLocalEngine?.().then(value => { if (live) setOwnModel(value.state !== 'missing'); }, () => undefined);
+    return () => { live = false; };
+  }, []);
 
   const loadFriends = state?.friendReplySupported === true && section === 'reply';
   useEffect(() => {
@@ -677,7 +709,7 @@ export function WeChatSettings({ api, locale }: { api?: WeChatChannelAPI | undef
         {upgradeRequired && <p className="error-banner" role="alert">{copy.upgradeRequired}</p>}
         {!upgradeRequired && groups.length > 0 && !state.socialPolicySupported && <p className="muted">{copy.socialUpgrade}</p>}
         {groups.map(group => <GroupPolicyForm key={group.id} group={group} copy={copy} disabled={busy !== null || upgradeRequired} busy={busy}
-          socialSupported={state.socialPolicySupported === true}
+          socialSupported={state.socialPolicySupported === true} roomSupported={state.roomPolicySupported === true} ownModel={ownModel}
           canRemove={busy === null && state.groupBindingSupported && !upgradeRequired}
           save={policy => update('save', async () => ({ state: await api.configureGroup({ groupId: group.id, policy }), notice: 'saved' }))}
           remove={() => update('remove', async () => ({ state: await api.removeGroup(group.id), notice: 'groupRemoved' }))} />)}

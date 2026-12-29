@@ -45,12 +45,13 @@ from wechat_messages import COLORS, MessageSnapshot, VisibleMessage, bubble_boxe
 from wechat_moments import prune_failure_screenshots
 from wechat_replies import (
     ARTICLE_ACTIONS, ARTICLE_COLLECTION_COMMAND, INBOX_ACTIONS, INBOX_ARGUMENT_COMMAND, announce_reply, article_question,
-    CLOUD_REQUEST_LIMIT, DeskPet, ReplyRejected, ReplyYielded, article_reply_plan, clean_prepared_reply, cloud_reply_plan, cloud_request_from_bytes, local_reply_context, log,
+    CLOUD_REQUEST_LIMIT, DeskPet, ReplyRejected, ReplyYielded, article_reply_plan, clean_prepared_reply, cloud_reply_plan, room_reply_plan, cloud_request_from_bytes, local_reply_context, log,
     ephemeral_owner_reply, knowledge_reply_current, owner_command_candidate, owner_command_plan, read_tool_candidate, read_tool_plan, reply_bubbles, report_local_reply, rich_reply_plan, select_reply_sticker, sticker_mode,
     sticker_command, thread_snapshot,
 )
 from wechat_reply_settings import DEFAULT_REPLY, list_models, read_cloud_route, read_reply_settings, write_reply_settings
 from wechat_rich_message import chat_quote_excerpt, valid_rich
+from wechat_room import ROOM_CALLED_PAUSE, ROOM_PAUSE, is_room_turn, room_context
 from wechat_service import (
     GROUP_POLICY_VERSION, is_paused, launchd_plist, pause_for_target_binding, prepare_runtime, read_status,
     reply_target_binding_supported, restart_listener, service_lock, set_paused, write_status,
@@ -945,7 +946,7 @@ def event_group_policy(runtime, settings, observation):
     except (OSError, ValueError):
         return "group_policy_invalid", None
     if (policy.mode == "off" or group_revision(observation) != policy.revision
-            or (policy.mode == "social" and "database" not in observation)
+            or (policy.mode in ("social", "room") and "database" not in observation)
             or ("database" not in observation and not group_sender_matches(policy, observation.get("sender")))):
         return "policy_changed", None
     return "ready", policy
@@ -967,6 +968,9 @@ def reply_route_matches(runtime, target, settings, presentation, *, binding=None
         runtime, binding, presentation["knowledgeReplyToken"]
     )):
         return False
+    if presentation.get("roomTalk") is True:
+        # Written by the model on this Mac whatever the group's own route is; the group policy is checked with the send.
+        return target == "group"
     if presentation.get("queueControl") is True or presentation.get("ownerInputNotice") is True:
         return (target == "private" and binding is not None
                 and private_binding_key(settings, owner_record(settings, runtime)) == binding)
@@ -1568,7 +1572,9 @@ def database_intake(state, settings, runtime, groups, bindings, reader=None):
             statuses[entry] = "group_policy_invalid"
             continue
         sender = pin.sender_id if policy.mode == "sender" and pin.sender_revision == policy.revision else None
-        scopes.append(DbScope(binding, "group", pin.conversation_id, policy, sender))
+        # In a group where she may join in, her own name is what counts as calling her.
+        scopes.append(DbScope(binding, "group", pin.conversation_id, policy, sender,
+                              settings["account_name"] if policy.mode == "room" else None))
         if policy.mode == "sender" and sender is None:
             unresolved.append(scopes[-1])
     if unresolved and reader is not None:
@@ -2020,7 +2026,7 @@ def authorize_cloud_request(state, settings, runtime, request):
             or article != event.observation.get("article")
             or rich != (event.observation.get("rich") if quote is None else None)
             or request.get("quote") != expected_quote
-            or (article is None and rich is None and not (command or read_tool or sticker)
+            or (article is None and rich is None and not (command or read_tool or sticker) and "room" not in request
                 and state.history(binding, for_cloud=not local, owner=target == "private") != request["history"])):
         return None
     if "database" in event.observation and not database_event_allowed(state, settings, runtime, event):
@@ -2032,6 +2038,11 @@ def authorize_cloud_request(state, settings, runtime, request):
     if target == "group" and event_group_policy(
         runtime, settings_for_group(settings, groups[group_id]), event.observation,
     )[0] != "ready":
+        return None
+    if "room" in request:
+        return "room-talk" if (is_room_turn(event.observation) and "database" in event.observation
+                               and not any((local, command, read_tool, sticker, article, rich, quote, request["history"]))) else None
+    if is_room_turn(event.observation):
         return None
     if rich is not None:
         source = event.observation.get("database")
@@ -2294,8 +2305,10 @@ def run(state, settings, path, runtime, *, state_path=None):
                             if not state.prepare(event.id, notice, presentation={"ownerInputNotice": True, "ephemeralReply": True}):
                                 raise StateConflict("The owner input changed while preparing its notice.")
                             event = state.pending(binding)[0]
+                        joins_in = False
                         if target == "group":
-                            outcome, _ = event_group_policy(runtime, active_settings, event.observation)
+                            outcome, policy = event_group_policy(runtime, active_settings, event.observation)
+                            joins_in = policy is not None and policy.mode == "room"
                             if outcome != "ready":
                                 statuses[entry] = outcome
                                 if outcome in ("group_removed", "policy_changed"):
@@ -2310,6 +2323,29 @@ def run(state, settings, path, runtime, *, state_path=None):
                         if draft is not None and not draft.settled():
                             head = None  # Still being written: neither done nor failed.
                             continue
+                        if event.status == "pending" and is_room_turn(event.observation):
+                            called, level = event.observation["group_social_trigger"].split(":")
+                            pause = ROOM_CALLED_PAUSE if called == "called" else ROOM_PAUSE
+                            if time.time() - event.observation["database"]["created_at"] < pause:
+                                head = None  # Someone may still be writing.
+                                continue
+                            draft = draft or drafts.start(binding, event.id, lambda stop, request={
+                                "target": target, "groupId": reply_group_id(target, active_settings), "binding": binding,
+                                "eventId": event.id, "text": asked, "history": [], "split": False, "stickers": False,
+                                "room": room_context(level, settings["account_name"], state.room_lines(binding)),
+                            }: room_reply_plan(runtime, request, stop=stop))
+                            head = None  # Nobody asked: whatever goes wrong here is not worth a second try.
+                            if draft is None or not draft.settled():
+                                continue
+                            drafts.take(binding)
+                            try:
+                                reply = draft.future.result()
+                            except (ui.TestError, OSError, ValueError):
+                                reply = None
+                            if reply is None or not state.prepare(event.id, reply, presentation={"roomTalk": True}):
+                                state.skip(event.id)
+                                continue
+                            event, head = state.pending(binding)[0], event.id
                         if event.status == "pending" and rich is not None:
                             request = {"target": target, "groupId": reply_group_id(target, active_settings), "binding": binding,
                                        "eventId": event.id, "text": asked, "history": [], "split": False, "stickers": False,
@@ -2402,6 +2438,9 @@ def run(state, settings, path, runtime, *, state_path=None):
                                 if draft is None:
                                     daily_digests = state.daily_digest_context(binding) if plan is None and target == 'private' else None
                                 reference_context = {"quote": quote} if quote is not None else {}
+                                if joins_in and (lines := state.room_lines(binding)):
+                                    # Called by name in a group she follows: she knows what was just being talked about.
+                                    reference_context["around"] = room_context(policy.level, settings["account_name"], lines)["lines"]
                                 if daily_digests is not None:
                                     reference_context['dailyDigests'] = daily_digests
                                 if asking and plan is None and fingerprint is None:
@@ -2596,6 +2635,10 @@ def public_group(group, runtime, statuses=None, *, needs_worker_upgrade=False):
             "pending": status.get("pending", 0), "uncertain": status.get("uncertain", 0)}
 
 
+def group_room_supported(status):
+    return not status["stale"] and status.get("group_room") is True
+
+
 def group_social_supported(status):
     return not status["stale"] and status.get("group_social") is True
 
@@ -2632,6 +2675,7 @@ def channel_status(settings, runtime):
             "groupName": groups[LEGACY_GROUP].title if LEGACY_GROUP in groups else title if not configured else None,
             "groupBindingSupported": configured and not needs_worker_upgrade,
             "socialPolicySupported": configured and group_social_supported(status),
+            "roomPolicySupported": configured and group_room_supported(status),
             "replyTargetBindingSupported": configured and reply_target_binding_supported(status),
             'friendReplySupported': configured and reply_target_binding_supported(status, minimum_version=2),
             'friendStatuses': status.get('friends', []),
@@ -2670,6 +2714,8 @@ def control_group_policy(runtime, change, group_id=LEGACY_GROUP):
             if (group_id == LEGACY_GROUP and legacy_removed) or (group_id != LEGACY_GROUP and group_id not in groups):
                 control_error("group_not_found")
             if value["mode"] == "social" and not group_social_supported(read_status(runtime, stale_after=200)):
+                control_error("group_social_worker_upgrade_required")
+            if value["mode"] == "room" and not group_room_supported(read_status(runtime, stale_after=200)):
                 control_error("group_social_worker_upgrade_required")
             policy = write_group_policy(runtime, value) if group_id == LEGACY_GROUP else write_group_policy(runtime, value, group_id)
     except BlockingIOError:

@@ -15,7 +15,7 @@ function setup({ full = false, friendSupport = false, socialSupport = true, conf
   let state: WeChatChannelState = {
     configured, groupName: initial.title, state: 'running', stale: false, paused: false,
     privateStatus: 'ready', groupStatus: 'ready', pending: 0, uncertain: 0, groupPolicy: initial.policy,
-    groupBindingSupported: true, replyTargetBindingSupported: true, friendReplySupported: friendSupport, socialPolicySupported: socialSupport,
+    groupBindingSupported: true, replyTargetBindingSupported: true, friendReplySupported: friendSupport, socialPolicySupported: socialSupport, roomPolicySupported: socialSupport,
     groups: full ? [initial, ...Array.from({ length: 11 }, (_, index) => group(String(index).padStart(32, '0'), `合成已绑群${index}`))] : [initial],
     reply: { model: 'fixture:small', split: false, stickers: false },
   };
@@ -285,4 +285,22 @@ it('keeps replies, daily summaries and the inbox on separate tabs', async () => 
   } finally {
     Reflect.deleteProperty(window, 'deskpet');
   }
+});
+
+it('lets a group be followed like a member, with one choice for how much she says', async () => {
+  const { api } = setup();
+  const mode = await screen.findByRole('combobox', { name: '什么时候在群里回复' });
+  fireEvent.change(mode, { target: { value: 'room' } });
+  expect(screen.getByRole('radio', { name: '正常' })).toBeChecked();
+  expect(screen.getByText(/最多每 12 分钟一句，一天 20 句/u)).toBeTruthy();
+  fireEvent.click(screen.getByRole('radio', { name: '话少' }));
+  expect(screen.getByText(/最多每 45 分钟一句，一天 6 句/u)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '保存群聊回复方式' }));
+  await waitFor(() => expect(api.configureGroup).toHaveBeenCalledWith({ groupId: 'a'.repeat(32), policy: { mode: 'room', sender: null, level: 'quiet' } }));
+});
+
+it('does not offer following a group to an older listener', async () => {
+  setup({ socialSupport: false });
+  await screen.findByRole('combobox', { name: '什么时候在群里回复' });
+  expect(screen.getByRole('option', { name: '像群友一样聊，不用 @ 她' })).toBeDisabled();
 });

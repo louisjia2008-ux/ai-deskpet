@@ -10,10 +10,11 @@ import time
 import unicodedata
 import uuid
 
+from wechat_room import ROOM_LEVELS
 from wechat_service import _open_private, _replace_private, prepare_runtime
 
 
-MODES = ("mentions", "sender", "all", "off", "social")
+MODES = ("mentions", "sender", "all", "off", "social", "room")
 POLICY_FILE = "group-policy.json"
 MAX_POLICY_BYTES = 2048
 SOCIAL_MESSAGE_MAX_AGE = 5 * 60
@@ -31,8 +32,11 @@ class GroupPolicy:
     revision: str
     keywords: tuple[str, ...] = ()
     random_percent: int = 0
+    level: str | None = None
 
     def public(self):
+        if self.mode == "room":
+            return {"mode": self.mode, "sender": None, "level": self.level}
         if self.mode == "social":
             return {"mode": self.mode, "sender": None, "keywords": list(self.keywords), "randomPercent": self.random_percent}
         return {"mode": self.mode, "sender": self.sender}
@@ -71,7 +75,7 @@ def group_policy_lock(runtime, *, wait=0.0):
 def parse_policy(value, revision="default"):
     if not isinstance(value, dict) or value.get("mode") not in MODES:
         raise ValueError("Invalid group policy.")
-    fields = {"mode", "sender", "keywords", "randomPercent"} if value["mode"] == "social" else {"mode", "sender"}
+    fields = {"mode", "sender", *{"social": ("keywords", "randomPercent"), "room": ("level",)}.get(value["mode"], ())}
     if set(value) != fields:
         raise ValueError("Invalid group policy fields.")
     mode, sender = value["mode"], value["sender"]
@@ -82,6 +86,10 @@ def parse_policy(value, revision="default"):
         sender = unicodedata.normalize("NFC", sender)
     elif sender is not None:
         raise ValueError("A sender is only valid for sender mode.")
+    if mode == "room":
+        if value["level"] not in ROOM_LEVELS:
+            raise ValueError("Invalid group talk level.")
+        return GroupPolicy(mode, sender, revision, level=value["level"])
     if mode == "social":
         keywords, percent = value["keywords"], value["randomPercent"]
         if (not isinstance(keywords, list) or len(keywords) > 12

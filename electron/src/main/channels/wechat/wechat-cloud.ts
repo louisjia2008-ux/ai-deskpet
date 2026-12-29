@@ -21,6 +21,7 @@ import { WECHAT_DAILY_DIGEST_GUIDANCE, WECHAT_QUOTE_GUIDANCE, wechatDailyDigests
 import { wechatArticleCardSchema } from './wechat-article-state';
 import type { WeChatArticleGuard } from './wechat-articles';
 import { wechatRichSchema } from '../../../shared/wechat-rich';
+import { ROOM_LINES, roomLineSchema, roomTalkSchema, type RoomTalk } from '../../../shared/wechat-room';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -68,6 +69,10 @@ const requestSchema = z.strictObject({
   readTool: z.literal(true).optional(),
   article: wechatArticleCardSchema.optional(),
   rich: wechatRichSchema.optional(),
+  /** Nobody called her: may she join in? */
+  room: roomTalkSchema.optional(),
+  /** She was called in a group she follows: what was just being talked about. */
+  around: z.array(roomLineSchema).min(1).max(ROOM_LINES).optional(),
   dailyDigests: wechatDailyDigestsSchema.optional(),
   quote: z.string().startsWith('引用：').min(4).max(203)
     .refine(value => value.slice(3).trim() === value.slice(3) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value)).optional(),
@@ -92,7 +97,7 @@ const requestSchema = z.strictObject({
   .refine(value => value.target !== 'friend' || (!value.ownerCommand && !value.readTool && !value.article && !value.rich
     && !value.stickerSelection && !value.dailyDigests && !value.split && !value.stickers))
   .refine(value => (value.speaker === undefined) === (value.ownerName === undefined) && (value.speaker === undefined || value.target === 'group'))
-  .refine(value => [value.contextOnly, value.ownerCommand, value.readTool, value.stickerSelection, value.article, value.rich].filter(Boolean).length <= 1
+  .refine(value => [value.contextOnly, value.ownerCommand, value.readTool, value.stickerSelection, value.article, value.rich, value.room].filter(Boolean).length <= 1
     && (value.stickerSelection ? value.sticker === true && value.stickers && value.reply !== undefined
       : value.reply === undefined && value.sticker === undefined))
   .refine(value => !value.localResult || (value.contextOnly && value.localModel !== undefined))
@@ -100,6 +105,9 @@ const requestSchema = z.strictObject({
   .refine(value => !value.dailyDigests || (value.target === 'private'
     && !(value.contextOnly || value.ownerCommand || value.readTool || value.stickerSelection || value.article || value.rich)))
   .refine(value => !value.rich || (value.history.length === 0 && !value.localModel && !value.stickers && !value.split))
+  .refine(value => !value.room || (value.target === 'group' && value.history.length === 0 && !value.localModel && !value.stickers && !value.split && !value.quote))
+  .refine(value => !value.around || (value.target === 'group'
+    && !(value.contextOnly || value.ownerCommand || value.readTool || value.stickerSelection || value.article || value.rich || value.room)))
   .refine(value => !value.rich?.forwardKey || value.target === 'private')
   .refine(value => !value.article || (value.target === 'private' && value.history.length === 0
     && value.localModel === undefined && value.text === value.article.url));
@@ -158,6 +166,8 @@ interface Controls {
   ownerCommand?(input: Request, guard: WeChatArticleGuard): Promise<string | null>;
   article?(input: Request & { article: NonNullable<Request['article']> }, guard: WeChatArticleGuard): Promise<string>;
   rich?(input: OwnerOrGroupRequest & { rich: NonNullable<Request['rich']> }, guard: WeChatArticleGuard): Promise<string>;
+  /** One line she wants to add to a group nobody called her in, or null. */
+  room?(input: Request & { groupId: string; room: RoomTalk }, rule: WeChatGroupRule, guard: WeChatArticleGuard): Promise<string | null>;
   readTool?(input: Request, guard: { signal: AbortSignal; assertCurrent: () => Promise<void> }): Promise<string>;
   selectSticker?(input: OwnerOrGroupRequest & { reply: string }, guard: { signal: AbortSignal; assertCurrent: () => Promise<void> }): Promise<string | null>;
   /** Owner private chat through DeskPet's chat loop with the pinned route. */
@@ -618,6 +628,14 @@ export class WeChatCloud {
         if (!this.controls.rich || input.target === 'friend') throw Error('wechat.unavailable');
         await guard.assertCurrent();
         const reply = await this.controls.rich({ ...input, target: input.target, rich: input.rich }, guard);
+        await guard.assertCurrent();
+        return { reply };
+      }
+      if (input.room) {
+        const guard = { signal, assertCurrent: () => assertMode('room-talk') };
+        if (!this.controls.room || input.groupId === null) throw Error('wechat.unavailable');
+        await guard.assertCurrent();
+        const reply = await this.controls.room({ ...input, groupId: input.groupId, room: input.room }, await this.groupRule(input.groupId), guard);
         await guard.assertCurrent();
         return { reply };
       }

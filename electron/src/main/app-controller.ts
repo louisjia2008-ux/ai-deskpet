@@ -140,7 +140,10 @@ import { WeChatCloud, wechatModelBindingId } from './channels/wechat/wechat-clou
 import type { WeChatAssistantReply, WeChatCloudRequest, WeChatReplyCompletion } from './channels/wechat/wechat-cloud';
 import { segmentedOwnerReply, ownerTurnGuidance, ownerBubbleGuidance } from '../../wechat-runtime/reply_policy.cjs';
 import { WECHAT_GROUP_REPLY_LIMIT, wechatAssistantDeliveryId, wechatAssistantPlan, wechatAssistantText, wechatScheduledReplyText } from './channels/wechat/wechat-assistant';
-import { groupRulesPrompt } from './channels/wechat/wechat-group-rules';
+import { aroundPrompt, groupRulesPrompt } from './channels/wechat/wechat-group-rules';
+import { joinRoom } from './channels/wechat/wechat-room-talk';
+import type { RoomTalk } from '../shared/wechat-room';
+import { companionName } from '../../wechat-runtime/reply_policy.cjs';
 import { withWeChatQuote, publicPersona, type WeChatDailyDigests } from './channels/wechat/wechat-context';
 import { earliestWeChatDigestExpiry } from './domain/context-provenance';
 import { momentText, WECHAT_MOMENT_TEXT_LIMIT, WeChatMoments } from './channels/wechat/wechat-moments';
@@ -309,6 +312,8 @@ const RESEARCH_CAPABILITIES = new Set(['web.search','web.read','workspace.read',
 const RESEARCH_TOOL_IDS = new Set(['web.search','web.read','math.calculate','time.current','task.update','workspace.write','research.read']);
 const STEP_LIMIT_PROMPT = 'The host has stopped tool use at a task limit (step budget, repeated failures, or web allowance) and no tools are available. Do not plan further actions. In the user\'s language, report what was completed with any file paths and source URLs, what was not completed, and the next step. Never present unfinished work as done.';
 
+/** Waking her model, deciding and checking. After that the moment to join in has passed. */
+const ROOM_TALK_MS = 120_000;
 const WECHAT_STICKER_DAILY_LIMIT = 10;
 /** A Mac with this much memory can keep a chat model loaded between WeChat messages. */
 const KEEP_LOCAL_MODEL_BYTES = 48 * 1024 ** 3;
@@ -2073,6 +2078,7 @@ export class AppController {
       }),
       assistant: (input, route, settings, guard) => this.#runWeChatAssistant(input, route, settings, guard, wechatStickers, null,
         draftId => wechat.momentAnswerContext(draftId, input)),
+      room: (input, rule, guard) => this.#joinWeChatRoom(input.room, rule, guard),
       groupAssistant: async (input, route, rule, guard): Promise<WeChatAssistantReply> => this.#runWeChatAssistant(input, route,
         { enabled: true, memories: 'selected', moments: false }, guard, wechatStickers, { id: input.groupId!, rule }),
     });
@@ -3888,7 +3894,8 @@ export class AppController {
         // A save to the vault needs notes.save, which only this conversation has. Never hand it to the background.
         && !explicitNoteSaveRequest(input.text) ? { delegation: { source: { binding: input.binding, eventId: input.eventId, text: input.text } } } : {}), ...(receiptKey ? { receiptKey } : {}), ...(input.quote ? { quote: input.quote } : {}),
       ...(!group && input.dailyDigests ? { dailyDigests: input.dailyDigests } : {}),
-      ...(group ? { groupPrompt: groupRulesPrompt(group.rule, speaker) } : {}) });
+      // What others said in the group goes only to a model on this Mac.
+      ...(group ? { groupPrompt: [groupRulesPrompt(group.rule, speaker), ...(input.around && this.#onThisMac(route.providerId) ? [aroundPrompt(input.around)] : [])].join('\n') } : {}) });
     // In a group, the history must still show who spoke.
     const content = group ? `${speaker?.fromOwner ? `[主人 ${speaker.owner}]` : '[群成员]'} ${input.text}` : input.text;
     const cancel = () => { this.#chatInteractions.cancel(runId); this.#agent.cancel(runId); };
@@ -3950,6 +3957,27 @@ export class AppController {
       this.#wechatAssistantRuns.delete(runId);
       this.#wechatAssistantLive.delete(session.id);
     }
+  }
+
+  #onThisMac(providerId: string): boolean {
+    const provider = this.#providers.list().find(item => item.id === providerId);
+    return provider !== undefined && runsOnThisMac(provider);
+  }
+
+  /** A group nobody called her in. Only her own engine reads along; without it she keeps quiet. */
+  async #joinWeChatRoom(room: RoomTalk, rule: WeChatGroupRule, guard: { signal: AbortSignal; assertCurrent: () => Promise<void> }): Promise<string | null> {
+    const provider = this.#providers.list().find(item => isLocalEngine(item) && item.enabled);
+    if (!provider || this.#closing || this.#profileMaintenance) return null;
+    const persona = this.#persona.get(), signal = AbortSignal.any([guard.signal, AbortSignal.timeout(ROOM_TALK_MS)]);
+    const binding = await this.#providers.captureBinding(provider.id, provider.model, provider);
+    return joinRoom({ name: companionName(persona.name), persona: personaPrompt(publicPersona(persona)), rule, room }, async (messages, maxOutputTokens) => {
+      let text = '';
+      for await (const event of binding.adapter.streamChat({ model: binding.model, executionMode: 'background-text', guest: true, reasoningEffort: 'none', maxOutputTokens, messages },
+        signal, { validateBeforeSend: guard.assertCurrent })) {
+        if (event.type === 'text') text += event.text;
+      }
+      return text;
+    });
   }
 
   readonly #stickerDrawings = new Map<QqStickerScene, Promise<boolean>>();

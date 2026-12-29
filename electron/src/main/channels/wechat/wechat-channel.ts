@@ -95,7 +95,7 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialA
 
   async configureGroup({ groupId, policy }: WeChatGroupUpdate): Promise<WeChatChannelState> {
     const current = await this.requireCurrentWorker();
-    if (policy.mode === 'social' && !current.socialPolicySupported) throw new Error('wechat.groupSocialWorkerUpgradeRequired');
+    if ((policy.mode === 'social' && !current.socialPolicySupported) || (policy.mode === 'room' && !current.roomPolicySupported)) throw new Error('wechat.groupSocialWorkerUpgradeRequired');
     await this.run(['group-policy', '--group', groupId, '--set'], policy);
     return this.requireConfigured();
   }
@@ -187,7 +187,7 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialA
   }
 
   async authorizeCloud(input: object): Promise<string> {
-    const result = z.strictObject({ ok: z.literal(true), routeFingerprint: z.string().regex(/^(?:local|owner-command|read-tool|article|rich|sticker-selection|[a-f0-9]{64})$/u) })
+    const result = z.strictObject({ ok: z.literal(true), routeFingerprint: z.string().regex(/^(?:local|owner-command|read-tool|article|rich|room-talk|sticker-selection|[a-f0-9]{64})$/u) })
       .parse(await this.run(['cloud-authorize'], input));
     return result.routeFingerprint;
   }

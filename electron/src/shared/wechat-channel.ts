@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { WeChatSocialAPI } from './wechat-social';
 import { wechatSendReasonSchema } from './wechat-send-diagnostics';
+import { ROOM_TALK_LEVELS } from './wechat-room';
 
 export const wechatGroupPolicySchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('sender'), sender: z.string().trim().min(1).max(160)
@@ -12,6 +13,8 @@ export const wechatGroupPolicySchema = z.discriminatedUnion('mode', [
       [...value].length <= 32 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))).max(12),
     randomPercent: z.number().int().min(0).max(100),
   }).refine(value => value.keywords.length > 0 || value.randomPercent > 0),
+  /** Follows the group and joins in by itself. Written only by the model on this Mac. */
+  z.strictObject({ mode: z.literal('room'), sender: z.null(), level: z.enum(ROOM_TALK_LEVELS) }),
 ]);
 
 const statusCode = z.string().regex(/^[a-z0-9_.-]{1,64}$/u).nullable();
@@ -88,6 +91,7 @@ export const wechatChannelStateSchema = z.object({
   }).strict()).max(WECHAT_REPLY_GROUP_LIMIT),
   groupBindingSupported: z.boolean(),
   socialPolicySupported: z.boolean().optional(),
+  roomPolicySupported: z.boolean().optional(),
   replyTargetBindingSupported: z.boolean().optional(),
   friendReplySupported: z.boolean().optional(),
   friendStatuses: z.array(z.strictObject({

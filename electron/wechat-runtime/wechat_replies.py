@@ -24,6 +24,7 @@ from wechat_db_intake import OWNER_PLAIN_TEXT_LIMIT, valid_article
 from wechat_messages import MessageSnapshot, key, new_messages, select_quote
 from wechat_reply_settings import CLOUD_GROUP_ID, FRIEND_ID, SHA256
 from wechat_rich_message import forward_owner_command, valid_quote_excerpt, valid_rich
+from wechat_room import valid_room, valid_room_lines
 from wechat_service import prepare_runtime, refresh_heartbeat
 from wechat_state import HISTORY_TURNS, OWNER_HISTORY_CHARACTERS, OWNER_HISTORY_TURNS, OWNER_TURN_TEXT_LIMIT
 
@@ -136,12 +137,12 @@ def cloud_request_from_bytes(raw):
                     or request["speaker"] not in ("owner", "member") or not isinstance(request["ownerName"], str)
                     or not 1 <= len(request["ownerName"]) <= 80 or not request["ownerName"].isprintable()):
         raise ValueError("Invalid cloud reply speaker.")
-    fields = set(request) - speaker - {"quote", "dailyDigests", "friendId"} if isinstance(request, dict) else set()
+    fields = set(request) - speaker - {"quote", "dailyDigests", "friendId", "around"} if isinstance(request, dict) else set()
     local = required | {"contextOnly", "localModel"}
     local_result = local | {"localResult"}
     if (not isinstance(request, dict) or fields not in (
             required, local, local_result, required | {"ownerCommand"},
-            required | {"readTool"}, required | {"article"}, required | {"rich"},
+            required | {"readTool"}, required | {"article"}, required | {"rich"}, required | {"room"},
             required | {"stickerSelection", "reply", "sticker"})
             or ("quote" in request and (fields not in (required, local, local_result)
                 or not valid_quote_excerpt(request["quote"])))
@@ -157,6 +158,9 @@ def cloud_request_from_bytes(raw):
                 or not valid_reply(request["localResult"]["reply"])
                 or (request["localResult"]["mood"] is not None and
                     (not isinstance(request["localResult"]["mood"], str) or request["localResult"]["mood"] not in CHARACTER_MOODS))))
+            or ("room" in request and (request.get("target") != "group" or request["history"] != [] or request["split"] is not False
+                or request["stickers"] is not False or not valid_room(request["room"]) or request["room"]["lines"][-1]["who"] == "you"))
+            or ("around" in request and (request.get("target") != "group" or fields != required or not valid_room_lines(request["around"])))
             or ("ownerCommand" in request and request["ownerCommand"] is not True)
             or ("readTool" in request and request["readTool"] is not True)
             or ("article" in request and (request["target"] != "private" or request["history"] != []
@@ -454,6 +458,14 @@ def rich_reply_plan(runtime, request, *, stop=None):
         value["reply"] = clean_reply_text(value["reply"])
     if not isinstance(value, dict) or set(value) != {"reply"} or not valid_assistant_reply(value["reply"]):
         raise ValueError("WeChat rich message service returned an invalid result.")
+    return value["reply"]
+
+
+def room_reply_plan(runtime, request, *, stop=None):
+    """What she would say in a group nobody called her in, or None to stay quiet."""
+    value = _host_reply(runtime, request, timeout=GROUP_REPLY_TIMEOUT, response_limit=CLOUD_RESPONSE_LIMIT, **drafting(stop))
+    if not isinstance(value, dict) or set(value) != {"reply"} or not (value["reply"] is None or valid_assistant_reply(value["reply"])):
+        raise ValueError("WeChat group talk returned an unavailable or invalid result.")
     return value["reply"]
 
 

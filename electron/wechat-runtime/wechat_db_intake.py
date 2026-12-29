@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 from wechat_group_policy import GroupPolicy, MODES, SOCIAL_MESSAGE_MAX_AGE
+from wechat_room import room_text, room_trigger
 from wechat_rich_message import (
     FORWARD_TYPE, forward_card_key, forward_owner_command, parse_rich_message, quote_forward_reference,
     quote_save_command, rich_display_text, valid_quote_excerpt, valid_rich,
@@ -117,7 +118,7 @@ def _authorized_sender(scope, account_id, sender_id, mentioned):
         return False
     if scope.target in ("private", "friend"):
         return sender_id == scope.conversation_id
-    if scope.policy.mode in ("mentions", "social"):
+    if scope.policy.mode in ("mentions", "social", "room"):
         return mentioned
     if scope.policy.mode == "sender":
         return sender_id == scope.sender_id
@@ -214,7 +215,7 @@ _ACKNOWLEDGMENTS = frozenset(("好", "好的", "好哒", "好嘞", "收到", "�
                               "ok", "okay", "gotit", "thanks", "thankyou", "lol"))
 
 
-def _social_trigger(policy, source, text, event_id):
+def _social_trigger(policy, source, text, event_id, name=None):
     """Decide once per source row, even when backpressure replays a poll."""
     if (source["type"] != _TEXT_TYPE or source["mention_ids"] or text.lstrip().startswith(("/", "／", "@", "＠"))
             or not 0 <= time.time() - source["created_at"] <= SOCIAL_MESSAGE_MAX_AGE):
@@ -224,6 +225,8 @@ def _social_trigger(policy, source, text, event_id):
     caption = _SOCIAL_LINK.sub(" ", body)
     if _SOCIAL_ADDRESSEE.search(caption):
         return None
+    if policy.mode == "room":
+        return room_trigger(policy.level, name, text)
     if any(unicodedata.normalize("NFC", word).casefold() in body for word in policy.keywords):
         return "keyword"
     if not policy.random_percent:
@@ -454,11 +457,11 @@ class DbIntake:
             raise ValueError("A baseline cannot contain messages.")
         conversations = (request["friend_id"],) if friend_binding is not None else (request["owner_id"], *request["group_ids"])
         inventory = _parse_cursors(response["cursors"], conversations)
-        grouped, ignored_owner_at, skipped = self._rows(request, response, inventory, selected)
+        grouped, ignored_owner_at, skipped, rooms = self._rows(request, response, inventory, selected)
         batches = {binding: (current, scope.revision, inventory[scope.conversation_id], pin, grouped[binding])
                    for binding, (scope, pin, current) in selected.items()}
         full = self.state.commit_database_batch(batches, baseline=baseline, max_queue=_MAX_QUEUE,
-                                                ignored_owner_at=ignored_owner_at, skipped=skipped)
+                                                ignored_owner_at=ignored_owner_at, skipped=skipped, rooms=rooms)
         statuses.update({binding: "queue_full" for binding in full})
         return DbIntakeResult(statuses, response["has_more"] or bool(full), tuple(selected) if baseline else ())
 
@@ -469,8 +472,9 @@ class DbIntake:
         grouped = {binding: [] for binding in selected}
         ignored_owner_at = {}
         skipped = []
+        rooms = {}
         if previous is None:
-            return grouped, ignored_owner_at, skipped
+            return grouped, ignored_owner_at, skipped, rooms
         if previous.keys() != cursors.keys() or any(
             position["generation"] != cursors[key]["generation"] or position["local_id"] > cursors[key]["local_id"]
             for key, position in previous.items()
@@ -486,7 +490,11 @@ class DbIntake:
             seen.add(identity)
             observed[key] = max(observed[key], row["local_id"])
             scope = by_conversation[row["conversation_id"]]
-            candidate = self._observation(scope, row, inventory[scope.conversation_id][key]["generation"])
+            generation = inventory[scope.conversation_id][key]["generation"]
+            if (scope.policy is not None and scope.policy.mode == "room"
+                    and (line := self._room_line(scope, row, generation)) is not None):
+                rooms.setdefault(scope.binding, []).append(line)
+            candidate = self._observation(scope, row, generation)
             if candidate is not None:
                 grouped[scope.binding].append((_row_identity(scope.binding, candidate["database"]), candidate))
             elif scope.target == "private" and row["sender_id"] in ("", scope.conversation_id):
@@ -508,10 +516,23 @@ class DbIntake:
                 raise ValueError("Unverified database queue-control lookahead.")
             seen.add(identity)
             grouped[self.owner.binding].append((_row_identity(self.owner.binding, candidate["database"]), candidate))
-        return grouped, ignored_owner_at, skipped
+        return grouped, ignored_owner_at, skipped, rooms
+
+    def _room_line(self, scope, row, generation):
+        """What was said in a group where DeskPet may join in: who only as a role or a digest, never an account ID."""
+        kind = "text" if row["type"] == _TEXT_TYPE else skipped_kind(row["type"])
+        body = row["body"]
+        if row["type"] in _QUOTE_TYPES and (rich := parse_rich_message(row["type"], row["body"], owner_forward=False)):
+            kind, body = "text", rich.get("title", "")
+        text = room_text(body, kind) if _matches(_USER, row["sender_id"]) else None
+        if text is None:
+            return None
+        who = ("you" if row["sender_id"] == self.account_id else "owner" if row["sender_id"] == self.owner.conversation_id
+               else sha256(f'{scope.binding}/{row["sender_id"]}'.encode()).hexdigest()[:16])
+        return _row_identity(scope.binding, {**row, "generation": generation}), row["created_at"], who, text
 
     def _observation(self, scope, row, generation):
-        social = scope.policy is not None and scope.policy.mode == "social" and not row["native_mention_self"]
+        social = scope.policy is not None and scope.policy.mode in ("social", "room") and not row["native_mention_self"]
         if social:
             if (not _matches(_USER, row["sender_id"]) or row["sender_id"] == self.account_id
                     or row["type"] != _TEXT_TYPE):
@@ -563,7 +584,7 @@ class DbIntake:
         result = {"direction": "incoming", "sender": display or row["sender_id"], "text": text,
                   "mentions_account": row["native_mention_self"], "database": database}
         if social:
-            trigger = _social_trigger(scope.policy, database, text, _row_identity(scope.binding, database))
+            trigger = _social_trigger(scope.policy, database, text, _row_identity(scope.binding, database), scope.display_name)
             if trigger is None:
                 return None
             result["group_social_trigger"] = trigger
@@ -627,9 +648,10 @@ class DbIntake:
                    and observation["text"].strip().lower() in QUEUE_COMMANDS)
         sender_allowed = _authorized_sender(scope, self.account_id, source["sender_id"], mentioned)
         if "group_social_trigger" in observation:
-            sender_allowed = (scope.target == "group" and scope.policy.mode == "social" and not mentioned
+            sender_allowed = (scope.target == "group" and scope.policy.mode in ("social", "room") and not mentioned
                               and _matches(_USER, source["sender_id"]) and source["sender_id"] != self.account_id
-                              and observation["group_social_trigger"] == _social_trigger(scope.policy, source, observation["text"], event.id))
+                              and observation["group_social_trigger"] == _social_trigger(
+                                  scope.policy, source, observation["text"], event.id, scope.display_name))
         return (cursor is not None and cursor["generation"] == source["generation"]
                 and (control or 0 < source["local_id"] <= cursor["local_id"])
                 and source["account_id"] == self.account_id and source["target"] == scope.target

@@ -12,6 +12,9 @@ import { groupRulesPrompt } from './wechat-group-rules';
  * the group can talk to it.
  */
 type Messages = ProviderChatRequest['messages'];
+/** While a line that tries to steer her is among the last ones, she keeps out of it. */
+const RECENT = 8;
+const ANSWER_TOKENS = 120;
 export const ROOM_REPLY_LENGTH = 48;
 
 const eagerness: Record<RoomTalkLevel, string> = {
@@ -93,4 +96,13 @@ export function roomLine(answer: string, lines: readonly RoomLine[], name: strin
   if (words.length >= 4 && lines.some(item => overlap(words, plain(item.text)) >= 0.75)) return null;
   if (others.some(item => sharedRun(line, item.text) >= 6 || quoted(item.text).some(phrase => words.includes(phrase)))) return null;
   return line;
+}
+
+/** Decide, write, check. `ask` is one plain request to the model on this Mac. */
+export async function joinRoom(input: { name: string; persona: string | null; rule: WeChatGroupRule; room: RoomTalk },
+  ask: (messages: Messages, maxOutputTokens: number) => Promise<string>): Promise<string | null> {
+  const { lines } = input.room;
+  if (lines.slice(-RECENT).some(item => item.who !== 'you' && item.who !== 'owner' && steersHer(item.text))) return null;
+  const line = roomLine(await ask(roomTalkMessages(input), ANSWER_TOKENS), lines, input.name);
+  return line !== null && roomReviewPassed(await ask(roomReviewMessages(line), 8)) ? line : null;
 }
