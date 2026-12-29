@@ -1856,6 +1856,7 @@ export class AppController {
         providerFailureCode(error, 'provider.failed')),
       modelSucceeded: (scope, route) => this.#modelBindings.succeeded(wechatModelBindingId(scope), route.providerId, route.model),
       knowledgePolicyToken: () => this.#knowledge.policyToken(),
+      upcoming: provider => { if (isLocalEngine(provider) && this.#providers.localModelIdle()) this.#engine.warm(); },
       context: (input, destination) => {
         const recent = input.target === 'private' ? recentForDestination(this.#repository.snapshot(), 'remote') : null;
         const mood = this.#sharedMood();

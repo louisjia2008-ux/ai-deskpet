@@ -43,7 +43,7 @@ from wechat_group_policy import (
 from wechat_messages import COLORS, MessageSnapshot, VisibleMessage, bubble_boxes, key, native_group_mention, new_messages, select_quote, share_vertical_shift
 from wechat_moments import prune_failure_screenshots
 from wechat_replies import (
-    ARTICLE_ACTIONS, ARTICLE_COLLECTION_COMMAND, INBOX_ACTIONS, INBOX_ARGUMENT_COMMAND, article_question,
+    ARTICLE_ACTIONS, ARTICLE_COLLECTION_COMMAND, INBOX_ACTIONS, INBOX_ARGUMENT_COMMAND, announce_reply, article_question,
     CLOUD_REQUEST_LIMIT, DeskPet, ReplyRejected, ReplyYielded, article_reply_plan, clean_prepared_reply, cloud_reply_plan, cloud_request_from_bytes, local_reply_context, log,
     ephemeral_owner_reply, knowledge_reply_current, owner_command_candidate, owner_command_plan, read_tool_candidate, read_tool_plan, reply_bubbles, report_local_reply, rich_reply_plan, select_reply_sticker, sticker_mode,
     sticker_command, thread_snapshot,
@@ -2137,6 +2137,7 @@ def run(state, settings, path, runtime, *, state_path=None):
     guard = QueueGuard()
     friend_lane = FriendReplyLane()
     send_failures = {}
+    announced = None
     prune_samples_after = 0.0
     login = LoginRecovery(settings, log)
     watchdog = None
@@ -2239,6 +2240,9 @@ def run(state, settings, path, runtime, *, state_path=None):
                             event = state.settle_owner_input(binding, event.id, ordinary_owner_fragment,
                                 backlog=statuses[entry] == "queue_full" or getattr(state, "owner_poll_has_more", False))
                             if event is None:
+                                if announced != queue[0].id:
+                                    announced = queue[0].id
+                                    announce_reply(runtime, binding)
                                 continue
                         head = event.id
                         if "database" not in event.observation or not database_event_allowed(state, settings, runtime, event):

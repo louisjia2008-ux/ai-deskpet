@@ -209,6 +209,9 @@ def _host_reply(runtime, request, *, timeout, response_limit, wait_hook=None):
             not isinstance(value, str) or not SHA256.fullmatch(value) for value in request.values()
         ):
             raise ValueError("Invalid knowledge reply check.")
+    elif "upcoming" in request:
+        if set(request) != {"binding", "upcoming"} or request["upcoming"] is not True or not SHA256.fullmatch(str(request["binding"])):
+            raise ValueError("Invalid upcoming reply notice.")
     else:
         cloud_request_from_bytes(wire)
     endpoint = prepare_runtime(runtime) / CLOUD_SOCKET
@@ -251,6 +254,14 @@ def knowledge_reply_current(runtime, binding, token):
         return isinstance(result, dict) and set(result) == {"valid"} and result["valid"] is True
     except (OSError, ValueError):
         return False
+
+
+def announce_reply(runtime, binding):
+    """The owner is still writing: let DeskPet wake its own model meanwhile. Carries no text; losing it only costs time."""
+    try:
+        _host_reply(runtime, {"binding": binding, "upcoming": True}, timeout=1, response_limit=128)
+    except (OSError, ValueError):
+        pass
 
 
 def local_reply_context(runtime, request, model):

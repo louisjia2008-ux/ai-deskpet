@@ -67,7 +67,7 @@ function send(socketPath: string, value: unknown): Promise<unknown> {
   });
 }
 
-async function fixture(extensions: Partial<Pick<Controls, 'readTool' | 'selectSticker' | 'article' | 'ownerCommand' | 'assistant' | 'groupAssistant' | 'context' | 'friendName' | 'knowledgePolicyToken' | 'completed' | 'mood' | 'modelFailed' | 'modelSucceeded'>> = {},
+async function fixture(extensions: Partial<Pick<Controls, 'upcoming' | 'readTool' | 'selectSticker' | 'article' | 'ownerCommand' | 'assistant' | 'groupAssistant' | 'context' | 'friendName' | 'knowledgePolicyToken' | 'completed' | 'mood' | 'modelFailed' | 'modelSucceeded'>> = {},
   includeFriends = false, transport?: (provider: ProviderConfig) => ProviderAdapter) {
   const root = await mkdtemp('/private/tmp/wechat-cloud-');
   const runtime = join(root, 'listener');
@@ -848,6 +848,21 @@ it('runs the owner private chat through the assistant with the pinned route, and
   const group = await send(f.socket, request({ target: 'group', groupId, binding: groupBinding }));
   expect(group).not.toHaveProperty('format');
   expect(assistant).toHaveBeenCalledOnce();
+});
+
+it('passes on that the owner is writing, for the private chat only and without asking a model', async () => {
+  const upcoming = vi.fn<NonNullable<Controls['upcoming']>>();
+  const f = await fixture({ upcoming });
+  await f.bridge.configure({ private: null, groups: { [groupId]: f.route } });
+  expect(await send(f.socket, { binding: privateBinding, upcoming: true })).toEqual({});
+  expect(upcoming).not.toHaveBeenCalled();
+  await f.bridge.configure({ private: f.route, groups: { [groupId]: f.route } });
+  expect(await send(f.socket, { binding: groupBinding, upcoming: true })).toEqual({});
+  expect(await send(f.socket, { binding: privateBinding, upcoming: true, text: 'unwanted input' })).toEqual(failure);
+  expect(upcoming).not.toHaveBeenCalled();
+  expect(await send(f.socket, { binding: privateBinding, upcoming: true })).toEqual({});
+  expect(upcoming).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: f.route.providerId }));
+  expect(f.captureBinding).not.toHaveBeenCalled();
 });
 
 it('revalidates opaque, binding-scoped knowledge receipts over the owner-only socket without invoking a model', async () => {

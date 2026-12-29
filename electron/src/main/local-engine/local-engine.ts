@@ -16,6 +16,8 @@ import type { LocalEngineProblem, LocalEngineSettings, LocalEngineStatus } from 
 const IDLE_MS = 60_000;
 /** Nobody waits in front of a chat elsewhere, and waking again takes about two seconds. */
 export const BRIEF_REST_MS = 2_000;
+/** From the first sign of a message until it is asked: she waits for the owner to finish writing. */
+const WARM_REST_MS = 12_000;
 const START_LIMIT_MS = 120_000;
 const EXIT_GRACE_MS = 8_000;
 /** Private chat, desktop chat, a group, background work: each reads its own rules first. */
@@ -171,6 +173,7 @@ export class LocalEngine {
   warm(): void {
     if (this.#installed === null || this.#disposed || this.#busy) return;
     this.#clearIdle();
+    this.#restMs = Math.max(this.#restMs, WARM_REST_MS);
     void this.#start().catch(() => undefined).finally(() => this.#rest());
   }
 

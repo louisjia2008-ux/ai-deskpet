@@ -72,6 +72,17 @@ class AssistantReplyTest(unittest.TestCase):
         with patch.object(replies, "_host_reply", side_effect=TimeoutError):
             self.assertFalse(replies.knowledge_reply_current(runtime, binding, KNOWLEDGE_REPLY_TOKEN))
 
+    def test_upcoming_notice_carries_no_text_and_never_fails(self):
+        runtime, binding = Path("/unused"), REQUEST["binding"]
+        with patch.object(replies, "_host_reply", return_value={}) as host:
+            replies.announce_reply(runtime, binding)
+            host.assert_called_once_with(runtime, {"binding": binding, "upcoming": True}, timeout=1, response_limit=128)
+        for error in (OSError("closed"), TimeoutError(), ValueError()):
+            with patch.object(replies, "_host_reply", side_effect=error):
+                replies.announce_reply(runtime, binding)
+        with self.assertRaisesRegex(ValueError, "upcoming"):
+            replies._host_reply(runtime, {"binding": binding, "upcoming": True, "text": "hello"}, timeout=1, response_limit=128)
+
     def test_groups_accept_assistant_replies_with_the_group_timeout(self):
         group = {**REQUEST, "target": "group", "groupId": "d" * 32}
         plan, host = self.plan({"reply": "查到了：明天晴，18 度。" * 3, "sticker": False, "routeFingerprint": FINGERPRINT,

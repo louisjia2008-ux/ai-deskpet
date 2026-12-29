@@ -213,6 +213,19 @@ describe('LocalEngine', () => {
     expect(await findEngine(folder)).toMatchObject({ bytes: 3 + size });
   });
 
+  it('stays awake long enough for the owner to finish writing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const server = fakeServer(states), engine = await engineWith(server, 2_000);
+      await engine.prepare(request('rules', 'a')); engine.done(); engine.restSoon();
+      engine.warm();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(engine.status().state).toBe('awake');
+      await vi.advanceTimersByTimeAsync(4_000); vi.useRealTimers();
+      await vi.waitFor(() => expect(engine.status().state).toBe('asleep'));
+    } finally { vi.useRealTimers(); }
+  });
+
   it('counts memory the Mac could give away', () => {
     const report = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 10.\nPages wired down:          100.\nAnonymous pages:           200.\nPages occupied by compressor: 50.\n';
     expect(reclaimableBytes(report, 1_000 * 16_384)).toBe(650 * 16_384);

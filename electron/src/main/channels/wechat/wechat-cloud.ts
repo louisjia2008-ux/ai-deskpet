@@ -25,6 +25,8 @@ import { wechatRichSchema } from '../../../shared/wechat-rich';
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 const knowledgeReplyCheckSchema = z.strictObject({ binding: hashSchema, validateKnowledgeReply: hashSchema });
+/** The owner is still writing: no words, only that a request is a few seconds away. */
+const upcomingSchema = z.strictObject({ binding: hashSchema, upcoming: z.literal(true) });
 const knowledgeReplyToken = (binding: string, policyToken: string): string => digest(['knowledge-reply', binding, policyToken]);
 const scopeSchema = z.string().regex(/^(?:private|legacy|[a-f0-9]{32})$/u);
 // For a following route, the stored model anchors the existing destination
@@ -144,6 +146,8 @@ interface Controls {
   active(): boolean;
   settingsActive?(): boolean;
   knowledgePolicyToken?(): string | null;
+  /** The owner's private chat is about to ask this service for a reply. */
+  upcoming?(provider: ProviderConfig): void;
   context?(input: OwnerOrGroupRequest, destination: 'local' | 'remote'): WeChatReplyContext;
   friendName?(): string;
   mood?(): CharacterMood | null;
@@ -547,6 +551,13 @@ export class WeChatCloud {
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(payload);
     if (!raw.endsWith('\n') || raw.slice(0, -1).includes('\n')) throw Error('wechat.unavailable');
     const value: unknown = JSON.parse(raw);
+    const upcoming = upcomingSchema.safeParse(value);
+    if (upcoming.success) {
+      const route = this.controls.active() && (await this.controls.bindings()).private === upcoming.data.binding ? (await this.#read()).private : null;
+      const provider = route ? this.resolveProvider(selection(route)) : undefined;
+      if (provider) this.controls.upcoming?.(provider);
+      return {};
+    }
     const check = knowledgeReplyCheckSchema.safeParse(value);
     if (!check.success) {
       const result = await this.#reply(value, signal);
