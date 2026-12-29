@@ -19,6 +19,8 @@ STATES = {"starting", "running", "paused", "degraded", "stopped"}
 STATUS_CODE = re.compile(r"[a-z0-9_.-]{1,64}")
 STATUS_FILE = "status.json"
 PAUSE_FILE = "paused"
+# Present while she answers only in the owner's own chat.
+GUESTS_FILE = "guests-paused"
 TEMPORARY_PAUSE_LOCK = "reply-target-pause.lock"
 LOCK_FILE = "listener.lock"
 REPAIR_INSTALL_LOCK = "doctor-install.lock"
@@ -163,6 +165,28 @@ def set_paused(runtime, paused):
         else:
             path.unlink(missing_ok=True)
             _sync_directory(path.parent)
+    return paused
+
+
+def guests_paused(runtime):
+    root = prepare_runtime(runtime)
+    try:
+        handle = _open_private(root / GUESTS_FILE, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    os.close(handle)
+    return True
+
+
+def set_guests_paused(runtime, paused):
+    if not isinstance(paused, bool):
+        raise ValueError("Pause state must be a boolean.")
+    path = prepare_runtime(runtime) / GUESTS_FILE
+    if paused:
+        _replace_private(path, b"paused\n", durable=True)
+    else:
+        path.unlink(missing_ok=True)
+        _sync_directory(path.parent)
     return paused
 
 

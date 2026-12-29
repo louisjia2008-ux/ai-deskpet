@@ -191,6 +191,18 @@ class RoomTest(unittest.TestCase):
             self.assertIsNone(listener.authorize_cloud_request(self.state, {"account_name": "小岚"}, self.root,
                                                                {key: value for key, value in request.items() if key != "room"}))
 
+    def test_only_me_answers_no_group_and_nothing_later(self):
+        from wechat_service import guests_paused, set_guests_paused
+        self.admit(self.said("开头"))
+        event, = self.state.pending(ROOM)
+        write_group_policy(self.root, {"mode": "room", "sender": None, "level": "normal"})
+        set_guests_paused(self.root, True)
+        self.assertTrue(guests_paused(self.root))
+        self.assertEqual(listener.event_group_policy(self.root, {}, event.observation), ("guests_paused", None))
+        set_guests_paused(self.root, False)
+        self.assertFalse(guests_paused(self.root))
+        self.assertNotEqual(listener.event_group_policy(self.root, {}, event.observation)[0], "guests_paused")
+
     def test_the_listener_sends_her_line_or_stays_quiet_and_never_tries_again(self):
         (self.root / "owner.json").touch(mode=0o600)
         answers = [None, OSError("asleep"), "这叫喂鱼积德"]

@@ -7,7 +7,7 @@ afterEach(cleanup);
 const change = { id: 'a', name: '安静时间', before: '22:00-08:00', after: '23:00-08:00', at: '2026-12-29T12:00:00.000Z', undone: false };
 const setup = () => {
   let view: OwnerControlsView = { summary: { enabled: true, time: '21:30' }, askBeforeWeb: false, changes: [change] };
-  const api: OwnerControlsAPI = { get: vi.fn(async () => view), keepTrial: vi.fn(), onSettingsRequested: () => () => undefined,
+  const api: OwnerControlsAPI = { get: vi.fn(async () => view), keepTrial: vi.fn(), getGuestsPaused: vi.fn(async () => false), setGuestsPaused: vi.fn(async paused => paused), onSettingsRequested: () => () => undefined,
     set: vi.fn(async ({ setting, value }) => (view = setting === 'ask-before-web' ? { ...view, askBeforeWeb: value === 'on' } : { ...view, summary: value === 'off' ? { ...view.summary, enabled: false } : { enabled: true, time: value } })),
     undo: vi.fn(async () => { view = { ...view, changes: [{ ...change, undone: true }] }; return { text: '已撤销：「安静时间」改回22:00-08:00。', view }; }) };
   render(<OwnerControlsSettings api={api} locale="zh-CN" />);

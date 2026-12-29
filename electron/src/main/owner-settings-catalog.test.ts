@@ -12,7 +12,7 @@ import type { OwnerSettingsHost } from './owner-settings-catalog';
 
 const provider = (id: string, name: string, model: string, local: boolean): ProviderConfig => ({ id, name, model, enabled: true, localExecutionConfirmed: local, kind: local ? 'ollama' : 'openai', baseUrl: local ? 'http://127.0.0.1:11434/v1' : 'https://api.openai.com/v1' } as ProviderConfig);
 const own = provider('11111111-1111-4111-8111-111111111111', '她的本机引擎', 'qwen4-35b', true), cloud = provider('22222222-2222-4222-8222-222222222222', 'OpenAI', 'gpt-6.3-sol', false);
-let root = '', controls: OwnerControls, policy: ProactivePolicy, state: { paused: boolean; route: { providerId: string; model: string | null }; theme: string; shared: string[] };
+let root = '', controls: OwnerControls, policy: ProactivePolicy, state: { paused: boolean; route: { providerId: string; model: string | null }; theme: string; shared: string[]; guests: boolean };
 const said = { place: 'wechat', key: 'wechat', zh: true, typed: false, trusted: true } as const;
 
 const host = (): OwnerSettingsHost => ({
@@ -22,6 +22,7 @@ const host = (): OwnerSettingsHost => ({
   voice: { enabled: () => true, ready: () => false, set: async () => undefined },
   look: { locale: () => 'system', theme: () => state.theme as 'dark', visible: () => true, autoLaunch: () => false, scale: () => 1, setLocale: async () => undefined, setTheme: async value => { state.theme = value; }, setVisible: async () => undefined, setAutoLaunch: async () => undefined, setScale: async () => undefined },
   autoMemory: { enabled: () => true, set: async () => undefined },
+  guests: { paused: () => state.guests, setPaused: async paused => { state.guests = paused; } },
   folders: { list: () => [{ name: '课程', sharing: state.shared.includes('课程') ? 'shareable' : 'local', writable: true, diaryProtected: false }], share: async (name, level) => { state.shared = level === 'shareable' ? [name!] : []; } },
   wechat: { route: () => state.route, providers: () => [own, cloud], setRoute: async route => { state.route = route; }, paused: () => state.paused, setPaused: async paused => { state.paused = paused; } },
 });
@@ -30,7 +31,7 @@ const settings = (): OwnerSettings => new OwnerSettings(controls, async () => ow
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'catalog-')); controls = new OwnerControls(join(root, 'c.json')); await controls.initialize();
   policy = { enabled: true, mode: 'auto', revision: 3, eventKinds: ['explicit-check-in'], quietStart: '22:00', quietEnd: '08:00', timezone: 'Asia/Shanghai', cooldownMinutes: 77, dailyLimit: 5, topics: [], privacy: 'cloud-allowed', providerId: null, model: null };
-  state = { paused: false, route: { providerId: cloud.id, model: null }, theme: 'system', shared: [] };
+  state = { paused: false, route: { providerId: cloud.id, model: null }, theme: 'system', shared: [], guests: false };
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
@@ -78,4 +79,11 @@ it('sets the daily summary time, the look and the thinking level, and hides what
   expect(listed.some(item => item.id === 'voice')).toBe(false);
   const local = ownerSettingsCatalog({ ...host(), wechat: null }).map(item => item.id);
   expect(local.filter(id => id.includes('wechat'))).toEqual([]);
+});
+
+it('keeps to the owner’s own chat when told, and opens up again', async () => {
+  expect((await settings().change('只理我', '开', said)).text).toContain('只在和我的私聊里说话');
+  expect(state.guests).toBe(true);
+  await settings().change('只在和我的私聊里说话', '关', said);
+  expect(state.guests).toBe(false);
 });

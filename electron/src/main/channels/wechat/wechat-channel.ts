@@ -106,6 +106,12 @@ export class WeChatChannel implements Omit<WeChatChannelAPI, keyof WeChatSocialA
     return this.requireConfigured();
   }
 
+  /** Groups and friends wait outside; the owner's own chat goes on. */
+  async setGuestsPaused(paused: boolean): Promise<void> {
+    if ((await this.requireConfigured()).guestsPaused === undefined) throw new Error('wechat.groupSocialWorkerUpgradeRequired');
+    await this.run([paused ? 'guests-pause' : 'guests-resume']);
+  }
+
   async bindSelectedGroup(): Promise<WeChatChannelState> {
     await this.requireCurrentWorker();
     if (!this.openViewer) throw new Error('wechat.unavailable');

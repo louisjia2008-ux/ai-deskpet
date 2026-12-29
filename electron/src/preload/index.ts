@@ -397,6 +397,8 @@ const api: DeskPetApi = {
     set: input => invoke('owner:set', input),
     undo: id => invoke('owner:undo', { id }),
     keepTrial: scheduleId => invoke('owner:keep-trial', { scheduleId }),
+    getGuestsPaused: () => invoke('owner:guests-get', {}),
+    setGuestsPaused: paused => invoke('owner:guests-set', { paused }),
     onSettingsRequested: listener => on<string>('app:settings-requested', listener),
   },
   chat: {

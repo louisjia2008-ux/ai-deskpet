@@ -53,8 +53,8 @@ from wechat_reply_settings import DEFAULT_REPLY, list_models, read_cloud_route, 
 from wechat_rich_message import chat_quote_excerpt, valid_rich
 from wechat_room import ROOM_CALLED_PAUSE, ROOM_PAUSE, is_room_turn, room_context
 from wechat_service import (
-    GROUP_POLICY_VERSION, is_paused, launchd_plist, pause_for_target_binding, prepare_runtime, read_status,
-    reply_target_binding_supported, restart_listener, service_lock, set_paused, write_status,
+    GROUP_POLICY_VERSION, guests_paused, is_paused, launchd_plist, pause_for_target_binding, prepare_runtime, read_status,
+    reply_target_binding_supported, restart_listener, service_lock, set_guests_paused, set_paused, write_status,
 )
 from wechat_state import QUEUE_COMMANDS, StateConflict, UnsentStickerDraft, WeChatState, binding_key, database_queue_command
 from wechat_sticker_spool import read_staged_sticker
@@ -934,6 +934,8 @@ def observe(state, bindings, settings, path, runtime, verified, groups=None):
 
 
 def event_group_policy(runtime, settings, observation):
+    if guests_paused(runtime):
+        return "guests_paused", None
     group = settings.get("_bound_group")
     try:
         if group is not None:
@@ -1224,7 +1226,7 @@ def deliver(state, binding, target, event, settings, path, runtime, *, base_sett
         if target == "group":
             outcome, policy = event_group_policy(runtime, settings, event.observation)
             if outcome != "ready":
-                if outcome in ("group_removed", "policy_changed"):
+                if outcome in ("group_removed", "policy_changed", "guests_paused"):
                     state.skip(event.id)
                 return outcome
             observation.pop("group_policy_revision", None)
@@ -2311,7 +2313,7 @@ def run(state, settings, path, runtime, *, state_path=None):
                             joins_in = policy is not None and policy.mode == "room"
                             if outcome != "ready":
                                 statuses[entry] = outcome
-                                if outcome in ("group_removed", "policy_changed"):
+                                if outcome in ("group_removed", "policy_changed", "guests_paused"):
                                     state.skip(event.id)
                                 continue
                             if (event.status == "pending" and draft is None
@@ -2676,6 +2678,7 @@ def channel_status(settings, runtime):
             "groupBindingSupported": configured and not needs_worker_upgrade,
             "socialPolicySupported": configured and group_social_supported(status),
             "roomPolicySupported": configured and group_room_supported(status),
+            **({"guestsPaused": guests_paused(runtime)} if configured and group_room_supported(status) else {}),
             "replyTargetBindingSupported": configured and reply_target_binding_supported(status),
             'friendReplySupported': configured and reply_target_binding_supported(status, minimum_version=2),
             'friendStatuses': status.get('friends', []),
@@ -2890,7 +2893,7 @@ def main():
         recovery = actions.add_parser(action)
         recovery.add_argument("target", choices=TARGETS)
         recovery.add_argument("--group", default=LEGACY_GROUP)
-    for action in ("run", "status", "pause", "resume", "plist", "channel-status", "reply-models", "recover-window", "db-enroll",
+    for action in ("run", "status", "pause", "resume", "guests-pause", "guests-resume", "plist", "channel-status", "reply-models", "recover-window", "db-enroll",
                    "open-viewer", "cloud-authorize", "cloud-bindings", "transcript-read", "transcript-ack", "owner-deliver",
                    "moments-post", "moments-post-receipt", "moments-preview", "moments-rehearse", "moments-interact", "digest-group-list", "digest-group-select", "digest-group-read",
                    "followup-group-select", "followup-group-read", "self-test", "vm-health", "app-outage-status", "restart-listener",
@@ -2946,6 +2949,12 @@ def main():
         if args.action != "status":
             set_paused(runtime, args.action == "pause")
         print(json.dumps(read_status(runtime, stale_after=200)))
+        return
+
+    if args.action in ("guests-pause", "guests-resume"):
+        if not group_room_supported(read_status(runtime, stale_after=200)):
+            control_error("group_social_worker_upgrade_required")
+        print(json.dumps({"guestsPaused": set_guests_paused(runtime, args.action == "guests-pause")}))
         return
 
     os.environ["DESKPET_WECHAT_VM_CONFIG"] = str(args.config)

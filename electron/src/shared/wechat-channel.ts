@@ -92,6 +92,8 @@ export const wechatChannelStateSchema = z.object({
   groupBindingSupported: z.boolean(),
   socialPolicySupported: z.boolean().optional(),
   roomPolicySupported: z.boolean().optional(),
+  /** She answers only in the owner's own chat. Missing with a listener that cannot do this. */
+  guestsPaused: z.boolean().optional(),
   replyTargetBindingSupported: z.boolean().optional(),
   friendReplySupported: z.boolean().optional(),
   friendStatuses: z.array(z.strictObject({

@@ -1,0 +1,31 @@
+.chat-boundaries { display: grid; gap: 10px; max-width: 860px; }
+.chat-boundaries h2, .chat-boundaries h3, .chat-boundaries p { margin: 0; }
+.chat-boundaries h3 { margin-top: 18px; }
+.chat-boundaries > button { justify-self: start; margin-top: 8px; }
+.boundary-table { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; transition: opacity .2s; }
+.boundary-table[data-paused=true] { opacity: .55; }
+.boundary-head, .boundary-row { display: grid; grid-template-columns: minmax(150px, 1fr) repeat(5, minmax(62px, 78px)); align-items: center; column-gap: 4px; padding: 0 14px; }
+.boundary-head { min-height: 34px; color: var(--muted); font-size: 11px; background: var(--surface-soft, transparent); }
+.boundary-head > :not(:first-child) { text-align: center; }
+.boundary-row { border-top: 1px solid var(--border); padding-block: 10px; row-gap: 8px; }
+.boundary-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.boundary-name > span:last-child { display: grid; min-width: 0; }
+.boundary-name strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.boundary-name small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.boundary-channel { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff; background: #64748b; }
+.boundary-channel[data-channel=wechat] { background: #22a45d; }
+.boundary-channel[data-channel=qq] { background: #1d9bd8; }
+.boundary-channel[data-channel=telegram] { background: #2f7fd6; }
+.boundary-channel svg { width: 16px; height: 16px; }
+.boundary-light { justify-self: center; display: grid; justify-items: center; gap: 3px; }
+.boundary-light svg { width: 26px; height: 26px; padding: 5px; border-radius: 50%; color: var(--blue-strong); background: color-mix(in srgb, var(--blue-strong) 14%, transparent); }
+.boundary-light[data-level=some] svg, .boundary-light[data-level=ask] svg { color: var(--warning); background: var(--warning-soft); }
+.boundary-light[data-level=no] svg { color: var(--muted); background: transparent; opacity: .45; }
+.boundary-light[data-level=off] svg { color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.boundary-light small { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.boundary-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-left: 38px; font-size: 12px; }
+.app-shell .boundary-controls label { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.app-shell .boundary-controls select { width: auto; min-width: 0; }
+.app-shell .boundary-controls input[type=checkbox] { width: 15px; height: 15px; margin: 0; }
+.boundary-controls small { flex-basis: 100%; }
+.boundary-controls .text-button { padding: 0; }

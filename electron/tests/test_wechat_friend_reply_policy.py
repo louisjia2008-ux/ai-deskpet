@@ -80,6 +80,28 @@ class FriendPolicyTest(unittest.TestCase):
             create.assert_called_once_with(self.state, {}, self.root, {}, {'private': self.owner_binding}, reader)
             self.assertTrue(listener.owner_turn_waiting(self.state, self.owner_binding))
 
+    def test_only_me_drops_what_friends_write_without_asking_a_model(self):
+        import wechat_friend_replies as friends
+        from wechat_service import set_guests_paused
+        event_id = self.event(self.friend_binding, 'friend', self.friend)
+        set_guests_paused(self.root, True)
+        self.assertIsNone(friends.authorize_friend(self.state, {}, self.root, {'target': 'friend', 'groupId': None}))
+        lane = friends.FriendReplyLane()
+        self.addCleanup(lane.close)
+        source = SimpleNamespace(id='f' * 32, title='合成好友', conversation=self.friend)
+        now = datetime.now().timestamp()
+        with self.state.db:
+            self.state.db.execute("UPDATE wechat_occurrences SET observation = json_set(observation, '$.database.created_at', ?) WHERE id = ?", (now, event_id))
+        with patch.object(friends, 'enrolled_friends', return_value={source.id: source}), \
+             patch.object(friends, 'friend_intake', return_value=(self.friend_binding, None, Mock(**{'request_friend.return_value': {}}))), \
+             patch('wechat_listener.owner_record', return_value={}), \
+             patch.object(friends, 'friend_binding_key', return_value=self.friend_binding), \
+             patch.object(friends, 'plan_reply', side_effect=AssertionError('asked a model')), \
+             patch.object(friends, 'deliver_friend', side_effect=AssertionError('sent')):
+            lane.step(self.state, {}, None, self.root, Mock(), None, lambda **_: None, None)
+        self.assertFalse(self.state.pending(self.friend_binding))
+        self.assertEqual(lane.status(self.state)[0]['status'], 'paused')
+
     def test_friend_owner_command_cannot_start_a_model_or_publish_moments(self):
         friend = SimpleNamespace(id='e' * 32)
         for command in ('发', '/pause-queue', '收件箱', '展开 群 1', '设置定时任务'):

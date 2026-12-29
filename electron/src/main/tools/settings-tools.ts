@@ -7,7 +7,7 @@ export const SETTINGS_CHANGE_TOOL = 'settings.change';
 export const SETTINGS_UNDO_TOOL = 'settings.undo';
 export const SETTINGS_TOOL_IDS: readonly string[] = ['settings.list', SETTINGS_CHANGE_TOOL, SETTINGS_UNDO_TOOL, 'settings.open'];
 /** Pages with secrets, permissions or money. She can only open them; the owner does the rest. */
-export const settingsPages = ['providers', 'permissions', 'privacy', 'wechat', 'qq', 'telegram', 'knowledge', 'general'] as const;
+export const settingsPages = ['providers', 'people', 'permissions', 'privacy', 'wechat', 'qq', 'telegram', 'knowledge', 'general'] as const;
 export type SettingsPageName = typeof settingsPages[number];
 
 const change = z.object({

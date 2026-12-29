@@ -15,7 +15,7 @@ from wechat_friends import enrolled_friends, friend_binding_key, settings_for_fr
 from wechat_replies import DeskPet, ReplyRejected, ReplyYielded, clean_prepared_reply, cloud_reply_plan, local_reply_context, log, owner_command_candidate, report_local_reply
 from wechat_reply_settings import read_cloud_route, read_reply_settings
 from wechat_rich_message import chat_quote_excerpt
-from wechat_service import is_paused
+from wechat_service import guests_paused, is_paused
 from wechat_state import StateConflict
 
 
@@ -58,7 +58,7 @@ def friend_intake(state, settings, runtime, friend):
 
 
 def authorize_friend(state, settings, runtime, request):
-    if is_paused(runtime) or request.get('target') != 'friend' or request.get('groupId') is not None:
+    if is_paused(runtime) or guests_paused(runtime) or request.get('target') != 'friend' or request.get('groupId') is not None:
         return None
     local = request.get('contextOnly') is True
     allowed = {'target', 'groupId', 'friendId', 'binding', 'eventId', 'text', 'history', 'split', 'stickers', 'quote'}
@@ -185,7 +185,7 @@ def deliver_friend(state, settings, path, runtime, friend, binding, event, prior
     outcome = 'friend_reply_unavailable'
     proof = {'version': 1, 'final': True}
     with ui.vm_operation():
-        if is_paused(runtime) or enrolled_friends(settings, runtime).get(friend.id) != friend:
+        if is_paused(runtime) or guests_paused(runtime) or enrolled_friends(settings, runtime).get(friend.id) != friend:
             return 'friend_binding_invalid'
         if (presentation.get('friendRoute') != read_cloud_route(runtime, 'friend', friend.id)
                 or presentation.get('friendRoute') is None and presentation.get('localModel') != read_reply_settings(runtime)['model']):
@@ -208,7 +208,7 @@ def deliver_friend(state, settings, path, runtime, friend, binding, event, prior
                 except ReplyYielded:
                     outcome = 'checking'
                     return False
-                if (is_paused(runtime) or enrolled_friends(settings, runtime).get(friend.id) != friend
+                if (is_paused(runtime) or guests_paused(runtime) or enrolled_friends(settings, runtime).get(friend.id) != friend
                         or verify_friend(active, path) != window or not intake.event_authorized(event)):
                     outcome = 'friend_binding_invalid'
                     return False
@@ -330,6 +330,10 @@ class FriendReplyLane:
                     continue
                 self._turn = (position + 1) % len(ordered)
                 event = queue[0]
+                if guests_paused(runtime):
+                    self._status[key] = 'paused'
+                    state.skip(event.id)
+                    continue
                 created = event.observation['database']['created_at']
                 if time.time() - created > FRIEND_QUEUE_WAIT:
                     state.give_up(event.id, 'expired')

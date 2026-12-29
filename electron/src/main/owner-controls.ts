@@ -30,6 +30,8 @@ export const ownerControlsSchema = z.strictObject({
   /** Recurring tasks still shown to the owner first, with the number of results shown so far. */
   trials: z.record(z.string().uuid(), z.strictObject({ shown: z.number().int().min(0).max(10_000), shownAt: instant.nullable() })),
   changes: z.array(settingChangeSchema).max(CHANGE_LIMIT),
+  /** She answers only the owner's own chats. Written only while true, so an older build still reads this file. */
+  guestsPaused: z.literal(true).optional(),
 });
 export type OwnerControlsState = z.infer<typeof ownerControlsSchema>;
 

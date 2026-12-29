@@ -380,6 +380,8 @@ export const invokePayloadSchemas = {
   'owner:set': z.object({ setting: z.enum(ownerSwitches), value: z.string().regex(/^(?:on|off|(?:[01]\d|2[0-3]):[0-5]\d)$/u) }).strict(),
   'owner:undo': z.object({ id: idSchema }).strict(),
   'owner:keep-trial': z.object({ scheduleId: idSchema }).strict(),
+  'owner:guests-get': emptySchema,
+  'owner:guests-set': z.object({ paused: z.boolean() }).strict(),
   'chat-work:pause-cron': z.object({sessionId:idSchema,id:idSchema}).strict(),
   'chat-work:resume-cron': z.object({sessionId:idSchema,id:idSchema,expectedRevision:z.number().int().positive(),allowedCapabilities:z.array(z.enum(CHAT_CRON_CAPABILITIES)).max(CHAT_CRON_CAPABILITIES.length)}).strict(),
   'chat-work:cancel-cron': z.object({sessionId:idSchema,id:idSchema}).strict(),

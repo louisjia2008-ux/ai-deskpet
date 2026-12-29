@@ -52,6 +52,8 @@ export interface QqHostSurface {
   applyConfirmedCron?(operation: QqCronOperation): Promise<{ id: string; title: string; enabled: boolean }>;
   /** Owner commands such as /model, answered by the host without a model run. */
   chatCommand?(command: ChatCommand, target: ChatCommandTarget): Promise<string>;
+  /** While true, groups get no answer at all. */
+  guestsPaused?(): boolean;
   /** The doctor's answer to 「体检」: status codes and counts only. */
   checkup?(): Promise<string>;
 }
@@ -1064,7 +1066,7 @@ export class QqChannelService {
       });
       this.#changed(); return;
     }
-    if (!group.openToMembers && message.senderOpenId !== group.ownerMemberId) return;
+    if (this.#deps.host.guestsPaused?.() || (!group.openToMembers && message.senderOpenId !== group.ownerMemberId)) return;
     const authority = this.#groupAuthority(group);
     const admitted = await this.#store.update(draft => {
       this.assertAuthorized(authority);

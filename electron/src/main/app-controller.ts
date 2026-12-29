@@ -1130,6 +1130,7 @@ export class AppController {
         },
         onStopped: () => this.#onQqStopped(),
         assertDelivery: (item) => this.#assertQqDelivery(item),
+        guestsPaused: () => this.#ownerControls.get().guestsPaused === true,
         assertCronOperation: operation => this.#qqCron.assertOperation(operation),
         privateCarePolicy: () => {
           const policy = this.#proactive.privatePhonePolicy();
@@ -3206,6 +3207,8 @@ export class AppController {
       return ownerView();
     });
     this.#ipc.register('owner:undo', consoleOnly, async ({ id }) => ({ text: await this.#ownerSettings.undo(this.#resolvedLocale() === 'zh-CN', id), view: await ownerView() }));
+    this.#ipc.register('owner:guests-get', consoleOnly, () => this.#guestsPaused());
+    this.#ipc.register('owner:guests-set', consoleOnly, async ({ paused }) => { await this.#setGuestsPaused(paused); return this.#guestsPaused(); });
     this.#ipc.register('owner:keep-trial', consoleOnly, async ({ scheduleId }) => { await this.#trials.keep(scheduleId); this.windows.send('console', 'chat-work:changed', null); });
     this.#ipc.register('chat-work:list-cron', consoleOnly, ({sessionId}) => {this.#chat.listMessages(sessionId);return this.#chatCron.listWithDelivery(sessionId).map(item => this.#trials.active(item) ? { ...item, trial: true } : item);});
     this.#ipc.register('chat-work:pause-cron', consoleOnly, async ({sessionId,id}) => {await this.#chatCron.pause(sessionId,id,()=>this.#assertManagedSession(sessionId));});
@@ -4286,6 +4289,7 @@ export class AppController {
 
   #assertQqDelivery(item: QqOutboxItem): void {
     this.#qq.assertAuthorized(item.authority);
+    if (this.#ownerControls.get().guestsPaused && qqGroupIdFromSender(item.authority.senderId) !== null) throw new Error('qq.disclosureBlocked');
     const state = this.#repository.snapshot();
     if (item.attachment) {
       if (!state.mediaLibrary.settings.autoReplyQq) throw new Error('qq.disclosureBlocked');
@@ -4975,6 +4979,20 @@ export class AppController {
     return !wechat?.dailyDigests && !wechat?.quote && used.every(id => id.startsWith('settings.') || OWN_WORDS_TOOLS.has(id));
   }
 
+  /** On only when every place agrees, so the switch never claims more quiet than there is. */
+  async #guestsPaused(): Promise<boolean> {
+    if (!this.#ownerControls.get().guestsPaused) return false;
+    const wechat = await this.#wechatChannel?.getState();
+    return !wechat?.configured || wechat.guestsPaused === true;
+  }
+
+  /** WeChat first: if its listener cannot be told, nothing is recorded as quiet. */
+  async #setGuestsPaused(paused: boolean): Promise<void> {
+    const channel = this.#wechatChannel;
+    if (channel && (await channel.getState()).configured) await channel.setGuestsPaused(paused);
+    await this.#ownerControls.update(draft => { if (paused) draft.guestsPaused = true; else delete draft.guestsPaused; });
+  }
+
   /** What she may change when asked. The settings pages call the same functions. */
   async #settingsCatalog(): Promise<OwnerSetting[]> {
     const cloud = this.#wechatCloud, channel = this.#wechatChannel;
@@ -5003,6 +5021,8 @@ export class AppController {
         setAutoLaunch: async autoLaunch => { this.#autoLaunch.setEnabled(autoLaunch); await applied({ autoLaunch }); },
         setScale: async scale => { await this.#character.setScale(scale); await this.#emitCharacter(); } },
       autoMemory: { enabled: () => this.#autoMemory.status().enabled, set: async enabled => { await this.#autoMemory.configure(enabled); } },
+      guests: wechat?.[1].guestsPaused === undefined && this.#qq.status().groups.length === 0 ? null
+        : { paused: () => this.#ownerControls.get().guestsPaused === true, setPaused: paused => this.#setGuestsPaused(paused) },
       folders: { list: () => folders, share: async (folder, level) => { await this.#knowledge.setFolderSharing(folder, level); } },
       wechat: !wechat ? null : (() => {
         const [routes, state] = wechat, allowed = new Set(routes.providers.map(provider => provider.id));

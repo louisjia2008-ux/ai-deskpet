@@ -41,7 +41,7 @@ import { CodingTasks } from './CodingTasks';
 import { MinecraftPage } from './MinecraftPage';
 import { MinecraftDedicatedSettings, MinecraftDedicatedStatus } from './MinecraftDedicatedPanel';
 import { ArrowUp, Bell, BookOpen, CalendarDots, CaretRight, Check, TreeStructure, ChatCircleDots, ClockCounterClockwise, Copy, GearSix, ListChecks, MagnifyingGlass, PushPin, SidebarSimple, Plus, Sparkle, Square, Toolbox } from '@phosphor-icons/react';
-import { Books, ChatTeardropDots, Cpu, Cube, GameController, LockKey, MagicWand, Plugs, PuzzlePiece, ShieldCheck, Stethoscope, TelegramLogo, WechatLogo } from '@phosphor-icons/react';
+import { Books, ChatTeardropDots, Cpu, Cube, GameController, LockKey, MagicWand, Plugs, PuzzlePiece, ShieldCheck, Stethoscope, TelegramLogo, UsersThree, WechatLogo } from '@phosphor-icons/react';
 import { ChatReply } from './ChatReply';
 import { MediaLibraryPage } from './MediaLibraryPage';
 import { ChatImages } from './ChatImages';
@@ -90,6 +90,7 @@ import { DoctorPanel } from './DoctorPanel';
 import type { HealthFeature } from '../../shared/attention';
 import type { AttentionTarget } from '../../shared/attention';
 import { ProviderSettings } from './ProviderSettings';
+import { ChatBoundaries } from './ChatBoundaries';
 import { PermissionSettings } from './PermissionSettings';
 import { PersistentSchedules } from './PersistentSchedules';
 import { ScheduleOverview } from './ScheduleOverview';
@@ -1251,14 +1252,14 @@ export const conversationTitle = (content: string): string => {
   const rest = words.replace(/^(?:(?:你好|您好|哈喽|嗨|在吗|在不在|早上好|早安|中午好|下午好|晚上好|晚安|hi|hello|hey)[呀啊哇吖呢嘛哦~～!！?？,，。.、\s]*)+/iu, '').trim();
   return ([...rest].length >= 4 ? rest : words).slice(0, 40);
 };
-type SettingsEntry = 'general' | 'permissions' | 'qq' | 'telegram' | 'wechat' | 'knowledge' | 'minecraft' | 'privacy';
+type SettingsEntry = 'general' | 'people' | 'permissions' | 'qq' | 'telegram' | 'wechat' | 'knowledge' | 'minecraft' | 'privacy';
 type SettingsTab = SettingsEntry | 'providers' | 'plugins' | 'skills' | 'mcp' | 'sandbox' | 'advanced';
 // Single-entry groups need no heading; her own settings live on the companion page.
 const SETTINGS_GROUPS: ReadonlyArray<{ zh: string; en: string; tabs: readonly SettingsTab[] }> = [
   { zh: '基础', en: 'Basics', tabs: ['general', 'providers'] },
   { zh: '聊天渠道', en: 'Channels', tabs: ['wechat', 'qq', 'telegram'] },
   { zh: '扩展', en: 'Extensions', tabs: ['plugins', 'skills', 'mcp', 'knowledge', 'sandbox', 'minecraft'] },
-  { zh: '隐私与安全', en: 'Privacy and security', tabs: ['permissions', 'privacy', 'advanced'] },
+  { zh: '隐私与安全', en: 'Privacy and security', tabs: ['people', 'permissions', 'privacy', 'advanced'] },
 ];
 // Each entry gets a small tinted icon, like the rows in macOS System Settings.
 const SETTINGS_ICONS: Record<SettingsTab, { icon: JSX.Element; tint: string }> = {
@@ -1266,7 +1267,7 @@ const SETTINGS_ICONS: Record<SettingsTab, { icon: JSX.Element; tint: string }> =
   wechat: { icon: <WechatLogo weight="fill" />, tint: 'green' }, qq: { icon: <ChatTeardropDots weight="fill" />, tint: 'sky' }, telegram: { icon: <TelegramLogo weight="fill" />, tint: 'blue' },
   plugins: { icon: <PuzzlePiece weight="fill" />, tint: 'orange' }, skills: { icon: <MagicWand weight="fill" />, tint: 'pink' }, mcp: { icon: <Plugs weight="fill" />, tint: 'teal' },
   knowledge: { icon: <Books weight="fill" />, tint: 'brown' }, sandbox: { icon: <Cube weight="fill" />, tint: 'indigo' }, minecraft: { icon: <GameController weight="fill" />, tint: 'green' },
-  permissions: { icon: <ShieldCheck weight="fill" />, tint: 'blue' }, privacy: { icon: <LockKey weight="fill" />, tint: 'gray' },
+  people: { icon: <UsersThree weight="fill" />, tint: 'pink' }, permissions: { icon: <ShieldCheck weight="fill" />, tint: 'blue' }, privacy: { icon: <LockKey weight="fill" />, tint: 'gray' },
   advanced: { icon: <Stethoscope weight="fill" />, tint: 'red' },
 };
 const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { snapshot: Snapshot; t: Translator; refresh: () => Promise<void>; initialTab: SettingsTab; onOpenSession(id: string): void }): JSX.Element => {
@@ -1290,6 +1291,7 @@ const SettingsPage = ({ snapshot, t, refresh, initialTab, onOpenSession }: { sna
     {tab === 'telegram' && <TelegramSettings providers={snapshot.providers} locale={snapshot.app.resolvedLocale} />}
     {tab === 'qq' && <QqSettings providers={snapshot.providers} locale={snapshot.app.resolvedLocale} />}
     {tab === 'wechat' && <WeChatSettings api={window.deskpet.wechat} locale={snapshot.app.resolvedLocale} />}
+    {tab === 'people' && <ChatBoundaries locale={snapshot.app.resolvedLocale} providers={snapshot.providers} activeId={snapshot.app.activeProviderId ?? null} openWeChat={() => setTab('wechat')} />}
     {tab === 'permissions' && <PermissionSettings permissions={snapshot.permissions} t={t} refresh={refresh} />}
     {tab === 'privacy' && <><DataSettings directory={snapshot.app.dataDirectory} t={t} />{window.deskpet.browser && <BrowserData clear={window.deskpet.browser.clear} locale={snapshot.app.resolvedLocale} />}<details className="settings-more"><summary>{zh ? '从旧版 DeskPet 导入' : 'Import from the older DeskPet'}</summary><MigrationSettings t={t} refresh={refresh} /></details></>}
     {tab === 'advanced' && <div><h2>{t('diagnostics.title')}</h2><button type="button" className="secondary" onClick={() => void window.deskpet.app.getDiagnostics().then(setDiagnostics)}>{t('diagnostics.refresh')}</button>{diagnostics === null ? null : <details className="settings-more"><summary>{snapshot.app.resolvedLocale === 'zh-CN' ? '诊断详情（技术信息）' : 'Diagnostic details (technical)'}</summary><pre>{JSON.stringify(diagnostics, null, 2)}</pre></details>}</div>}

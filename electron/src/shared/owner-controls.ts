@@ -13,5 +13,8 @@ export interface OwnerControlsAPI {
   /** Says in words what happened, since a setting changed again later is left alone. */
   undo(id: string): Promise<{ text: string; view: OwnerControlsView }>;
   keepTrial(scheduleId: string): Promise<void>;
+  /** Groups and friends get no answer while this is on. */
+  getGuestsPaused(): Promise<boolean>;
+  setGuestsPaused(paused: boolean): Promise<boolean>;
   onSettingsRequested(listener: (page: string) => void): () => void;
 }

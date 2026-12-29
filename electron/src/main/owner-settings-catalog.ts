@@ -22,6 +22,8 @@ export interface OwnerSettingsHost {
   look: { locale(): Locale; theme(): Theme; visible(): boolean; autoLaunch(): boolean; scale(): number;
     setLocale(value: Locale): Promise<void>; setTheme(value: Theme): Promise<void>; setVisible(value: boolean): Promise<void>; setAutoLaunch(value: boolean): Promise<void>; setScale(value: number): Promise<void> };
   autoMemory: { enabled(): boolean; set(enabled: boolean): Promise<void> };
+  /** Null while no group or friend can reach her. */
+  guests: null | { paused(): boolean; setPaused(paused: boolean): Promise<void> };
   folders: { list(): KnowledgeFolder[]; share(folder: string | null, level: KnowledgeSharing): Promise<void> };
   /** Null while WeChat is not connected on this Mac. */
   wechat: null | {
@@ -175,6 +177,8 @@ export function ownerSettingsCatalog(host: OwnerSettingsHost): OwnerSetting[] {
     } satisfies OwnerSetting,
     toggle('wechat', '微信自动回复', 'WeChat replies', () => !wechat.paused(), on => wechat.setPaused(!on), { words: ['微信监听'], tier: 'confirm',
       warning: (value, zh) => value === 'off' ? zh ? '停了以后，她在微信里收不到你的话，只能在桌面上重新打开。' : 'She will then not hear you in WeChat; only the desktop can turn it on again. ' : '' })] : []),
+    ...(host.guests ? [toggle('guests-paused', '只在和我的私聊里说话', 'Answer only me', () => host.guests!.paused(), on => host.guests!.setPaused(on),
+      { words: ['只理我', '只回我', '不理别人', '别理别人', '暂停群聊和好友'] })] : []),
     ...host.folders.list().map((folder): OwnerSetting => ({
       id: `folder:${folder.name ?? ''}`, name: folder.name === null ? { zh: '共享未分类笔记', en: 'Share loose notes' } : { zh: `共享文件夹「${folder.name}」`, en: `Share folder “${folder.name}”` },
       words: folder.name === null ? [] : [`共享${folder.name}`, folder.name], tier: 'confirm', options: onOffOptions, parse: onOff, show: showOnOff,
