@@ -226,9 +226,10 @@ export class LocalEngine {
         await this.#hold(this.#key(request));
         const body = JSON.parse(prepareProviderChatRequest(request).bodyText) as Record<string, unknown>;
         delete body.stream; delete body.stream_options;
-        // Stops exactly where the owner's next words will go, without starting an answer.
+        // Stops exactly where the owner's next words will go, without starting an answer. Everything else stays as in the
+        // message itself: a model may write how hard it should think into the very first line.
         this.#saved = false;
-        await this.#call('/v1/chat/completions', { ...body, max_tokens: 0, add_generation_prompt: false, reasoning_effort: 'none' }, ahead.signal);
+        await this.#call('/v1/chat/completions', { ...body, max_tokens: 0, add_generation_prompt: false }, ahead.signal);
         if (this.#next === request) this.#next = null;
       });
     } catch {
@@ -285,7 +286,7 @@ export class LocalEngine {
   #key(request: ProviderChatRequest): string {
     const end = request.messages.findIndex(message => message.role !== 'system');
     return createHash('sha256').update(JSON.stringify([this.#installed?.fingerprint, CONTEXT_TOKENS,
-      request.tools ?? [], request.messages.slice(0, end < 0 ? undefined : Math.max(1, end)).map(message => message.content).slice(0, 2)])).digest('hex').slice(0, 32);
+      request.reasoningEffort ?? null, request.tools ?? [], request.messages.slice(0, end < 0 ? undefined : Math.max(1, end)).map(message => message.content).slice(0, 2)])).digest('hex').slice(0, 32);
   }
 
   /** Slot files, starting and stopping never overlap. */

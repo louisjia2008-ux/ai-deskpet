@@ -34,13 +34,13 @@ const fakeServer = (states: () => string) => {
     if (url.endsWith('/health')) return reply();
     if ((init.headers as Record<string, string>).authorization !== 'Bearer engine-key') return reply(401);
     if (url.endsWith('/props')) return reply();
-    const body = JSON.parse(String(init.body)) as { filename?: string; messages?: unknown; max_tokens?: number; add_generation_prompt?: boolean };
+    const body = JSON.parse(String(init.body)) as { filename?: string; messages?: unknown; max_tokens?: number; add_generation_prompt?: boolean; reasoning_effort?: string };
     if (url.endsWith('action=save')) { log.push('save'); await writeFile(join(states(), body.filename!), slot); return reply(); }
     if (url.endsWith('action=restore')) { slot = await readFile(join(states(), body.filename!), 'utf8'); log.push(`restore ${slot}`); return reply(); }
     if (url.endsWith('action=erase')) { slot = ''; log.push('erase'); return reply(); }
     log.push('ahead');
     await Promise.race([hold ?? Promise.resolve(), new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))]);
-    slot = JSON.stringify(body.messages); log.push(`read ${body.max_tokens} ${body.add_generation_prompt}`);
+    slot = JSON.stringify(body.messages); log.push(`read ${body.max_tokens} ${body.add_generation_prompt}${body.reasoning_effort ? ` ${body.reasoning_effort}` : ''}`);
     return reply();
   });
   return { log, children, spawn, fetch, read: (text: string) => { slot = text; }, block: (promise: Promise<void> | null) => { hold = promise; } };
@@ -128,9 +128,12 @@ describe('LocalEngine', () => {
     await engine.prepare(request('rules', 'a')); engine.done();
     await engine.readAhead(request('rules', 'a', 'b'));
     expect(server.log).toContain('read 0 false');
+    // The thinking setting may be written into the first line the model reads.
+    await engine.readAhead({ ...request('rules', 'a', 'b'), reasoningEffort: 'none' });
+    expect(server.log).toContain('read 0 false none');
     server.block(new Promise(() => undefined));
     const ahead = engine.readAhead(request('rules', 'a', 'b', 'c', 'd'));
-    await vi.waitFor(() => expect(server.log.filter(line => line === 'ahead')).toHaveLength(2));
+    await vi.waitFor(() => expect(server.log.filter(line => line === 'ahead')).toHaveLength(3));
     await engine.prepare(request('rules', 'a', 'b', 'c'));
     await ahead;
     expect(engine.status().state).toBe('awake');

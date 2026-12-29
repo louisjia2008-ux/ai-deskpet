@@ -82,6 +82,7 @@ test('her own model wakes for a message, reads the next one ahead word for word,
     expect(chats[0]).toMatchObject({ stream: true });
     for (const [index, start] of ahead.slice(0, -1).entries()) {
       expect(start).toMatchObject({ max_tokens: 0, add_generation_prompt: false });
+      expect([start.reasoning_effort, start.tools]).toEqual([chats[index + 1]!.reasoning_effort, chats[index + 1]!.tools]);
       expect(start.messages.at(-1)).toMatchObject({ role: 'assistant' });
       // The whole point: the next real request begins with exactly what was read ahead.
       expect(chats[index + 1]!.messages.slice(0, start.messages.length)).toEqual(start.messages);

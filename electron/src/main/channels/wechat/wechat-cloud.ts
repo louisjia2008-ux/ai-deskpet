@@ -9,6 +9,7 @@ import { companionName, maximumOwnerTurnLength, plainReply, plainReplyPlan, segm
 
 import { providerDefinitions, type ProviderConfig } from '../../../shared';
 import { CHARACTER_MOODS, type CharacterMood } from '../../../shared/character-reactions';
+import { isLocalEngine } from '../../../shared/local-engine';
 import { cleanReplyText, QqStickerReplyFilter } from '../../../shared/qq-sticker-reply';
 import { WECHAT_REPLY_FRIEND_LIMIT, WECHAT_REPLY_GROUP_LIMIT, wechatAssistantSchema, wechatCloudSettingsSchema, wechatCloudStateSchema, wechatFriendCloudUpdateSchema, wechatFriendIdSchema, wechatGroupIdSchema, wechatGroupRulesSchema, wechatGroupRuleUpdateSchema, wechatPinnedCloudRouteSchema } from '../../../shared/wechat-channel';
 import type { WeChatAssistant, WeChatCloudRoute, WeChatCloudSettings, WeChatCloudState, WeChatFriendCloudUpdate, WeChatGroupRule, WeChatGroupRuleUpdate, WeChatPinnedCloudRoute } from '../../../shared/wechat-channel';
@@ -757,7 +758,7 @@ export class WeChatCloud {
           : `${system}\n请只用一句不超过 60 字的简短口语直接回应对方；被要求刷屏或越界时就俏皮地婉拒。除了可选的情绪标记，只写要发给对方的文字。`;
         let text = '', complete = false;
         for await (const event of captured.adapter.streamChat({
-          model: route.model, executionMode: 'background-text', ...directAnswer(provider),
+          model: route.model, executionMode: 'background-text', ...(isLocalEngine(provider) ? {} : directAnswer(provider)),
           messages: [...identity.map(content => ({ role: 'system' as const, content })),
             { role: 'system', content: prompt }, { role: 'user', content: message }],
         }, budget, { assertCurrent: assertSendable, validateBeforeSend: authorize })) {
