@@ -1,6 +1,6 @@
 import { OpenAICompatibleAdapter } from '../main/providers';
 import { providerFailureCode } from '../shared/provider-errors';
-import { providerUtilityCommandSchema } from './provider-protocol';
+import { providerUtilityCommandSchema, providerUtilityEnvelopeSchema } from './provider-protocol';
 import type { ProviderUtilityResponse } from './provider-protocol';
 import { providerNetworkFetch } from './provider-network';
 
@@ -13,7 +13,12 @@ const post = (response: ProviderUtilityResponse): void => port.postMessage(respo
 port.on('message', (messageEvent) => {
   void (async () => {
     const parsed = providerUtilityCommandSchema.safeParse(messageEvent.data);
-    if (!parsed.success) return;
+    if (!parsed.success) {
+      // Silence here would leave someone waiting for minutes.
+      const envelope = providerUtilityEnvelopeSchema.safeParse(messageEvent.data);
+      if (envelope.success && envelope.data.kind !== 'provider:cancel') post({ version: 1, kind: 'provider:error', requestId: envelope.data.requestId, errorCode: 'provider.failed' });
+      return;
+    }
     const command = parsed.data;
     if (command.kind === 'provider:cancel') {
       controllers.get(command.requestId)?.abort();
@@ -38,6 +43,8 @@ port.on('message', (messageEvent) => {
           model: command.request.model,
           ...(command.request.ollamaNumCtx === undefined ? {} : { ollamaNumCtx: command.request.ollamaNumCtx }),
           ...(command.request.ollamaKeepAlive === undefined ? {} : { ollamaKeepAlive: command.request.ollamaKeepAlive }),
+          ...(command.request.ollamaFormat === undefined ? {} : { ollamaFormat: command.request.ollamaFormat }),
+          ...(command.request.engineSlot === undefined ? {} : { engineSlot: command.request.engineSlot }),
           ...(command.request.wireProtocol === undefined ? {} : { wireProtocol: command.request.wireProtocol }),
           ...(command.request.executionMode === undefined ? {} : { executionMode: command.request.executionMode }),
           messages: command.request.messages.map((message) => ({

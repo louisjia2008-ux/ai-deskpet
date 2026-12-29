@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_OUTPUT_TOKENS } from '../shared/output-limits';
 import { providerResponseItemsSchema } from '../main/providers/response-items';
+import type { ProviderChatRequest } from '../main/providers/types';
 
 const providerConfig = z
   .object({
@@ -58,6 +59,7 @@ const request = z
     ollamaNumCtx: z.number().int().min(512).max(131_072).optional(),
     wireProtocol: z.literal('responses').optional(),
     ollamaKeepAlive: z.literal('30m').optional(),
+    ollamaFormat: z.record(z.string(), z.unknown()).optional(),
     messages: z.array(message).min(1).max(512),
     executionMode: z.literal('background-text').optional(),
     tools: z
@@ -68,6 +70,8 @@ const request = z
       .optional(),
     temperature: z.number().min(0).max(2).optional(),
     reasoningEffort: z.enum(['none', 'low', 'medium', 'high', 'xhigh']).optional(),
+    guest: z.literal(true).optional(),
+    engineSlot: z.number().int().min(0).max(15).optional(),
     maxOutputTokens: z.number().int().min(1).max(MAX_OUTPUT_TOKENS).optional(),
     outputTokenParameter: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
     contextBudget: z.object({
@@ -78,6 +82,11 @@ const request = z
     identity: z.object({ requestId: z.string().uuid(), bindingDigest: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
   })
   .strict();
+/** A field the helper does not know would make it drop the whole request, so a new one must be added above. */
+const everyField: Exclude<keyof ProviderChatRequest, keyof z.infer<typeof request>> extends never ? true : never = true;
+void everyField;
+/** Enough to tell the sender that its command was not understood. */
+export const providerUtilityEnvelopeSchema = z.object({ kind: z.string(), requestId: z.string().uuid() });
 
 export const providerUtilityCommandSchema = z.discriminatedUnion('kind', [
   z.object({ version: z.literal(1), kind: z.literal('provider:chat'), requestId: z.string().uuid(), credentials, request }).strict(),

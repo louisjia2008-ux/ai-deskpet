@@ -83,6 +83,22 @@ describe('real provider utility entry boundary', () => {
     expect(responses).toContainEqual(expect.objectContaining({ kind: 'provider:event', event: { type: 'text', text: 'Synthetic answer' } }));
   });
 
+  it('passes on the place in her own engine and a fixed answer format, and never drops a request in silence', async () => {
+    const done = (type: string, text: string) => new Response(text, { headers: { 'content-type': type } });
+    const engine = provider('lm-studio');
+    const slotted: ProviderChatRequest = { ...request(engine), engineSlot: 2, guest: true };
+    vi.mocked(net.fetch).mockResolvedValueOnce(done('text/event-stream', 'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+    expectMatchingWire(await dispatch(engine, slotted), slotted);
+    expect(JSON.parse(String(vi.mocked(net.fetch).mock.calls[0]?.[1]?.body))).toMatchObject({ id_slot: 2 });
+    const ollama = provider('ollama');
+    const shaped: ProviderChatRequest = { ...request(ollama), ollamaNumCtx: 8_192, ollamaFormat: { type: 'object' } };
+    vi.mocked(net.fetch).mockResolvedValueOnce(done('application/x-ndjson', '{"message":{"role":"assistant","content":"{}"},"done":true,"done_reason":"stop"}\n'));
+    expectMatchingWire(await dispatch(ollama, shaped), shaped);
+    expect(JSON.parse(String(vi.mocked(net.fetch).mock.calls[1]?.[1]?.body))).toMatchObject({ format: { type: 'object' } });
+    const unknown = await dispatch(engine, { ...request(engine), somethingNew: 1 } as ProviderChatRequest);
+    expect(unknown).toEqual([expect.objectContaining({ kind: 'provider:error' })]);
+  });
+
   it('retains encrypted reasoning and function items through the second tool round without changing its host body hash', async () => {
     const config = provider();
     const output: ProviderResponseItem[] = [
