@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { AtomicJsonStore } from '../persistence';
 import { prepareProviderChatRequest } from '../providers/request-budget';
 import { pruneStates, seal, unseal } from './saved-state';
-import { LOCAL_ENGINE_PORT, defaultLocalEngineSettings, localEngineSettingsSchema } from '../../shared/local-engine';
+import { ENGINE_PLACES, LOCAL_ENGINE_PORT, defaultLocalEngineSettings, localEngineSettingsSchema } from '../../shared/local-engine';
 import type { ProviderChatRequest, ProviderModelInspection } from '../providers/types';
 import type { LocalEngineProblem, LocalEngineSettings, LocalEngineStatus } from '../../shared/local-engine';
 
@@ -22,27 +22,30 @@ const START_LIMIT_MS = 120_000;
 const EXIT_GRACE_MS = 8_000;
 /** Private chat, desktop chat, a group, background work: each reads its own rules first. */
 const KEPT_STATES = 6;
+/** Less new text than this is read again faster than it is worth writing hundreds of megabytes for. */
+const WORTH_SAVING_CHARS = 700;
 const SLOT_FILE = 'reading.bin';
 const CONTEXT_TOKENS = 32_768;
 /** Left for everything else on the Mac when the whole model goes into memory. */
 const SPARE_BYTES = 4 * 1024 ** 3;
 
 /**
- * How the engine runs. Measured with Qwen4-35B-A3B on an M4 Pro with 64 GB, 12 recorded WeChat turns:
- *   whole: 25 GB, 47 words a second, a reply in 1.0 s.
- *   light: 8 GB, 22 words a second, a reply in 2.9 s. Each word needs only a few of the model's experts;
- *          the busiest stay in memory and the rest are read from the file when their turn comes.
+ * How the engine runs. Measured with Qwen4-35B-A3B on an M4 Pro with 64 GB:
+ *   whole: 27 GB. Alone 45 words a second; four at once 81 together, and someone writing meanwhile waits 0.1 s
+ *          for the first word instead of 33 s. Guessing words ahead helps one conversation and slows four, so it is off.
+ *   light: 8 GB, 22 words a second. Each word needs only a few of the model's experts; the busiest stay in memory
+ *          and the rest are read from the file when their turn comes. One conversation at a time.
  *   plain: for a model that knows neither trick.
  */
 export type EngineMode = 'whole' | 'light' | 'plain';
+const placesIn = (mode: EngineMode): number => mode === 'whole' ? ENGINE_PLACES : 1;
 export const engineArguments = (input: { model: string; stateDir: string; port: number; mode: EngineMode }): string[] => [
   '--model', input.model, '--host', '127.0.0.1', '--port', String(input.port), '--offline', '--no-ui', '--jinja', '--no-warmup',
-  '--ctx-size', String(CONTEXT_TOKENS), '--parallel', '1', '--cache-ram', '0', '--slot-save-path', input.stateDir,
+  '--ctx-size', String(CONTEXT_TOKENS), '--parallel', String(placesIn(input.mode)), ...(placesIn(input.mode) > 1 ? ['--kv-unified'] : []), '--cache-ram', '0', '--slot-save-path', input.stateDir,
   // She thinks for a sentence or two by herself; this only stops a runaway.
   '--reasoning-budget', '800',
-  // The model guesses its next words and checks them together.
-  ...(input.mode === 'plain' ? [] : ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '2']),
-  ...(input.mode === 'light' ? ['--cpu-moe', '--moe-cache-mib', '3000', '--no-repack'] : []),
+  // Alone, the model guesses its next words and checks them together.
+  ...(input.mode === 'light' ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '2', '--cpu-moe', '--moe-cache-mib', '3000', '--no-repack'] : []),
 ];
 
 /** Memory the Mac could give away right now: everything not held by programs or the system. File copies do not count. */
@@ -108,12 +111,27 @@ type Options = {
   changed?: () => void;
 };
 
+/** One of the engine's places: whose reading it holds, and whether that is on disk too. */
+interface Place { slot: number; key: string | null; words: string; saved: string | null; busy: boolean; at: number }
+
+/** A request that holds a place until `done`. */
+export interface EngineTurn { slot: number; done(): void }
+
+const wordsOf = (request: ProviderChatRequest): string => request.messages.map(message => message.content).join('\n');
+/** How much of `words` was not yet there, counted from where the two first differ. */
+const added = (before: string | null, words: string): number => {
+  if (before === null) return words.length;
+  let same = 0;
+  while (same < before.length && before[same] === words[same]) same++;
+  return words.length - same;
+};
+
 /**
  * Runs a language model inside the app only while she needs it.
  *
  * Reading is what makes a model on this Mac slow, so nothing is read twice: what she has read is written
  * down before she sleeps and picked up again when she wakes, and what the next message will build on is
- * read ahead while nobody waits.
+ * read ahead while nobody waits. Several conversations can be answered at once, each from its own place.
  */
 export class LocalEngine {
   readonly #store: AtomicJsonStore<LocalEngineSettings>;
@@ -125,12 +143,16 @@ export class LocalEngine {
   #child: ChildProcess | null = null;
   #starting: Promise<void> | null = null;
   #ready = false;
-  /** Whose reading the model holds right now. */
-  #live: string | null = null;
-  #saved = false;
-  #ahead: AbortController | null = null;
-  #next: ProviderChatRequest | null = null;
-  #busy = false;
+  #places: Place[] = [];
+  /** Requests waiting for a place to become free. */
+  readonly #queue = new Set<() => void>();
+  /** Head starts wanted, and those being read right now. */
+  readonly #next = new Map<string, ProviderChatRequest>();
+  /** The words each saved reading covers. */
+  readonly #written = new Map<string, string>();
+  readonly #aheads = new Map<string, { controller: AbortController; ended: Promise<void> }>();
+  /** Requests between `prepare` and `done`. */
+  #turns = 0;
   #restMs = IDLE_MS;
   /** This model does not start with the faster settings. */
   #plain = false;
@@ -171,7 +193,7 @@ export class LocalEngine {
 
   /** Someone is about to need her: start loading while the message is still being prepared. */
   warm(): void {
-    if (this.#installed === null || this.#disposed || this.#busy) return;
+    if (this.#installed === null || this.#disposed || this.#turns > 0) return;
     this.#clearIdle();
     this.#restMs = Math.max(this.#restMs, WARM_REST_MS);
     void this.#start().catch(() => undefined).finally(() => this.#rest());
@@ -183,72 +205,105 @@ export class LocalEngine {
     try { await this.#exclusive(() => this.#start()); } finally { this.#rest(); }
   }
 
-  /** Before a request goes out: awake, and holding what this conversation has already read. */
-  async prepare(request: ProviderChatRequest, signal?: AbortSignal): Promise<void> {
-    this.#busy = true;
-    this.#restMs = request.executionMode === 'background-text' ? BRIEF_REST_MS : this.options.idleMs ?? IDLE_MS;
-    this.#ahead?.abort();
+  /** Before a request goes out: awake, with a place that holds what this conversation has already read. */
+  async prepare(request: ProviderChatRequest, signal?: AbortSignal): Promise<EngineTurn> {
+    const rest = request.executionMode === 'background-text' ? BRIEF_REST_MS : this.options.idleMs ?? IDLE_MS;
+    this.#restMs = this.#turns > 0 ? Math.max(this.#restMs, rest) : rest;
+    this.#turns++;
     this.#clearIdle();
-    await this.#exclusive(async () => {
+    let place: Place | null = null;
+    const done = (): void => {
+      if (this.#turns > 0) this.#turns--;
+      if (place) this.#free(place);
+      if (this.#next.size > 0) void this.#readNext(); else this.#rest();
+    };
+    try {
       signal?.throwIfAborted();
-      await this.#start();
-      signal?.throwIfAborted();
+      await this.#exclusive(() => this.#start());
       const key = this.#key(request);
       // What was to be read ahead for this conversation is about to be read anyway.
-      if (this.#next && this.#key(this.#next) === key) this.#next = null;
-      await this.#hold(key);
-      this.#saved = false;
-    });
-  }
-
-  /** The request is over, whatever became of it. */
-  done(): void {
-    this.#busy = false;
-    if (this.#next) void this.#readNext(); else this.#rest();
+      this.#next.delete(key);
+      const ahead = this.#aheads.get(key);
+      if (ahead) { ahead.controller.abort(); await ahead.ended; }
+      place = await this.#claim(key, signal);
+      const claimed = place;
+      await this.#exclusive(async () => { signal?.throwIfAborted(); await this.#hold(claimed, key); });
+      place.words = wordsOf(request);
+      let over = false;
+      return { slot: place.slot, done: () => { if (!over) { over = true; done(); } } };
+    } catch (error) { done(); throw error; }
   }
 
   /** Nobody is waiting at the desk: sleep again right away. */
-  restSoon(): void { this.#restMs = BRIEF_REST_MS; if (this.#idle !== null) this.#rest(); }
+  restSoon(): void { if (this.#turns === 0) this.#restMs = BRIEF_REST_MS; if (this.#idle !== null) this.#rest(); }
 
   /** While nobody waits: read what the next message of this conversation will build on. */
   readAhead(request: ProviderChatRequest): Promise<void> {
-    this.#next = request;
-    return this.#busy ? Promise.resolve() : this.#readNext();
+    this.#next.set(this.#key(request), request);
+    return this.#readNext();
   }
 
+  /** Head starts take places nobody needs, one after another. */
   async #readNext(): Promise<void> {
-    const request = this.#next;
-    // A model that already went back to sleep is not woken for a head start.
-    if (!request || !this.#ready || this.#disposed) { this.#rest(); return; }
-    this.#ahead?.abort();
-    const ahead = new AbortController(); this.#ahead = ahead;
-    this.#clearIdle();
-    try {
-      await this.#exclusive(async () => {
-        if (!this.#ready || this.#busy || ahead.signal.aborted) return;
-        await this.#hold(this.#key(request));
-        const body = JSON.parse(prepareProviderChatRequest(request).bodyText) as Record<string, unknown>;
-        delete body.stream; delete body.stream_options;
-        // Stops exactly where the owner's next words will go, without starting an answer. Everything else stays as in the
-        // message itself: a model may write how hard it should think into the very first line.
-        this.#saved = false;
-        await this.#call('/v1/chat/completions', { ...body, max_tokens: 0, add_generation_prompt: false }, ahead.signal);
-        if (this.#next === request) this.#next = null;
+    for (const [key, request] of [...this.#next]) {
+      // A model that already went back to sleep is not woken for a head start.
+      if (!this.#ready || this.#disposed) break;
+      if (this.#next.get(key) !== request || this.#aheads.has(key)) continue;
+      const place = this.#pick(key);
+      if (!place) break;
+      place.busy = true; this.#next.delete(key);
+      this.#clearIdle();
+      const controller = new AbortController();
+      const ended = this.#read(place, key, request, controller.signal).catch(() => {
+        // When someone else needed the place, it is tried again afterwards; any other failure is not repeated.
+        if (controller.signal.reason === 'place' && !this.#next.has(key)) this.#next.set(key, request);
+      }).finally(() => { this.#aheads.delete(key); this.#free(place); });
+      this.#aheads.set(key, { controller, ended });
+      await ended;
+    }
+    this.#rest();
+  }
+
+  async #read(place: Place, key: string, request: ProviderChatRequest, signal: AbortSignal): Promise<void> {
+    await this.#exclusive(() => this.#hold(place, key));
+    signal.throwIfAborted();
+    const body = JSON.parse(prepareProviderChatRequest(request).bodyText) as Record<string, unknown>;
+    delete body.stream; delete body.stream_options;
+    place.words = wordsOf(request);
+    // Stops exactly where the owner's next words will go, without starting an answer. Everything else stays as in the
+    // message itself: a model may write how hard it should think into the very first line.
+    await this.#call('/v1/chat/completions', { ...body, id_slot: place.slot, max_tokens: 0, add_generation_prompt: false }, signal);
+  }
+
+  /** The place that already holds this conversation, else an unused one, else the one used longest ago. */
+  #pick(key: string): Place | null {
+    const free = this.#places.filter(place => !place.busy);
+    return free.find(place => place.key === key) ?? free.find(place => place.key === null)
+      ?? free.sort((a, b) => a.at - b.at)[0] ?? null;
+  }
+
+  async #claim(key: string, signal?: AbortSignal): Promise<Place> {
+    for (;;) {
+      signal?.throwIfAborted();
+      if (!this.#ready) throw new Error('provider.unavailable');
+      const place = this.#pick(key);
+      if (place) { place.busy = true; return place; }
+      // A head start gives way to someone who is waiting.
+      for (const { controller } of this.#aheads.values()) controller.abort('place');
+      await new Promise<void>(resolve => {
+        const go = (): void => { this.#queue.delete(go); signal?.removeEventListener('abort', go); resolve(); };
+        this.#queue.add(go); signal?.addEventListener('abort', go, { once: true });
       });
-    } catch {
-      // Only a head start. When a message interrupted it, it is tried again afterwards; any other failure is not repeated.
-      if (!ahead.signal.aborted && this.#next === request) this.#next = null;
-    } finally {
-      if (this.#ahead === ahead) this.#ahead = null;
-      this.#rest();
     }
   }
+
+  #free(place: Place): void { place.busy = false; place.at = Date.now(); for (const go of [...this.#queue]) go(); }
 
   /** Give the memory back soon unless the conversation goes on. */
   #rest(): void {
     this.#clearIdle();
-    if (this.#child === null || this.#busy || this.#disposed) return;
-    this.#idle = setTimeout(() => { if (!this.#busy) void this.sleep(); }, this.#restMs);
+    if (this.#child === null || this.#turns > 0 || this.#aheads.size > 0 || this.#disposed) return;
+    this.#idle = setTimeout(() => { if (this.#turns === 0) void this.sleep(); }, this.#restMs);
     this.#idle.unref?.();
   }
 
@@ -261,21 +316,22 @@ export class LocalEngine {
 
   /** The owner had something forgotten: nothing she has read may bring it back. */
   async forget(): Promise<void> {
-    this.#next = null;
-    this.#ahead?.abort();
+    this.#next.clear();
+    for (const { controller } of this.#aheads.values()) controller.abort();
     await this.#exclusive(async () => {
       // Without a name, what the model holds right now is never written down either.
-      this.#live = null; this.#saved = true;
+      for (const place of this.#places) { place.key = null; place.saved = null; }
+      this.#written.clear();
       await pruneStates(this.#states, 0);
-      if (this.#ready) await this.#call('/slots/0?action=erase', {}).catch(() => undefined);
+      if (this.#ready) for (const place of this.#places) await this.#call(`/slots/${place.slot}?action=erase`, {}).catch(() => undefined);
     });
   }
 
   async sleep(): Promise<void> {
-    this.#ahead?.abort();
+    for (const { controller } of this.#aheads.values()) controller.abort();
     this.#clearIdle();
     await this.#exclusive(async () => {
-      if (this.#ready) await this.#save().catch(() => undefined);
+      if (this.#ready) for (const place of this.#places) await this.#save(place).catch(() => undefined);
       await this.#stop();
     });
   }
@@ -299,12 +355,11 @@ export class LocalEngine {
     return run;
   }
 
-  async #hold(key: string): Promise<void> {
-    if (this.#live === key) return;
-    await this.#save().catch(() => undefined);
-    this.#live = key;
-    this.#saved = true;
-    await this.#restore(key).catch(async () => {
+  async #hold(place: Place, key: string): Promise<void> {
+    if (place.key === key) return;
+    await this.#save(place).catch(() => undefined);
+    place.key = key; place.words = ''; place.saved = null;
+    await this.#restore(place, key).catch(async () => {
       // Unreadable or from another version: reading it again is always possible.
       await rm(this.#sealed(key), { force: true });
     });
@@ -312,24 +367,29 @@ export class LocalEngine {
 
   #sealed(key: string): string { return join(this.#states, `${key}.sealed`); }
 
-  async #save(): Promise<void> {
-    const key = this.#live;
-    if (key === null || this.#saved) return;
+  /** Writes a place down unless almost all of it is already on disk. */
+  async #save(place: Place): Promise<void> {
+    const { key, words } = place;
+    if (key === null || words === '' || added(place.saved ?? this.#written.get(key) ?? null, words) < WORTH_SAVING_CHARS) return;
     const plain = join(this.#states, SLOT_FILE);
     try {
-      await this.#call('/slots/0?action=save', { filename: SLOT_FILE });
+      await this.#call(`/slots/${place.slot}?action=save`, { filename: SLOT_FILE });
       await seal(plain, this.#sealed(key), await this.options.stateKey());
-      this.#saved = true;
+      place.saved = words;
+      // Only this run of the app remembers what a file holds; after a restart it is written once more.
+      this.#written.delete(key); this.#written.set(key, words);
+      for (const old of [...this.#written.keys()].slice(0, -KEPT_STATES)) this.#written.delete(old);
       await pruneStates(this.#states, KEPT_STATES);
     } finally { await rm(plain, { force: true }); }
   }
 
-  async #restore(key: string): Promise<void> {
-    if (await fileInfo(this.#sealed(key)) === null) return;
+  async #restore(place: Place, key: string): Promise<void> {
+    if (await fileInfo(this.#sealed(key)) === null) { this.#written.delete(key); return; }
     const plain = join(this.#states, SLOT_FILE);
     try {
       await unseal(this.#sealed(key), plain, await this.options.stateKey());
-      await this.#call('/slots/0?action=restore', { filename: SLOT_FILE });
+      await this.#call(`/slots/${place.slot}?action=restore`, { filename: SLOT_FILE });
+      place.saved = this.#written.get(key) ?? null;
     } finally { await rm(plain, { force: true }); }
   }
 
@@ -390,12 +450,12 @@ export class LocalEngine {
       // Nothing from the app's environment. The key stays out of the process list.
       env: { PATH: '/usr/bin:/bin', HOME: homedir(), LLAMA_API_KEY: apiKey, LLAMA_MOE_CACHE_WARMUP: '0' },
     });
-    this.#child = child; this.#live = null; this.#saved = true;
+    this.#child = child; this.#places = [];
     let gone = false;
     const exited = (): void => {
       gone = true;
       if (this.#child !== child) return;
-      this.#child = null; this.#ready = false; this.#live = null;
+      this.#child = null; this.#lost();
       this.options.changed?.();
     };
     child.once('error', exited); child.once('exit', exited);
@@ -405,7 +465,8 @@ export class LocalEngine {
       const healthy = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${this.#port}/health`, { redirect: 'error', signal: AbortSignal.timeout(2_000) })
         .then(async response => { await response.arrayBuffer(); return response.ok; }, () => false);
       // Something else may already answer at this address; only her own engine knows the key.
-      if (healthy && !gone && await this.#owns()) { this.#ready = true; this.#mode = mode; this.#problem = null; return 'ready'; }
+      if (healthy && !gone && await this.#owns()) { this.#places = Array.from({ length: placesIn(mode) }, (_, slot) => ({ slot, key: null, words: '', saved: null, busy: false, at: 0 }));
+        this.#ready = true; this.#mode = mode; this.#problem = null; return 'ready'; }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     if (gone) return 'quit';
@@ -413,9 +474,12 @@ export class LocalEngine {
     return 'late';
   }
 
+  /** The process is gone, and with it every place; whoever waited for one finds out. */
+  #lost(): void { this.#ready = false; this.#places = []; for (const go of [...this.#queue]) go(); }
+
   async #stop(): Promise<void> {
     const child = this.#child;
-    this.#child = null; this.#ready = false; this.#live = null;
+    this.#child = null; this.#lost();
     if (child === null) return;
     if (child.exitCode === null && child.signalCode === null) {
       await new Promise<void>(resolve => {

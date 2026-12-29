@@ -70,4 +70,17 @@ describe('inference admission resource pools', () => {
     expect(states.at(-1)).toBe('b3:running');
     (await ask('c3', 'foreground'))();
   });
+
+  it('runs requests of one model beside each other and never two models', async () => {
+    const admission = new InferenceAdmission(), own = { resourceKey: 'mac', capacity: 4, share: 'engine' }, other = { resourceKey: 'mac' };
+    const owner = await admission.acquire('foreground', undefined, own), group = await admission.acquire('background', undefined, own);
+    const order: string[] = [];
+    const ollama = admission.acquire('background', undefined, other).then(release => { order.push('ollama'); return release; });
+    // Behind another model in line, a request of the running one waits too, or the other would never get its turn.
+    const late = admission.acquire('background', undefined, own).then(release => { order.push('late'); return release; });
+    owner(); await Promise.resolve();
+    expect(order).toEqual([]);
+    group(); (await ollama)(); await late;
+    expect(order).toEqual(['ollama', 'late']);
+  });
 });

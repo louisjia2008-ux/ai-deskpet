@@ -13,6 +13,8 @@ export const defaultLocalEngineSettings = (): LocalEngineSettings => ({ dir: nul
  * so an older build still opens the profile and only finds a service that is not running. */
 export const LOCAL_ENGINE_ID = '3d0e6f52-7c1b-4f0e-9a55-6b1f0c2d8e41';
 export const LOCAL_ENGINE_PORT = 18_440;
+/** Conversations she can answer at the same moment, each with what it has read still in place. */
+export const ENGINE_PLACES = 4;
 export const LOCAL_ENGINE_URL = `http://127.0.0.1:${LOCAL_ENGINE_PORT}/v1`;
 export const isLocalEngine = (provider: Pick<ProviderConfig, 'id' | 'kind' | 'baseUrl'>): boolean =>
   provider.id === LOCAL_ENGINE_ID && provider.kind === 'lm-studio' && provider.baseUrl.replace(/\/+$/u, '') === LOCAL_ENGINE_URL;

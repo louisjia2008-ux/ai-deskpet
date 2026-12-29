@@ -10,8 +10,10 @@ import type { ProviderModelInspection } from './types';
 import { assertProviderRequestBinding, normalizedProviderBaseUrl, prepareProviderChatRequest, providerBindingFingerprint } from './request-budget';
 import { InferenceAdmission } from './inference-admission';
 import { chatRequestLimits } from './chat-request-policy';
+import { ENGINE_PLACES, isLocalEngine } from '../../shared/local-engine';
 
 /** Aliases of a local server share one slot, across models and provider records: two models at once would not fit in memory.
+ * Her own engine is one model with several places, so requests to it may run beside each other.
  * Each remote origin takes a few at a time, so one long reply does not hold up another conversation. */
 const LOCAL_MODEL_POOL = 'local-machine';
 const REMOTE_CAPACITY = 3;
@@ -23,10 +25,9 @@ const inferenceResourceKey = (provider: ProviderConfig): string => {
 };
 
 export interface ProviderDispatchHooks {
-  /** The only model slot on this Mac is held: make room, and wake the model that will answer. */
-  beforeLocalModel?(signal: AbortSignal, provider: ProviderConfig, request: ProviderChatRequest): Promise<void>;
-  /** Still inside the slot, whatever the outcome. */
-  afterLocalModel?(provider: ProviderConfig): void;
+  /** A model slot on this Mac is held: make room, and wake the model that will answer. Her own engine names the place
+   * that holds this conversation, until `done`. */
+  beforeLocalModel?(signal: AbortSignal, provider: ProviderConfig, request: ProviderChatRequest): Promise<{ slot: number; done(): void } | void>;
   /** What the app knows by itself about a service it runs. Null for every other service. */
   inspectOwn?(provider: ProviderConfig): ProviderModelInspection | null;
   prepared(record: { requestId: string; bindingDigest: string; bodySHA256: string; providerId: string; model: string;
@@ -246,11 +247,11 @@ export class ProviderService {
       adapter: {
         async *streamChat(request, signal, options) {
           const release = await admission.acquire(request.executionMode === 'background-text' ? 'background' : 'foreground', signal,
-            { ...options, resourceKey, capacity: resourceKey === LOCAL_MODEL_POOL ? 1 : REMOTE_CAPACITY });
+            { ...options, resourceKey, ...(isLocalEngine(provider) ? { capacity: ENGINE_PLACES, share: provider.id } : { capacity: resourceKey === LOCAL_MODEL_POOL ? 1 : REMOTE_CAPACITY }) });
           let preparedRecord: Parameters<ProviderDispatchHooks['prepared']>[0] | undefined;
-          let adapterEntered = false, preparing = false;
+          let adapterEntered = false, turn: { slot: number; done(): void } | void = undefined;
           try {
-          if (resourceKey === LOCAL_MODEL_POOL) { preparing = true; await hooks?.beforeLocalModel?.(signal ?? new AbortController().signal, provider, request); }
+          if (resourceKey === LOCAL_MODEL_POOL) { turn = await hooks?.beforeLocalModel?.(signal ?? new AbortController().signal, provider, request); }
           options?.assertCurrent?.();
           await assertCredentialCurrent();
           if (signal?.aborted) throw new DOMException('Provider request cancelled.', 'AbortError');
@@ -266,6 +267,7 @@ export class ProviderService {
             outputTokenParameter: request.outputTokenParameter ?? limits.outputTokenParameter,
             contextBudget: request.contextBudget ?? limits.contextBudget,
             identity: request.identity ?? { requestId: randomUUID(), bindingDigest },
+            ...(turn ? { engineSlot: turn.slot } : {}),
           };
           assertProviderRequestBinding(provider, finalRequest);
           const prepared = prepareProviderChatRequest(finalRequest);
@@ -300,7 +302,7 @@ export class ProviderService {
               catch { /* Keep the original failure and the conservative reservation if durable cleanup is uncertain. */ }
             }
             throw error;
-          } finally { try { if (preparing) hooks?.afterLocalModel?.(provider); } finally { release(); } }
+          } finally { try { turn?.done(); } finally { release(); } }
         },
         listModels: async (signal) => { await assertCredentialCurrent(); return original.listModels(signal); },
         ...(own ? { inspectModel: async () => { await assertCredentialCurrent(); return own; } }

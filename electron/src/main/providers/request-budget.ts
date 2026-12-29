@@ -145,6 +145,7 @@ const wireRequest = (request: ProviderChatRequest) => {
     })),
     stream: true,
     stream_options: { include_usage: true },
+    ...(request.engineSlot === undefined ? {} : { id_slot: request.engineSlot }),
     ...(request.ollamaKeepAlive ? { keep_alive: request.ollamaKeepAlive } : {}),
     ...(request.executionMode === 'background-text' ? { tool_choice: 'none' } : {}),
     ...(request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort }),

@@ -34,6 +34,8 @@ export interface ProviderChatRequest {
   tools?: ProviderToolDefinition[];
   temperature?: number;
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+  /** Her own engine: the place that already holds this conversation. */
+  engineSlot?: number;
   maxOutputTokens?: number;
   outputTokenParameter?: 'max_tokens' | 'max_completion_tokens';
   contextBudget?: {

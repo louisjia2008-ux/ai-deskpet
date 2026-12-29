@@ -792,9 +792,10 @@ export class AppController {
       beforeLocalModel: async (signal, provider, request) => {
         await this.#embeddings.assertReleased(signal);
         // Two chat models would not fit in memory together.
-        await (isLocalEngine(provider) ? this.#engine.prepare(request, signal) : this.#engine.sleep());
+        if (isLocalEngine(provider)) return this.#engine.prepare(request, signal);
+        await this.#engine.sleep();
+        return undefined;
       },
-      afterLocalModel: provider => { if (isLocalEngine(provider)) this.#engine.done(); },
       inspectOwn: provider => isLocalEngine(provider) ? localEngineInspection : null,
       prepared: async (record) => { await this.#primeCatalogPrice(record.providerId); await this.#usage.prepare(record); await this.#jobs.prepare(record); await this.#events.emit(record.requestId, 'model', 'queued', 'Provider request prepared.', { route: 'provider.request', ...record }); },
       notDispatched: (record, outcome) => this.#usage.releaseUndispatched(record, outcome),

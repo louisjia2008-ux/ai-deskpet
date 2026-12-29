@@ -16,15 +16,15 @@ const install = async (): Promise<void> => {
   await writeFile(join(folder, 'model', 'Her-Q4-00001-of-00002.gguf'), 'one'); await writeFile(join(folder, 'model', 'Her-Q4-00002-of-00002.gguf'), 'two');
 };
 const request = (rules: string, ...said: string[]): ProviderChatRequest => ({ model: 'local', maxOutputTokens: 100, messages: [
-  { role: 'system', content: rules }, { role: 'system', content: 'working rules' }, ...said.map((content, index) => ({ role: index % 2 ? 'assistant' as const : 'user' as const, content }))] });
+  { role: 'system', content: rules.padEnd(800, '.') }, { role: 'system', content: 'working rules' }, ...said.map((content, index) => ({ role: index % 2 ? 'assistant' as const : 'user' as const, content }))] });
 
-/** Stands in for llama-server: its slot is a string that can be written to and read from a file. */
+/** Stands in for llama-server: each of its slots is a string that can be written to and read from a file. */
 const fakeServer = (states: () => string) => {
-  const log: string[] = []; let slot = '', up = false, hold: Promise<void> | null = null;
+  const log: string[] = []; let slots: string[] = ['', '', '', ''], up = false, hold: Promise<void> | null = null;
   const children: Array<EventEmitter & { kill: (signal: string) => boolean; pid: number; exitCode: number | null; signalCode: null }> = [];
   const spawn = vi.fn(() => {
     const child = Object.assign(new EventEmitter(), { pid: 99_999_999, exitCode: null as number | null, signalCode: null,
-      kill: (signal: string) => { log.push(signal); up = false; slot = ''; child.exitCode = 0; void Promise.resolve().then(() => child.emit('exit', 0)); return true; } });
+      kill: (signal: string) => { log.push(signal); up = false; slots = ['', '', '', '']; child.exitCode = 0; void Promise.resolve().then(() => child.emit('exit', 0)); return true; } });
     children.push(child); up = true; log.push('start');
     return child;
   });
@@ -34,16 +34,17 @@ const fakeServer = (states: () => string) => {
     if (url.endsWith('/health')) return reply();
     if ((init.headers as Record<string, string>).authorization !== 'Bearer engine-key') return reply(401);
     if (url.endsWith('/props')) return reply();
-    const body = JSON.parse(String(init.body)) as { filename?: string; messages?: unknown; max_tokens?: number; add_generation_prompt?: boolean; reasoning_effort?: string };
-    if (url.endsWith('action=save')) { log.push('save'); await writeFile(join(states(), body.filename!), slot); return reply(); }
-    if (url.endsWith('action=restore')) { slot = await readFile(join(states(), body.filename!), 'utf8'); log.push(`restore ${slot}`); return reply(); }
-    if (url.endsWith('action=erase')) { slot = ''; log.push('erase'); return reply(); }
+    const body = JSON.parse(String(init.body)) as { filename?: string; messages?: unknown; max_tokens?: number; add_generation_prompt?: boolean; reasoning_effort?: string; id_slot?: number };
+    const at = Number(/\/slots\/(\d)/u.exec(url)?.[1]);
+    if (url.endsWith('action=save')) { log.push(`save ${at}`); await writeFile(join(states(), body.filename!), slots[at]!); return reply(); }
+    if (url.endsWith('action=restore')) { slots[at] = await readFile(join(states(), body.filename!), 'utf8'); log.push(`restore ${at} ${slots[at]}`); return reply(); }
+    if (url.endsWith('action=erase')) { slots[at] = ''; log.push(`erase ${at}`); return reply(); }
     log.push('ahead');
     await Promise.race([hold ?? Promise.resolve(), new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))]);
-    slot = JSON.stringify(body.messages); log.push(`read ${body.max_tokens} ${body.add_generation_prompt}${body.reasoning_effort ? ` ${body.reasoning_effort}` : ''}`);
+    slots[body.id_slot!] = JSON.stringify(body.messages); log.push(`read ${body.id_slot} ${body.max_tokens} ${body.add_generation_prompt}${body.reasoning_effort ? ` ${body.reasoning_effort}` : ''}`);
     return reply();
   });
-  return { log, children, spawn, fetch, read: (text: string) => { slot = text; }, block: (promise: Promise<void> | null) => { hold = promise; } };
+  return { log, children, spawn, fetch, read: (text: string, slot = 0) => { slots[slot] = text; }, block: (promise: Promise<void> | null) => { hold = promise; } };
 };
 type Server = ReturnType<typeof fakeServer>;
 const engineWith = async (server: Server, idleMs = 60_000, available = 64 * 1024 ** 3): Promise<LocalEngine> => {
@@ -79,13 +80,13 @@ describe('LocalEngine', () => {
     const server = fakeServer(states), engine = await engineWith(server);
     expect(engine.status().state).toBe('asleep');
     expect(server.spawn).not.toHaveBeenCalled();
-    await engine.prepare(request('rules', 'hello'));
-    expect(engine.status().state).toBe('awake');
-    server.read(secretWords);
+    const turn = await engine.prepare(request('rules', 'hello'));
+    expect(turn.slot).toBe(0); expect(engine.status().state).toBe('awake');
+    server.read(secretWords); turn.done();
     await engine.sleep();
     expect(engine.status().state).toBe('asleep');
     await engine.prepare(request('rules', 'hello', 'hi', 'again'));
-    expect(server.log).toEqual(['start', 'save', 'SIGTERM', 'start', `restore ${secretWords}`]);
+    expect(server.log).toEqual(['start', 'save 0', 'SIGTERM', 'start', `restore 0 ${secretWords}`]);
   });
 
   it('keeps nothing readable on disk', async () => {
@@ -99,10 +100,10 @@ describe('LocalEngine', () => {
 
   it('forgets everything it has read when the owner deletes something', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
-    await engine.prepare(request('a group', 'x')); server.read('group');
-    await engine.prepare(request('rules', 'hello')); server.read(secretWords);
-    await engine.forget(); engine.done(); await engine.sleep();
-    expect(server.log.slice(-2)).toEqual(['erase', 'SIGTERM']);
+    const group = await engine.prepare(request('a group', 'x')), owner = await engine.prepare(request('rules', 'hello'));
+    server.read('group', group.slot); server.read(secretWords, owner.slot);
+    await engine.forget(); group.done(); owner.done(); await engine.sleep();
+    expect(server.log.slice(-5)).toEqual(['erase 0', 'erase 1', 'erase 2', 'erase 3', 'SIGTERM']);
     expect(await readdir(states())).toEqual([]);
   });
 
@@ -115,40 +116,72 @@ describe('LocalEngine', () => {
     expect(await readdir(states())).toEqual([]);
   });
 
-  it('gives each set of rules its own reading', async () => {
+  it('answers four conversations at once, each from its own place, and makes a fifth wait', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
-    await engine.prepare(request('private chat', 'a')); server.read('private');
-    await engine.prepare(request('a group', 'b')); server.read('group');
-    await engine.prepare(request('private chat', 'a', 'b', 'c'));
-    expect(server.log).toEqual(['start', 'save', 'save', 'restore private']);
+    const turns = await Promise.all(['owner', 'group one', 'group two', 'friend'].map(name => engine.prepare(request(name, 'hi'))));
+    expect(turns.map(turn => turn.slot).sort()).toEqual([0, 1, 2, 3]);
+    let seated = false;
+    const fifth = engine.prepare(request('group three', 'hi')).then(turn => { seated = true; return turn; });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(seated).toBe(false);
+    server.read('friend words', turns[3]!.slot); turns[3]!.done();
+    expect((await fifth).slot).toBe(turns[3]!.slot);
+    // What the friend's conversation had read is not lost with its place.
+    expect(server.log).toEqual(['start', `save ${turns[3]!.slot}`]);
+    // Coming back to a conversation finds its place, not just any free one.
+    turns[1]!.done(); turns[2]!.done();
+    expect((await engine.prepare(request('group two', 'hi', 'a', 'b'))).slot).toBe(turns[2]!.slot);
+  });
+
+  it('stops waiting for a place when the message is withdrawn or the engine stops', async () => {
+    const server = fakeServer(states), engine = await engineWith(server);
+    await Promise.all(['a', 'b', 'c', 'd'].map(name => engine.prepare(request(name, 'hi'))));
+    const withdrawn = new AbortController(), waiting = engine.prepare(request('e', 'hi'), withdrawn.signal);
+    const other = engine.prepare(request('f', 'hi'));
+    void waiting.catch(() => undefined); void other.catch(() => undefined);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    withdrawn.abort(new Error('withdrawn'));
+    await expect(waiting).rejects.toThrow('withdrawn');
+    server.children[0]!.emit('exit', 1);
+    await expect(other).rejects.toThrow('provider.unavailable');
+  });
+
+  it('writes a conversation down again only when enough was added', async () => {
+    const server = fakeServer(states), engine = await engineWith(server);
+    const turn = async (...said: string[]): Promise<void> => { (await engine.prepare(request('rules', ...said))).done(); await engine.sleep(); };
+    await turn('hello'); await turn('hello', 'hi', 'short');
+    expect(server.log.filter(line => line.startsWith('save'))).toHaveLength(1);
+    await turn('hello', 'hi', 'short', 'ok', 'long '.repeat(200));
+    expect(server.log.filter(line => line.startsWith('save'))).toHaveLength(2);
   });
 
   it('reads ahead up to the next message and lets a real message go first', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
-    await engine.prepare(request('rules', 'a')); engine.done();
+    const first = await engine.prepare(request('rules', 'a')); first.done();
     await engine.readAhead(request('rules', 'a', 'b'));
-    expect(server.log).toContain('read 0 false');
+    expect(server.log).toContain('read 0 0 false');
     // The thinking setting may be written into the first line the model reads.
     await engine.readAhead({ ...request('rules', 'a', 'b'), reasoningEffort: 'none' });
-    expect(server.log).toContain('read 0 false none');
+    expect(server.log).toContain('read 1 0 false none');
     server.block(new Promise(() => undefined));
     const ahead = engine.readAhead(request('rules', 'a', 'b', 'c', 'd'));
     await vi.waitFor(() => expect(server.log.filter(line => line === 'ahead')).toHaveLength(3));
-    await engine.prepare(request('rules', 'a', 'b', 'c'));
+    expect((await engine.prepare(request('rules', 'a', 'b', 'c'))).slot).toBe(0);
     await ahead;
     expect(engine.status().state).toBe('awake');
   });
 
-  it('comes back to an interrupted head start once the other request is over', async () => {
-    const server = fakeServer(states), engine = await engineWith(server);
-    await engine.prepare(request('chat', 'a')); server.read('chat'); engine.done();
+  it('gives up a head start for someone who is waiting and comes back to it, with only one place', async () => {
+    const server = fakeServer(states), engine = await engineWith(server, 60_000, 1024 ** 3);
+    (await engine.prepare(request('chat', 'a'))).done(); server.read('chat');
     server.block(new Promise(() => undefined));
     const ahead = engine.readAhead(request('chat', 'a', 'b'));
     await vi.waitFor(() => expect(server.log).toContain('ahead'));
-    await engine.prepare(request('notes to self', 'x')); await ahead;
-    server.read('notes'); server.block(null); engine.done();
-    await vi.waitFor(() => expect(server.log.at(-1)).toBe('read 0 false'));
-    expect(server.log).toEqual(['start', 'ahead', 'save', 'save', 'restore chat', 'ahead', 'read 0 false']);
+    const other = await engine.prepare(request('notes to self', 'x')); await ahead;
+    expect(other.slot).toBe(0);
+    server.read('notes'); server.block(null); other.done();
+    await vi.waitFor(() => expect(server.log.at(-1)).toBe('read 0 0 false'));
+    expect(server.log).toEqual(['start', 'ahead', 'save 0', 'save 0', 'restore 0 chat', 'ahead', 'read 0 0 false']);
   });
 
   it('does not stop in the middle of a long reply that a warning came before', async () => {
@@ -160,10 +193,11 @@ describe('LocalEngine', () => {
 
   it('gives the memory back after a quiet while, and not during a reply', async () => {
     const server = fakeServer(states), engine = await engineWith(server, 30);
-    await engine.prepare(request('rules', 'a'));
+    const turn = await engine.prepare(request('rules', 'a')), beside = await engine.prepare(request('a group', 'b'));
+    turn.done();
     await new Promise(resolve => setTimeout(resolve, 80));
     expect(engine.status().state).toBe('awake');
-    engine.done();
+    beside.done(); beside.done();
     await vi.waitFor(() => expect(engine.status().state).toBe('asleep'));
     expect(server.log.at(-1)).toBe('SIGTERM');
   });
@@ -175,28 +209,30 @@ describe('LocalEngine', () => {
     const first = await engineWith(roomy); await first.prepare(request('rules', 'a')); await first.dispose();
     const second = await engineWith(tight, 60_000, 1024 ** 3); await second.prepare(request('rules', 'a'));
     expect(args(roomy)).not.toContain('--cpu-moe');
+    expect(args(roomy)[args(roomy).indexOf('--parallel') + 1]).toBe('4');
+    expect(args(tight)[args(tight).indexOf('--parallel') + 1]).toBe('1');
     expect(second.status()).toMatchObject({ state: 'awake', light: true });
     expect(args(tight)).toEqual(expect.arrayContaining(['--cpu-moe', '--moe-cache-mib', '--no-repack']));
   });
 
-  it('starts plainly when a model does not know the faster settings, and remembers it', async () => {
+  it('starts plainly when a model does not know the settings, and remembers it', async () => {
     const server = fakeServer(states), start = server.spawn.getMockImplementation()!;
     server.spawn.mockImplementation(((_program: string, given: string[]) => {
       const child = start();
-      if (given.includes('--spec-type')) child.kill('refused');
+      if (given.includes('--cpu-moe')) child.kill('refused');
       return child;
     }) as never);
-    const engine = await engineWith(server);
+    const engine = await engineWith(server, 60_000, 1024 ** 3);
     await engine.prepare(request('rules', 'a')); await engine.sleep(); await engine.prepare(request('rules', 'a'));
     expect(server.spawn.mock.calls).toHaveLength(3);
-    expect([0, 1, 2].map(start => args(server, start).includes('--spec-type'))).toEqual([true, false, false]);
+    expect([0, 1, 2].map(start => args(server, start).includes('--cpu-moe'))).toEqual([true, false, false]);
   });
 
   it('sleeps again almost at once when nobody waits at the desk', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const server = fakeServer(states), engine = await engineWith(server);
-      await engine.prepare(request('rules', 'a')); engine.done(); engine.restSoon();
+      (await engine.prepare(request('rules', 'a'))).done(); engine.restSoon();
       await vi.advanceTimersByTimeAsync(2_100); vi.useRealTimers();
       await vi.waitFor(() => expect(engine.status().state).toBe('asleep'));
     } finally { vi.useRealTimers(); }
@@ -217,7 +253,7 @@ describe('LocalEngine', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const server = fakeServer(states), engine = await engineWith(server, 2_000);
-      await engine.prepare(request('rules', 'a')); engine.done(); engine.restSoon();
+      (await engine.prepare(request('rules', 'a'))).done(); engine.restSoon();
       engine.warm();
       await vi.advanceTimersByTimeAsync(9_000);
       expect(engine.status().state).toBe('awake');
