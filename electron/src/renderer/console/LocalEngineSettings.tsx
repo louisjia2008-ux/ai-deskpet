@@ -52,7 +52,7 @@ export const LocalEngineSettings = ({ locale, refresh }: { locale: 'en' | 'zh-CN
   </>;
   return <section className="panel persona-settings" aria-label={t.title}>
     <header><div><h2>{t.title}</h2><p>{t.intro}</p></div></header>
-    {status && <p role="status">{[t.state[status.state], status.light ? t.light : '', status.problem ? t.problem[status.problem] : ''].filter(Boolean).join(' ')}</p>}
+    {status?.dir && <p role="status">{[t.state[status.state], status.light ? t.light : '', status.problem ? t.problem[status.problem] : ''].filter(Boolean).join(' ')}</p>}
     {ready && <p className="muted">{t.model}: {status.model}</p>}
     {ready ? <details className="settings-more"><summary>{t.setup}</summary>{setup}</details> : setup}
     {failed && <p role="alert">{t.failed}</p>}
