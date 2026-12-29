@@ -2,7 +2,7 @@ import { spawn as spawnProcess, execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { AtomicJsonStore } from '../persistence';
@@ -12,25 +12,50 @@ import { LOCAL_ENGINE_PORT, defaultLocalEngineSettings, localEngineSettingsSchem
 import type { ProviderChatRequest, ProviderModelInspection } from '../providers/types';
 import type { LocalEngineProblem, LocalEngineSettings, LocalEngineStatus } from '../../shared/local-engine';
 
-/** Long enough for a second thought, short enough that the memory is hers only while she talks. */
+/** At the desk she stays awake between messages. */
 const IDLE_MS = 60_000;
+/** Nobody waits in front of a chat elsewhere, and waking again takes about two seconds. */
+export const BRIEF_REST_MS = 2_000;
 const START_LIMIT_MS = 120_000;
 const EXIT_GRACE_MS = 8_000;
 /** Private chat, desktop chat, a group, background work: each reads its own rules first. */
 const KEPT_STATES = 6;
 const SLOT_FILE = 'reading.bin';
 const CONTEXT_TOKENS = 32_768;
+/** Left for everything else on the Mac when the whole model goes into memory. */
+const SPARE_BYTES = 4 * 1024 ** 3;
 
-/** Everything that decides speed and memory, in one place. Measured on an M4 Pro with 64 GB. */
-export const engineArguments = (input: { model: string; stateDir: string; port: number }): string[] => [
-  '--model', input.model, '--host', '127.0.0.1', '--port', String(input.port), '--offline', '--no-ui', '--jinja',
+/**
+ * How the engine runs. Measured with Qwen4-35B-A3B on an M4 Pro with 64 GB, 12 recorded WeChat turns:
+ *   whole: 25 GB, 47 words a second, a reply in 1.0 s.
+ *   light: 8 GB, 22 words a second, a reply in 2.9 s. Each word needs only a few of the model's experts;
+ *          the busiest stay in memory and the rest are read from the file when their turn comes.
+ *   plain: for a model that knows neither trick.
+ */
+export type EngineMode = 'whole' | 'light' | 'plain';
+export const engineArguments = (input: { model: string; stateDir: string; port: number; mode: EngineMode }): string[] => [
+  '--model', input.model, '--host', '127.0.0.1', '--port', String(input.port), '--offline', '--no-ui', '--jinja', '--no-warmup',
   '--ctx-size', String(CONTEXT_TOKENS), '--parallel', '1', '--cache-ram', '0', '--slot-save-path', input.stateDir,
+  // She thinks for a sentence or two by herself; this only stops a runaway.
+  '--reasoning-budget', '800',
+  // The model guesses its next words and checks them together.
+  ...(input.mode === 'plain' ? [] : ['--spec-type', 'draft-mtp', '--spec-draft-n-max', '2']),
+  ...(input.mode === 'light' ? ['--cpu-moe', '--moe-cache-mib', '3000', '--no-repack'] : []),
 ];
+
+/** Memory the Mac could give away right now: everything not held by programs or the system. File copies do not count. */
+export const reclaimableBytes = (vmStat: string, total: number): number => {
+  const page = Number(/page size of (\d+) bytes/u.exec(vmStat)?.[1]);
+  const pages = (name: string): number => Number(new RegExp(`${name}[^\\d]*(\\d+)\\.`, 'u').exec(vmStat)?.[1]);
+  const held = (pages('Pages wired down:') + pages('Anonymous pages:') + pages('Pages occupied by compressor:')) * page;
+  return Number.isFinite(held) ? total - held : 0;
+};
+const availableMemory = async (): Promise<number> => reclaimableBytes((await promisify(execFile)('/usr/bin/vm_stat')).stdout, totalmem());
 
 /** The app opens this file itself, offline and on this Mac. */
 export const localEngineInspection: ProviderModelInspection = { contextWindowTokens: CONTEXT_TOKENS, executionDestination: 'local', source: 'local-engine', localGguf: true };
 
-export interface InstalledEngine { server: string; model: string; name: string; fingerprint: string }
+export interface InstalledEngine { server: string; model: string; name: string; bytes: number; fingerprint: string }
 
 const fileInfo = async (path: string) => stat(path).then(info => info.isFile() && info.size > 0 ? info : null, () => null);
 
@@ -49,7 +74,7 @@ export const findEngine = async (dir: string | null): Promise<InstalledEngine | 
   const names = parts === 1 ? [first] : Array.from({ length: parts }, (_, index) => first.replace('-00001-of-', `-${String(index + 1).padStart(5, '0')}-of-`));
   const infos = await Promise.all(names.map(name => fileInfo(join(dir, 'model', name))));
   if (infos.some(info => info === null)) return 'model';
-  return { server, model: join(dir, 'model', first), name: first.replace(/(-00001-of-\d{5})?\.gguf$/u, ''),
+  return { server, model: join(dir, 'model', first), name: first.replace(/(-00001-of-\d{5})?\.gguf$/u, ''), bytes: infos.reduce((sum, info) => sum + info!.size, 0),
     // What was read by one model or engine means nothing to another.
     fingerprint: JSON.stringify([names, infos.map(info => [info!.size, info!.mtimeMs]), program.size, program.mtimeMs]) };
 };
@@ -64,6 +89,7 @@ type Options = {
   spawn?: typeof spawnProcess;
   fetch?: typeof fetch;
   idleMs?: number;
+  available?: () => Promise<number>;
   port?: number;
   changed?: () => void;
 };
@@ -91,6 +117,9 @@ export class LocalEngine {
   #ahead: AbortController | null = null;
   #next: ProviderChatRequest | null = null;
   #busy = false;
+  #restMs = IDLE_MS;
+  /** This model does not start with the faster settings. */
+  #plain = false;
   #idle: ReturnType<typeof setTimeout> | null = null;
   #tail: Promise<unknown> = Promise.resolve();
   #disposed = false;
@@ -141,6 +170,7 @@ export class LocalEngine {
   /** Before a request goes out: awake, and holding what this conversation has already read. */
   async prepare(request: ProviderChatRequest, signal?: AbortSignal): Promise<void> {
     this.#busy = true;
+    this.#restMs = request.executionMode === 'background-text' ? BRIEF_REST_MS : this.options.idleMs ?? IDLE_MS;
     this.#ahead?.abort();
     this.#clearIdle();
     await this.#exclusive(async () => {
@@ -160,6 +190,9 @@ export class LocalEngine {
     this.#busy = false;
     if (this.#next) void this.#readNext(); else this.#rest();
   }
+
+  /** Nobody is waiting at the desk: sleep again right away. */
+  restSoon(): void { this.#restMs = BRIEF_REST_MS; if (this.#idle !== null) this.#rest(); }
 
   /** While nobody waits: read what the next message of this conversation will build on. */
   readAhead(request: ProviderChatRequest): Promise<void> {
@@ -198,7 +231,7 @@ export class LocalEngine {
   #rest(): void {
     this.#clearIdle();
     if (this.#child === null || this.#busy || this.#disposed) return;
-    this.#idle = setTimeout(() => { if (!this.#busy) void this.sleep(); }, this.options.idleMs ?? IDLE_MS);
+    this.#idle = setTimeout(() => { if (!this.#busy) void this.sleep(); }, this.#restMs);
     this.#idle.unref?.();
   }
 
@@ -238,7 +271,7 @@ export class LocalEngine {
   /** The rules, tools and persona a conversation starts with. Whatever shares them can share the reading. */
   #key(request: ProviderChatRequest): string {
     const end = request.messages.findIndex(message => message.role !== 'system');
-    return createHash('sha256').update(JSON.stringify([this.#installed?.fingerprint, engineArguments({ model: '', stateDir: '', port: 0 }),
+    return createHash('sha256').update(JSON.stringify([this.#installed?.fingerprint, CONTEXT_TOKENS,
       request.tools ?? [], request.messages.slice(0, end < 0 ? undefined : Math.max(1, end)).map(message => message.content).slice(0, 2)])).digest('hex').slice(0, 32);
   }
 
@@ -303,6 +336,7 @@ export class LocalEngine {
     const found = await findEngine(this.#settings.dir);
     this.#installed = typeof found === 'string' ? null : found;
     this.#problem = typeof found === 'string' ? found : null;
+    if (typeof found === 'string') this.#plain = false;
     this.options.changed?.();
   }
 
@@ -319,10 +353,25 @@ export class LocalEngine {
     if (installed === null) throw new Error('provider.unavailable');
     const apiKey = await this.options.apiKey();
     if (!apiKey) throw new Error('provider.credentialsRequired');
-    const child = (this.options.spawn ?? spawnProcess)(installed.server, engineArguments({ model: installed.model, stateDir: this.#states, port: this.#port }), {
+    if (!this.#plain) {
+      const room = await (this.options.available ?? availableMemory)().catch(() => 0);
+      const outcome = await this.#run(installed, apiKey, room >= installed.bytes + SPARE_BYTES ? 'whole' : 'light');
+      if (outcome === 'ready') return;
+      // Quitting by itself means it did not understand something it was told.
+      this.#plain = outcome === 'quit';
+    }
+    if (this.#plain && await this.#run(installed, apiKey, 'plain') === 'ready') return;
+    // Neither way worked, so the settings were not the reason.
+    this.#plain = false;
+    this.#problem = 'start';
+    throw new Error('provider.unavailable');
+  }
+
+  async #run(installed: InstalledEngine, apiKey: string, mode: EngineMode): Promise<'ready' | 'quit' | 'late'> {
+    const child = (this.options.spawn ?? spawnProcess)(installed.server, engineArguments({ model: installed.model, stateDir: this.#states, port: this.#port, mode }), {
       cwd: this.#states, stdio: 'ignore',
       // Nothing from the app's environment. The key stays out of the process list.
-      env: { PATH: '/usr/bin:/bin', HOME: homedir(), LLAMA_API_KEY: apiKey },
+      env: { PATH: '/usr/bin:/bin', HOME: homedir(), LLAMA_API_KEY: apiKey, LLAMA_MOE_CACHE_WARMUP: '0' },
     });
     this.#child = child; this.#live = null; this.#saved = true;
     let gone = false;
@@ -339,12 +388,12 @@ export class LocalEngine {
       const healthy = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${this.#port}/health`, { redirect: 'error', signal: AbortSignal.timeout(2_000) })
         .then(async response => { await response.arrayBuffer(); return response.ok; }, () => false);
       // Something else may already answer at this address; only her own engine knows the key.
-      if (healthy && !gone && await this.#owns()) { this.#ready = true; this.#problem = null; return; }
+      if (healthy && !gone && await this.#owns()) { this.#ready = true; this.#problem = null; return 'ready'; }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
-    if (!gone) child.kill('SIGKILL');
-    this.#problem = 'start';
-    throw new Error('provider.unavailable');
+    if (gone) return 'quit';
+    child.kill('SIGKILL');
+    return 'late';
   }
 
   async #stop(): Promise<void> {

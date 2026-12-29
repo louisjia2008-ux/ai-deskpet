@@ -85,15 +85,16 @@ export const adapter = (model: string, baseUrl: string): OpenAICompatibleAdapter
   return found;
 };
 
-/** The model being graded. A local one answers directly, as it does in the app, and no key is sent to it. */
+/** The model being graded. A local one thinks briefly, as its server allows, and no key is sent to it. */
 export const testedAdapter = (): Pick<OpenAICompatibleAdapter, 'streamChat'> => {
   const { model, baseUrl, localUrl } = evalSettings();
   if (!localUrl) return adapter(model, baseUrl);
   // The adapter refuses anything but a loopback address for this kind of service.
   const local = new OpenAICompatibleAdapter({ config: { ...evalProvider(model), kind: 'lm-studio', baseUrl: localUrl, localExecutionConfirmed: true }, apiKey: null });
   return { streamChat: (request, signal) => {
-    const plain = { ...request, reasoningEffort: 'none' as const, outputTokenParameter: 'max_tokens' as const };
+    const plain: ProviderChatRequest = { ...request, maxOutputTokens: request.maxOutputTokens ?? 4_096, outputTokenParameter: 'max_tokens' as const };
     delete plain.wireProtocol; delete plain.identity;
+    if (process.env.DESKPET_EVAL_LOCAL_EFFORT === 'none') plain.reasoningEffort = 'none'; else delete plain.reasoningEffort;
     return local.streamChat(plain, signal);
   } };
 };

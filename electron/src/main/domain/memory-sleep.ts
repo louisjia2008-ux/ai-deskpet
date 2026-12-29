@@ -4,6 +4,7 @@ import { backgroundFailureCode } from './background-failure';
 import type { MemoryItem, MemorySourceReference, ProviderConfig } from '../../shared';
 import type { MemorySleepSettings, MemorySleepStatus } from '../../shared/memory-sleep';
 import { backgroundTextSampling } from '../providers/chat-request-policy';
+import { isLocalEngine } from '../../shared/local-engine';
 import type { ProviderAdapter } from '../providers/types';
 import { confirmedMemoryMetadata, isExcludedFromMemory, memoryPrivacy, memoryScope } from './context-provenance';
 import { memoryEventIds } from './memory-commit';
@@ -167,7 +168,7 @@ export class MemorySleepService {
       const adapter = turn.adapter ?? await this.deps.adapter(turn.provider.id);
       const combined = AbortSignal.any([signal, AbortSignal.timeout(240_000)]);
       let output = '', finished = false;
-      for await (const event of adapter.streamChat({ model: turn.model, ...backgroundTextSampling(turn.provider), messages: [
+      for await (const event of adapter.streamChat({ model: turn.model, ...(isLocalEngine(turn.provider) ? {} : backgroundTextSampling(turn.provider)), messages: [
         { role: 'system', content: SLEEP_INSTRUCTION },
         { role: 'user', content: JSON.stringify({ entries: listed.map(({ n, kind, text, id }) => ({ n, kind, text, days: ages.get(id) ?? 0 })) }) },
       ] }, combined)) {

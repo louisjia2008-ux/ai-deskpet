@@ -79,7 +79,7 @@ test('her own model wakes for a message, reads the next one ahead word for word,
     }
     const all = await seen(), chats = all.filter(item => item.at === 'chat').map(item => item.body!), ahead = all.filter(item => item.at === 'ahead').map(item => item.body!);
     expect(all.filter(item => item.at === 'start')).toEqual([expect.objectContaining({ host: '127.0.0.1', secrets: [] })]);
-    expect(chats[0]).toMatchObject({ reasoning_effort: 'none', stream: true });
+    expect(chats[0]).toMatchObject({ stream: true });
     for (const [index, start] of ahead.slice(0, -1).entries()) {
       expect(start).toMatchObject({ max_tokens: 0, add_generation_prompt: false });
       expect(start.messages.at(-1)).toMatchObject({ role: 'assistant' });

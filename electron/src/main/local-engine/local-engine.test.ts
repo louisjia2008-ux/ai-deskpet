@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalEngine, findEngine } from './local-engine';
+import { LocalEngine, findEngine, reclaimableBytes } from './local-engine';
 import type { ProviderChatRequest } from '../providers/types';
 
 let root: string, folder: string;
@@ -46,9 +46,9 @@ const fakeServer = (states: () => string) => {
   return { log, children, spawn, fetch, read: (text: string) => { slot = text; }, block: (promise: Promise<void> | null) => { hold = promise; } };
 };
 type Server = ReturnType<typeof fakeServer>;
-const engineWith = async (server: Server, idleMs = 60_000): Promise<LocalEngine> => {
+const engineWith = async (server: Server, idleMs = 60_000, available = 64 * 1024 ** 3): Promise<LocalEngine> => {
   const engine = new LocalEngine({ root: join(root, 'local-engine'), stateKey: async () => key, apiKey: async () => 'engine-key',
-    spawn: server.spawn as never, fetch: server.fetch as never, idleMs, port: 18_999 });
+    spawn: server.spawn as never, fetch: server.fetch as never, idleMs, port: 18_999, available: async () => available });
   await engine.initialize();
   if (engine.status().dir === null) await engine.setFolder(folder);
   return engine;
@@ -165,6 +165,45 @@ describe('LocalEngine', () => {
     expect(server.log.at(-1)).toBe('SIGTERM');
   });
 
+  const args = (server: Server, start = 0): string[] => (server.spawn.mock.calls[start] as unknown as [string, string[]])[1];
+
+  it('keeps only the busiest part in memory when the whole model would crowd out other programs', async () => {
+    const roomy = fakeServer(states), tight = fakeServer(states);
+    const first = await engineWith(roomy); await first.prepare(request('rules', 'a')); await first.dispose();
+    const second = await engineWith(tight, 60_000, 1024 ** 3); await second.prepare(request('rules', 'a'));
+    expect(args(roomy)).not.toContain('--cpu-moe');
+    expect(args(tight)).toEqual(expect.arrayContaining(['--cpu-moe', '--moe-cache-mib', '--no-repack']));
+  });
+
+  it('starts plainly when a model does not know the faster settings, and remembers it', async () => {
+    const server = fakeServer(states), start = server.spawn.getMockImplementation()!;
+    server.spawn.mockImplementation(((_program: string, given: string[]) => {
+      const child = start();
+      if (given.includes('--spec-type')) child.kill('refused');
+      return child;
+    }) as never);
+    const engine = await engineWith(server);
+    await engine.prepare(request('rules', 'a')); await engine.sleep(); await engine.prepare(request('rules', 'a'));
+    expect(server.spawn.mock.calls).toHaveLength(3);
+    expect([0, 1, 2].map(start => args(server, start).includes('--spec-type'))).toEqual([true, false, false]);
+  });
+
+  it('sleeps again almost at once when nobody waits at the desk', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const server = fakeServer(states), engine = await engineWith(server);
+      await engine.prepare(request('rules', 'a')); engine.done(); engine.restSoon();
+      await vi.advanceTimersByTimeAsync(2_100); vi.useRealTimers();
+      await vi.waitFor(() => expect(engine.status().state).toBe('asleep'));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('counts memory the Mac could give away', () => {
+    const report = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 10.\nPages wired down:          100.\nAnonymous pages:           200.\nPages occupied by compressor: 50.\n';
+    expect(reclaimableBytes(report, 1_000 * 16_384)).toBe(650 * 16_384);
+    expect(reclaimableBytes('something else', 1_000)).toBe(0);
+  });
+
   it('starts once for a warning and the request behind it', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
     engine.warm(); await engine.prepare(request('rules', 'a'));
@@ -183,7 +222,7 @@ describe('LocalEngine', () => {
 
   it('does not take another program at the same address for its own', async () => {
     const server = fakeServer(states), engine = await engineWith(server);
-    server.fetch.mockImplementation(async (url: string) => { if (url.endsWith('/health')) { server.children[0]?.emit('exit', 1); return new Response('{}'); } return new Response('{}', { status: 401 }); });
+    server.fetch.mockImplementation(async (url: string) => { if (url.endsWith('/health')) { server.children.at(-1)?.emit('exit', 1); return new Response('{}'); } return new Response('{}', { status: 401 }); });
     await expect(engine.prepare(request('rules', 'a'))).rejects.toThrow('provider.unavailable');
     expect(engine.status()).toMatchObject({ state: 'error', problem: 'start' });
   });

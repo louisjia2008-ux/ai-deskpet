@@ -5655,7 +5655,7 @@ export class AppController {
         const diaryAllowed = (reference: NonNullable<ContextTrace['diaryReferences']>[number]): boolean => this.#journal.referenceCurrent(reference, state,
           diaryDestination, id => this.#repository.isMemoryRecallSuppressed(id));
         // On this Mac, thinking first would keep someone waiting in WeChat for minutes.
-        const answerDirectly = isLocalEngine(provider) || provider.kind === 'ollama' && (bodyChat || !provider.supportsTools || wrapUp || (channel.origin === 'wechat' && binding.inspection.executionDestination !== 'remote'));
+        const answerDirectly = provider.kind === 'ollama' && (bodyChat || !provider.supportsTools || wrapUp || (channel.origin === 'wechat' && binding.inspection.executionDestination !== 'remote'));
         const contextInput = () => ({ ...(ownerChannel ? (() => {
             // The clock and mood of this turn. Reading them again in every round would make each look like a new request.
             turnMoment ??= { now: new Date(), state: this.#characterSheet.state() };
@@ -6098,7 +6098,7 @@ export class AppController {
         this.#assertReaChat(runId);
         this.#emitFinishedChat(runId, message);
         this.windows.send('console', 'chat:sessions-changed', null);
-        if (message.status === 'complete') this.#readNextTurn(nextStart);
+        if (isLocalEngine(provider)) this.#readNextTurn(message.status === 'complete' ? nextStart : null, channel.origin === 'desktop' && !scheduled);
         if (trackWork) await this.#chatWork.finish(runId,message.status==='cancelled'?'cancelled':result.status==='failed'?'failed':result.limitReached?'interrupted':'completed',message.content.slice(0,8000));
         if (trackWork && desktopToolCatalog && retry === null && !research && !analysisSession && !cron && !managedMinecraft
           && this.#minecraftGameRun?.sessionId !== sessionId && message.status === 'complete' && result.status === 'succeeded' && !result.limitReached) {
@@ -6168,7 +6168,8 @@ export class AppController {
   }
 
   /** Her own engine reads what the next message will build on while the owner reads this reply. */
-  #readNextTurn(nextStart: (() => ProviderChatRequest | null) | null): void {
+  #readNextTurn(nextStart: (() => ProviderChatRequest | null) | null, atDesk: boolean): void {
+    if (!atDesk) this.#engine.restSoon();
     try {
       const request = nextStart?.();
       if (request) void this.#engine.readAhead(request);
