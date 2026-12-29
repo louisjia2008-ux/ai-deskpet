@@ -27,6 +27,11 @@ it('opens a site the owner named, and otherwise waits for their next message', a
   expect(wechat.refusal('other.example', '打开 YouTube')).toContain('other.example');
   expect(await wechat.answer('好的', guard)).toBeNull();
   expect(browser.sites.has('other.example')).toBe(true);
+  for (const [words, yes] of [['嗯，打开吧', true], ['可以的', true], ['OK', true], ['好呀，你打开看看吧', true], ['不可以', false], ['好像不对', false], ['打开另一个吧', false]] as const) {
+    browser.sites.clear(); wechat.refusal('again.example', '');
+    await wechat.answer(words, guard);
+    expect(browser.sites.has('again.example'), words).toBe(yes);
+  }
   wechat.refusal('third.example', '');
   await wechat.answer('先别管这个', guard);
   await wechat.answer('好的', guard);

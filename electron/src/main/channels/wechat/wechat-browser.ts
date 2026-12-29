@@ -30,7 +30,7 @@ export function ownerNamedSite(text: string, host: string): boolean {
 const bare = (text: string): string => text.normalize('NFKC').replace(/[\s。.！!~～，,]+/gu, '');
 const CLICK_YES = /^(?:点吧|帮我点|可以点|确认点击|你点吧)$/u;
 const CLICK_NO = /^(?:不点|别点|不点了|先不点|算了|取消)$/u;
-const SITE_YES = /^(?:打开吧|开吧|点吧|可以|可以的|好|好的|行|嗯|嗯嗯|ok|okay|打开)$/iu;
+const SITE_YES = /^(?=.)(?:嗯+|好的?|好呀|行|可以的?|没问题|对|是的?|ok|okay)*(?:你?打开(?:它|看看)?吧?|开吧|点吧|去吧)?$/iu;
 /** A label comes from the page, so it is shown as a label and cannot add words of its own. */
 const label = (name: string): string => [...name.replace(/[「」\p{C}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/gu, ' ').trim()].slice(0, 40).join('');
 

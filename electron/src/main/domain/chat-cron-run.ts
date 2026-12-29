@@ -10,6 +10,18 @@ export const SCHEDULED_RUN_PROMPT = 'This is an automatic run of a recurring tas
 
 const MAX_BODY_CHARACTERS = 200;
 const VIDEO_LINK = /^https:\/\/youtu\.be\/[\w-]{11}$/u;
+const VIDEO_PAGE = /https:\/\/(?:www\.|m\.)?youtube\.com\/(?:watch\?v=|shorts\/|live\/)([\w-]{11})(?:[?&][\w=&%.-]*)?(?![\w-])/gu;
+const siteName = (text: string): string => text.replace(/(?:今早|今天|更新|updated|\d{1,2}:\d{2})[^，。；;]*$/iu, '')
+  .replace(/^(?:和|及|与|and\b|[\s、，,;；&|·—-])+|[\s、，,;；&|·—-]+$/giu, '');
+/** A closing line that names several sources. Text that is more than names is left for the rules below. */
+const citedSites = (all: string, cited: string, before: string, videoLinks: boolean): string => {
+  const parts = cited.split(/https?:\/\/[^\s<>）)]+/u);
+  if (parts.some(part => /[。！？!?]/u.test(part) || [...part].length > 60)) return all;
+  const names = [...new Set(parts.map(siteName).filter(Boolean))];
+  // A video the text only names here is still what the owner asked for.
+  const videos = videoLinks ? [...new Set(cited.match(/https:\/\/youtu\.be\/[\w-]{11}(?![\w-])/gu) ?? [])].filter(url => !before.includes(url)) : [];
+  return [...(names.length ? [`（${names.join('、')}说的）`] : []), ...videos].join(' ');
+};
 export const cronNotificationBody = (content: string): string => {
   const characters = Array.from(stickerReply(content).text.replace(/\s+/gu, ' ').trim());
   return characters.length > MAX_BODY_CHARACTERS ? `${characters.slice(0, MAX_BODY_CHARACTERS - 1).join('')}…` : characters.join('');
@@ -18,7 +30,9 @@ export const cronNotificationBody = (content: string): string => {
 /** The full, cited result stays in history. This is only a private-channel view.
  * A video link is the result itself, not a citation, so a channel that can show links keeps it. */
 export const privateCronText = (content: string, videoLinks = false): string => stickerReply(content).text
+  .replace(VIDEO_PAGE, (all, id: string) => videoLinks ? `https://youtu.be/${id}` : all)
   .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/gu, (_all, words: string, url: string) => videoLinks && VIDEO_LINK.test(url) ? `${words} ${url}` : words)
+  .replace(/(?:来源|Source)[：:]([^\n]*https?:\/\/[^\s<>）)]+)/giu, (all: string, cited: string, at: number, whole: string) => citedSites(all, cited, whole.slice(0, at), videoLinks))
   .replace(/(?:来源|Source)[：:]\s*([^\n]*?)(?=https?:\/\/|$)/giu, (_all, source: string) => {
     const site = source.replace(/(?:今早|今天|更新|updated|\d{1,2}:\d{2})[^，。；;]*$/iu, '').trim();
     return site ? `（${site}说的）` : '';

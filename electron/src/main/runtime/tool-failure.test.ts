@@ -6,7 +6,7 @@ it.each([
   ['pageAccessDenied', false, 'HTTP 401 or 403'],
   ['pageRateLimited', false, 'HTTP 429'],
   ['pageServerError', true, 'HTTP 5xx'],
-  ['dnsUnavailable', false, 'Public DNS'],
+  ['dnsUnavailable', false, 'on the same host will not fix|other paths on it will not help'],
   ['nonPublicAddress', false, 'private or reserved'],
   ['invalidTarget', false, 'public HTTPS'],
   ['responseTooLarge', false, 'size limit'],
@@ -18,10 +18,15 @@ it.each([
   for (const prefix of ['plugin', 'web']) {
     const result = toolFailureResult(new ToolFailure('tool.pluginResponse', 'PRIVATE_EXCEPTION https://private.example/', `${prefix}.${detail}`));
     expect(result).toMatchObject({ ok: false, error: { retryable } });
-    expect(result.error.message).toContain(explanation);
+    expect(result.error.message).toMatch(new RegExp(explanation, 'u'));
     expect(JSON.stringify(result)).not.toContain('PRIVATE_');
     expect(JSON.stringify(result)).not.toContain('private.example');
   }
+});
+
+it('sends a page this reader cannot reach on to her browser', () => {
+  for (const detail of ['web.dnsUnavailable', undefined]) expect(toolFailureResult(new ToolFailure('tool.network', 'tool.network', detail)).error.message).toContain('browser.open');
+  expect(toolFailureResult(new ToolFailure('tool.network', 'tool.network', 'web.pageAccessDenied')).error.message).not.toContain('browser.open');
 });
 
 it('keeps authority failures fatal and side effects out of the read-only recovery path', () => {

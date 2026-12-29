@@ -31,6 +31,13 @@ describe('cronNotificationBody', () => {
     expect(privateCronText(videos, true)).toBe('美巡赛更新 https://youtu.be/XhWyxFWFe7Y，还有老虎的老录像 https://youtu.be/TpHn1SQexG0。\n（YouTube说的）');
     expect(privateCronText(videos)).not.toContain('https://');
     expect(privateCronText('看 https://youtu.be/XhWyxFWFe7Y.evil.test/a 这个', true)).not.toContain('evil');
+    // Several sources on one line leave nothing dangling, and a video named only there is still passed on.
+    const closing = (line: string) => privateCronText(`今天有两条。\n来源：${line}`, true);
+    expect(closing('https://www.youtube.com/@PGATOUR 和 https://www.youtube.com/@dpworldtour')).toBe('今天有两条。');
+    expect(closing('PGA TOUR https://www.youtube.com/@PGATOUR、DP World Tour https://www.youtube.com/@dpworldtour')).toBe('今天有两条。\n（PGA TOUR、DP World Tour说的）');
+    expect(closing('https://youtu.be/XhWyxFWFe7Y')).toBe('今天有两条。\nhttps://youtu.be/XhWyxFWFe7Y');
+    expect(privateCronText('看 https://www.youtube.com/watch?v=XhWyxFWFe7Y&t=3s 吧', true)).toBe('看 https://youtu.be/XhWyxFWFe7Y 吧');
+    expect(privateCronText('看 https://www.youtube.com/watch?v=XhWyxFWFe7Y 吧')).toBe('看 吧');
     expect(original).toContain('https://weather.example/today');
     expect(stickerReply(original).decision).toEqual({ mode: 'with-text', scene: 'greeting' });
     expect(privateCronPrompt(Array.from({ length: 10 }, (_, n) => `result ${n}`))).not.toContain('result 2"');
