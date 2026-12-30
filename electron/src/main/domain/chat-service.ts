@@ -236,6 +236,8 @@ export class ChatService {
   async addMessage(
     input: Pick<ChatMessage, 'sessionId' | 'role' | 'content' | 'status' | 'errorCode' | 'attachments' | 'companionSource' | 'wechatDelivery'>,
     now = new Date(),
+    /** For a reply the program wrote itself: the message it answers, or null. Without this she never sees it later, and takes what was done for undone. */
+    program?: { answers: string | null },
   ): Promise<ChatMessage> {
     const message: ChatMessage = { id: randomUUID(), createdAt: now.toISOString(), ...input };
     await this.repository.transaction((state) => {
@@ -245,8 +247,8 @@ export class ChatService {
       }
       session.updatedAt = now.toISOString();
       message.memoryBaseRevision = state.memoryRevision;
-      if (input.role === 'user') {
-        message.contextTrace = { version: 1, memoryReferences: [], historyMessageIds: [],
+      if (input.role === 'user' || program) {
+        message.contextTrace = { version: 1, memoryReferences: [], historyMessageIds: program?.answers ? [program.answers] : [],
           privacy: session.historyPrivacy ?? 'cloud-allowed', scope: { kind: 'session', sessionId: session.id }, lineage: 'complete' };
       }
       state.chatMessages.push(message);

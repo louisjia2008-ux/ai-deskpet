@@ -8,6 +8,8 @@ const VALID_MS = 10 * 60_000;
 const AFTER_REPLY_MS = 2_500;
 const RETRY_MS = 15_000;
 const TRIES = 6;
+/** How long a step stays worth mentioning when she comes to the same one again. */
+const AGAIN_MS = 60 * 60_000;
 
 /** Names people use for a site. The address itself, or its main word, counts too. */
 const NICKNAMES: ReadonlyArray<readonly [RegExp, string]> = [
@@ -48,6 +50,8 @@ export interface WeChatBrowserHost {
 export class WeChatBrowser {
   #site: { host: string; at: number } | null = null;
   #click: { step: OwnerNod; at: number; shown: boolean } | null = null;
+  /** Steps the owner let her take, so that doing one of them again is never a surprise. */
+  #clicked: { host: string; name: string; at: number }[] = [];
   readonly #pictures = new Map<string, { text: string; image: Buffer; click: OwnerNod | null }>();
 
   constructor(private readonly host: WeChatBrowserHost) {}
@@ -65,9 +69,10 @@ export class WeChatBrowser {
   async waiting(runId: string, step: OwnerNod): Promise<boolean> {
     const image = await this.host.browser.picture().catch(() => null);
     if (!image) return false;
-    this.#click = { step, at: this.host.now(), shown: false };
+    const now = this.host.now(), before = [...this.#clicked].reverse().find(item => item.host === step.host && item.name === step.name && now - item.at < AGAIN_MS);
+    this.#click = { step, at: now, shown: false };
     this.#pictures.set(runId, { image, click: step,
-      text: wechatLine(`要点的是「${label(step.name)}」（${step.host}），图里框出来了。回「点吧」我就点，回「不点」就算了，10 分钟内有效。`) });
+      text: wechatLine(`${before ? `注意：${Math.max(1, Math.round((now - before.at) / 60_000))} 分钟前已经点过一次「${label(step.name)}」了，再点可能就是办第二次。` : ''}要点的是「${label(step.name)}」（${step.host}），图里框出来了。回「点吧」我就点，回「不点」就算了，10 分钟内有效。`) });
     return true;
   }
 
@@ -95,6 +100,8 @@ export class WeChatBrowser {
     let outcome: BrowserOutcome;
     try { outcome = await this.host.browser.nod(runId, click.step, guard.signal); }
     finally { this.host.browser.finished(runId); }
+    // It was clicked, or may have been. Every other answer means it was not.
+    if (!('reason' in outcome) || outcome.reason === 'load-failed' || outcome.reason === 'silent') this.#clicked = [...this.#clicked.slice(-19), { host: click.step.host, name: click.step.name, at: now }];
     if ('reason' in outcome) {
       return ({ closed: '没有点：浏览器窗口已经关了。', 'in-use': '没有点：浏览器正被另一个对话用着，等会儿再说一次。', 'load-failed': `点了「${name}」，但是新页面没打开。到底成没成，得去那个网站上看一下。`,
         silent: `点了「${name}」，但是页面没有反应。到底成没成，得去那个网站上看一下。` } as Partial<Record<typeof outcome.reason, string>>)[outcome.reason]

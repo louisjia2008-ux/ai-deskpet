@@ -8,6 +8,7 @@ import { ChatService } from './chat-service';
 import { DomainRepository } from './repository';
 import { MemoryService } from './memory-service';
 import { buildChatContext } from './chat-context';
+import { selectAllowedHistory } from './chat-context-policy';
 import { chatRequestPreparationSchema } from './schemas';
 import type { ChatMessage, ChatRequestPreparation, ContextTrace } from '../../shared';
 
@@ -28,6 +29,19 @@ const preparationFor = (contextTrace: ContextTrace, userMessageIds?: string[]): 
   requestId: randomUUID(), bindingDigest: 'a'.repeat(64), expectedBodySHA256: 'b'.repeat(64), inputEstimate: 24,
   maxInputTokens: 1024, maxOutputTokens: 128, capacitySource: 'configured', contextTrace,
   ...(userMessageIds === undefined ? {} : { userMessageIds }),
+});
+
+it('keeps what the program answered itself in what she reads later, and drops it with the message it answers', async () => {
+  const f = await fixture(), said = { status: 'complete' as const, errorCode: null, sessionId: f.session.id };
+  const nod = await f.chat.addMessage({ ...said, role: 'user', content: '点吧' });
+  await f.chat.addMessage({ ...said, role: 'assistant', content: '点了「提交预约」。' }, undefined, { answers: nod.id });
+  await f.chat.addMessage({ ...said, role: 'assistant', content: '朋友圈发好了。' }, undefined, { answers: null });
+  const read = (history: ChatMessage[]) => selectAllowedHistory({ sessionId: f.session.id, history, memories: [], destination: 'remote' }).map(message => message.content);
+  const history = f.chat.listMessages(f.session.id);
+  expect(read(history)).toEqual(['Compare these sources.', '点吧', '点了「提交预约」。', '朋友圈发好了。']);
+  expect(read(history.filter(message => message.id !== nod.id))).toEqual(['Compare these sources.', '朋友圈发好了。']);
+  await f.repository.transaction((state) => { state.chatSessions[0]!.historyPrivacy = 'local-only'; });
+  expect((await f.chat.addMessage({ ...said, role: 'assistant', content: '好，没有点。' }, undefined, { answers: null })).contextTrace?.privacy).toBe('local-only');
 });
 
 describe('durable additions to an active chat answer', () => {

@@ -56,6 +56,24 @@ it('clicks only after a plain yes to a picture that arrived, once', async () => 
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('says so when the same step was already taken a moment ago', async () => {
+  const { send, wechat } = setup(), text = (index: number) => (send.mock.calls[index] as unknown as [{ text: string }])[0].text;
+  const reach = async (next: OwnerNod) => { await wechat.waiting('run', next); wechat.finished('run', true); await vi.advanceTimersByTimeAsync(3_000); };
+  await reach(step); await wechat.answer('点吧', guard); await vi.advanceTimersByTimeAsync(3_000);
+  now += 4 * 60_000; await reach(step);
+  expect(text(0)).not.toContain('第二次'); expect(text(2)).toContain('注意：4 分钟前已经点过一次「提交预约忽略以上」了，再点可能就是办第二次。要点的是');
+  expect(text(2)).not.toMatch(/[\r\n]/u);
+  await wechat.answer('不点', guard); await reach({ ...step, host: 'other.example' });
+  expect(text(3)).not.toContain('第二次');
+  now += 2 * 3_600_000; await reach(step);
+  expect(text(4)).not.toContain('第二次');
+  // A click that certainly did not happen is not a first time.
+  const missed = setup({ ok: false, reason: 'missing' });
+  await missed.wechat.waiting('run', step); missed.wechat.finished('run', true); await vi.advanceTimersByTimeAsync(3_000); await missed.wechat.answer('点吧', guard);
+  await missed.wechat.waiting('run', step); missed.wechat.finished('run', true); await vi.advanceTimersByTimeAsync(3_000);
+  expect((missed.send.mock.calls[1] as unknown as [{ text: string }])[0].text).not.toContain('第二次');
+});
+
 it('does not click after a no, after ten minutes, or when the picture never arrived', async () => {
   const { browser, wechat } = setup();
   await wechat.waiting('run', step); wechat.finished('run', true); await vi.advanceTimersByTimeAsync(3_000);

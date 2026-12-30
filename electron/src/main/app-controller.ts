@@ -2558,7 +2558,7 @@ export class AppController {
       },
       record: async text => {
         const session = await this.#chat.ensureSession(wechatAssistantSessionIds(await ownerBinding()), this.#resolvedLocale() === 'zh-CN' ? '微信私聊助手' : 'WeChat assistant');
-        await this.#chat.addMessage({ sessionId: session.id, role: 'assistant', content: text, status: 'complete', errorCode: null });
+        await this.#chat.addMessage({ sessionId: session.id, role: 'assistant', content: text, status: 'complete', errorCode: null }, undefined, { answers: null });
         this.windows.send('console', 'chat:sessions-changed', null);
       },
       wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -3898,9 +3898,8 @@ export class AppController {
     // So is a plain yes or no to a step in her browser: the program clicks that one control, or does not.
     const answered = decided ?? (!group && !input.quote ? await this.#wechatBrowser?.answer(input.text, guard) ?? null : null);
     if (answered) {
-      for (const [role, content] of [['user', input.text], ['assistant', answered]] as const) {
-        await this.#chat.addMessage({ sessionId: session.id, role, content, status: 'complete', errorCode: null });
-      }
+      const said = await this.#chat.addMessage({ sessionId: session.id, role: 'user', content: input.text, status: 'complete', errorCode: null });
+      await this.#chat.addMessage({ sessionId: session.id, role: 'assistant', content: answered, status: 'complete', errorCode: null }, undefined, { answers: said.id });
       this.windows.send('console', 'chat:sessions-changed', null);
       return { reply: answered, sticker: false };
     }
