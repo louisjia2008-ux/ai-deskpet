@@ -1,6 +1,6 @@
 import type { ElementFacts } from './page-script';
 
-export type OwnerStep = 'secret' | 'commit' | 'unnamed';
+export type OwnerStep = 'secret' | 'commit' | 'unnamed' | 'human';
 
 /* Anything that pays, sends, agrees, signs in, deletes or saves. The list errs towards asking: a wrongly listed word costs
  * the owner one click, a missing one could cost money. */
@@ -14,9 +14,13 @@ const COMMIT = new RegExp([
 /* A link only opens a page, so “Order history” is fine. These words on a link still act on something. */
 const LINK_COMMIT = /付款|支付|立即购买|下单|提交|发送|转账|同意|授权|确认|删除|注销|退订|退出登录|取消订单|\b(?:pay|buy now|place (?:an |your |my )?order|submit|send|agree|accept|confirm|delete|remove|unsubscribe|log\s?out|sign\s?out|cancel (?:order|booking|subscription)|approve|authori[sz]e)\b/iu;
 
+/* A site asking whether a person is there gets a person, never the program. */
+const HUMAN = /(?:验证|确认|证明)[^\n]{0,6}(?:真人|人类|不是机器人)|人机验证|(?:我|你|您)不是机器人|滑块验证|\b(?:not a robot|(?:verify|prove|confirm)\b[^\n]{0,20}\bhuman|human verification|captcha)\b/iu;
+
 /** Whether this click belongs to the owner. Payments, sending, sign-ins and anything she cannot name always do. */
 export function ownerStep(facts: ElementFacts): OwnerStep | null {
   if (facts.secret) return 'secret';
+  if (!facts.text && HUMAN.test(facts.words)) return 'human';
   if (facts.link && !facts.linkAction && !facts.submit) return LINK_COMMIT.test(facts.words) || LINK_COMMIT.test(decode(facts.link)) ? 'commit' : null;
   if (facts.text && !facts.submit) return null;
   if (facts.submit) return facts.search && !COMMIT.test(facts.words.replace(/\bsubmit\b/giu, '')) ? null : 'commit';
@@ -35,9 +39,19 @@ const MAC_ONLY = new RegExp([
 ].join('|'), 'iu');
 
 /** Whether the owner may let the program click this from WeChat. */
-export const ownerMayNod = (facts: ElementFacts): boolean => !facts.secret && !facts.sensitive && !facts.text && !facts.disabled && facts.reachable
+export const ownerMayNod = (facts: ElementFacts): boolean => !facts.secret && !facts.sensitive && !facts.text && !facts.disabled && facts.reachable && !HUMAN.test(facts.words)
   && NOD.test(facts.words) && !MAC_ONLY.test(facts.words) && !(facts.link && MAC_ONLY.test(decode(facts.link)));
 
 function decode(link: string): string {
   try { const url = new URL(link); return decodeURIComponent(url.pathname + ' ' + url.search).replace(/[-_/+=&?.]/gu, ' '); } catch { return link; }
 }
+
+/** What a picture without words can be. The model only picks one of these; what may be pressed is decided here. */
+export const ICONS = ['上一个', '下一个', '向上', '向下', '展开', '收起', '关闭', '菜单', '搜索', '日历', '加号', '减号', '放大', '缩小', '播放', '暂停', '筛选', '刷新', '首页',
+  '发送', '删除', '爱心或大拇指', '收藏', '分享', '购物车', '付款', '登录', '麦克风', '上传', '下载', '设置', '更多', '看不出来'] as const;
+export type Icon = typeof ICONS[number];
+const HARMLESS: ReadonlySet<string> = new Set<Icon>(['上一个', '下一个', '向上', '向下', '展开', '收起', '关闭', '菜单', '搜索', '日历', '加号', '减号', '放大', '缩小', '播放', '暂停', '筛选', '刷新', '首页']);
+/** A button that only shows a picture stays the owner's, unless it plainly just moves around the page. */
+export const iconMayPress = (facts: ElementFacts, seen: string): boolean => ownerStep(facts) === 'unnamed' && HARMLESS.has(seen) && !facts.submit && !facts.link
+  // A sign-in box that slid over the page may be closed. Nothing else is touched next to a password or money.
+  && (!facts.sensitive || facts.login === true && seen === '关闭');
