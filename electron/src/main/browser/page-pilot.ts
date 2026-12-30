@@ -153,10 +153,13 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
   const today = new Date(now()), task = `任务：${input.task}\n今天是 ${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}。${looking ? LOOKING : DOING}`;
   say(`${task}\n\n${memory.tell(page).text}`);
 
-  const done = async (outcome: 'done' | 'stuck'): Promise<PilotReport> => {
-    say(outcome === 'done' ? '用几句话把结果告诉主人：做了什么，或者找到了什么。只写页面上真有的内容，名字、数字、时间和网址照抄；页面没写的就说没写，不要自己推算。不要写编号。'
-      : '用一两句话告诉主人：做到了哪里，卡在什么地方，需要主人做什么。要登录或者验证真人的，请主人自己在她的浏览器窗口里弄，绝不要问密码和验证码。不要写编号。');
-    return report(outcome, await answer(500));
+  // She writes first and judges what she wrote. Asked before writing, she says yes to a page that never loaded.
+  const done = async (givenUp = false): Promise<PilotReport> => {
+    say('用几句话把结果告诉主人：做了什么，或者找到了什么。只写页面上真有的内容，名字、数字、时间和网址照抄；页面没写的就说没写，不要自己推算。没做成就说卡在哪里、需要主人做什么；要登录或者验证真人的，请主人自己在她的浏览器窗口里弄，绝不要问密码和验证码。不要写编号。');
+    const text = await answer(500);
+    if (givenUp && !looking) return report('stuck', text);
+    say(looking ? `主人要的是：“${input.task}”。你刚写的这段话，把要的内容给出来了吗？` : `主人要的是：“${input.task}”。照你刚写的，都办好了吗？`);
+    return report((await answer(8, looking ? 'root ::= "给出来了" | "没有给出来"' : 'root ::= "办好了" | "还没办好"')).startsWith(looking ? '给' : '办') ? 'done' : 'stuck', text);
   };
   let idle = 0, before = '', checked = false, down = 0;
   const typed = new Map<string, number>();
@@ -176,9 +179,7 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
         const { text, changed } = memory.tell(page);
         if (changed) { checked = true; say(text); continue; }
       }
-      if (verb !== '停') return done(verb === '完成' ? 'done' : 'stuck');
-      say(`对照主人的任务：“${input.task}”。${looking ? '要找的内容，页面上已经看到了吗？' : '要做的都已经做好了吗？'}`);
-      return done(await answer(8, 'root ::= "已经有了" | "还差"') === '已经有了' ? 'done' : 'stuck');
+      return done(verb === '');
     }
     down = verb === '往下' ? down + 1 : 0;
     if (down) {
@@ -192,13 +193,13 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
       const outcome = await hands.pause(signal);
       if ('reason' in outcome) return report(outcome.reason, '', outcome);
       page = outcome; say(memory.tell(page).text);
-      if (choice === before && ++idle >= IDLE_STEPS) return done('stuck');
+      if (choice === before && ++idle >= IDLE_STEPS) return done(true);
       before = choice; continue;
     }
     if (verb === '看图') {
       const view = await hands.picture(page.alive.filter(item => memory.told.has(item)));
       if (view) say('现在的画面，黄色小牌是编号：', [view]); else say('现在看不到画面。');
-      if (choice === before && ++idle >= IDLE_STEPS) return done('stuck');
+      if (choice === before && ++idle >= IDLE_STEPS) return done(true);
       before = choice; continue;
     }
     let seen = '';
@@ -214,18 +215,18 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
       const times = (typed.get(choice) ?? 0) + 1;
       typed.set(choice, times);
       // The same words in the same box, over and over: the site wants something she cannot give it.
-      if (times > 2) return done('stuck');
+      if (times > 2) return done(true);
     }
     if (verb === '写' && !given(words, input.task)) {
       if (PERSONAL.test(name)) {
         say(`没有填。「${name}」要主人自己的信息，任务里没给过「${words.slice(0, 40)}」，不能编。`);
-        if (++idle >= IDLE_STEPS) return done('stuck');
+        if (++idle >= IDLE_STEPS) return done(true);
         before = choice; continue;
       }
       if (!looking) say(`「${words.slice(0, 80)}」不是任务里的原话。它是主人给过的意思换了个写法，还是你自己编的？`);
       if (!looking && await answer(8, 'root ::= "换了写法" | "自己编的"') === '自己编的') {
         say('那就不要填。');
-        if (++idle >= IDLE_STEPS) return done('stuck');
+        if (++idle >= IDLE_STEPS) return done(true);
         before = choice; continue;
       }
     }
@@ -234,7 +235,7 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
     if ('reason' in outcome) {
       if (looking && outcome.reason === 'owner-step' && (outcome.step === 'commit' || outcome.step === 'unnamed')) {
         say(`没有点「${outcome.name || name || '它'}」。${LOOKING}换个办法找，或者就用已经看到的内容。`);
-        if (++idle >= IDLE_STEPS) return done('stuck');
+        if (++idle >= IDLE_STEPS) return done(true);
         before = choice; continue;
       }
       if (outcome.reason === 'owner-step' && outcome.step === 'commit') {
@@ -242,7 +243,7 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
         say(`「${outcome.name || name}」要由主人来点，程序没有点。再想一遍主人最开始的任务：“${input.task}”。这个按钮是为这个任务准备的一步，还是和它无关？`);
         if (await answer(8, 'root ::= "任务的一步" | "无关"') === '无关') {
           say('那就不要点它。继续做任务，已经够了就“完成”。');
-          if (++idle >= IDLE_STEPS) return done('stuck');
+          if (++idle >= IDLE_STEPS) return done(true);
           before = choice; continue;
         }
       }
@@ -252,7 +253,7 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
       const current: HandOutcome | null = outcome.reason === 'missing' || outcome.reason === 'covered' ? await hands.read(signal) : null;
       if (current && !('reason' in current)) { page = current; const { text, changed } = memory.tell(page); say(changed ? `${hint}\n${text}` : hint); }
       else say(hint);
-      if (++idle >= IDLE_STEPS) return done('stuck');
+      if (++idle >= IDLE_STEPS) return done(true);
       before = choice; continue;
     }
     if (verb === '点') did.push(`点了「${name || '图标'}」`);
@@ -268,7 +269,7 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
     if (spot) say('那个位置现在是这样，蓝框里就是刚才点的：', [spot]);
     if (choice === before) say('同样的一步没有用，换个办法。');
     before = choice;
-    if (++idle >= IDLE_STEPS) return done('stuck');
+    if (++idle >= IDLE_STEPS) return done(true);
   }
-  return done('stuck');
+  return done(true);
 }

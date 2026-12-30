@@ -93,7 +93,7 @@ export function registerBrowserTools(registry: ToolRegistry, browser: Pick<Compa
       return answer(context.runId, await browser.type(context.runId, ref, text, search, context.signal));
     },
   });
-  const workInput = z.object({ task: z.string().trim().min(2).max(2_000).describe('The whole task in the owner’s language, with every detail: names, dates, numbers, what to choose if something is taken, and where to stop. A detail left out here cannot be filled in.'),
+  const workInput = z.object({ task: z.string().trim().min(2).max(2_000).describe('The whole task in the owner’s language, with every detail: names, dates, numbers, what to choose if something is taken, and where to stop. A detail left out here cannot be filled in. Only what the owner asked: never the answer you expect to find.'),
     url: z.url().max(2_048).refine(value => value.startsWith('https://')).optional().describe('Where to start; a site’s home or search page is fine. Leave it out to go on with the page that is open now, for example after the owner signed in.') }).strict();
   if (pilot) registry.register({
     id: BROWSER_WORK_TOOL, title: 'Do something in her browser', capabilityId: 'browser.use', risk: 'medium', sideEffect: false,
@@ -112,7 +112,7 @@ export function registerBrowserTools(registry: ToolRegistry, browser: Pick<Compa
       const page = { did: report.did, ...(report.url ? { url: report.url, title: report.title } : {}) };
       if (report.refusal) return { done: false, ...page, ...await answer(context.runId, report.refusal) };
       return report.outcome === 'done' ? { done: true, found: report.answer, ...page }
-        : { done: false, ...page, stoppedBecause: report.answer, hint: 'Tell the owner in one or two sentences how far it got and what is needed. Never ask for a password or code: signing in and proving to be a person happen in the browser window on the Mac. Start again only with something new to go on.' };
+        : { done: false, ...page, stoppedBecause: report.answer, hint: 'Tell the owner in one or two sentences how far it got and what is needed. Never ask for a password or code: signing in and proving to be a person happen in the browser window on the Mac. Do not send it to the same site again in this reply.' };
     },
   });
   const showInput = z.object({}).strict();

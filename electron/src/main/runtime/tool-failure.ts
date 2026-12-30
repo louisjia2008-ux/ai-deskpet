@@ -25,9 +25,9 @@ const FAILURE_EXPLANATIONS: Record<string, { message: string; retryable: boolean
   'plugin.emptyContent': { message: 'The page has no readable content in the requested format. Do not repeatedly read the same format; use another source or report the limitation.', retryable: false },
   'plugin.responseTooLarge': { message: 'The response exceeded the reader size limit. Retrying this URL with a smaller output page does not reduce its downloaded size. Use a smaller source or report the limitation.', retryable: false },
   'plugin.redirectLimit': { message: 'The page exceeded the supported redirect policy. Do not bypass the redirect checks. Use another source or report the limitation.', retryable: false },
-  'plugin.unsupportedContent': { message: 'The response format is not supported by this reader. Use an HTML, plain-text or JSON source, or report the limitation.', retryable: false },
+  'plugin.unsupportedContent': { message: 'The response format is not supported by this reader. If browser.work or browser.open is available, the page may open there; otherwise use an HTML, plain-text or JSON source, or report the limitation.', retryable: false },
   'tool.network': { message: 'Could not connect. The host may not exist or may be unreachable. If browser.work or browser.open is available, a page may still open there; otherwise use another source or report the limitation.', retryable: true },
-  'tool.timeout': { message: 'The request timed out. Use another source or report the limitation.', retryable: true },
+  'tool.timeout': { message: 'The request timed out. If it was a web page and browser.work or browser.open is available, open it there instead of trying again; otherwise use another source or report the limitation.', retryable: true },
   'tool.mcpReadFailed': { message: 'The MCP service did not return usable content. Use another source or report the gap.', retryable: true },
   'tool.mcpAuthentication': { message: 'The MCP service needs a valid credential configured in desktop settings. Do not retry this service or ask for credentials in chat. Use another source or report the gap.', retryable: false },
 };

@@ -12,10 +12,10 @@ const hands = (first: PageListing, moves: Partial<PageHands> = {}): PageHands =>
   const stay = (): Promise<HandOutcome> => Promise.resolve(first);
   return { open: vi.fn(stay), read: vi.fn(stay), click: vi.fn(stay), write: vi.fn(stay), pause: vi.fn(stay), more: vi.fn(stay), back: vi.fn(stay), picture: vi.fn(() => Promise.resolve(null)), ...moves };
 };
-/** Plays the answers in order and keeps every question. */
+/** Plays the answers in order and keeps every question. Once they run out, it is content with what it wrote. */
 const model = (...answers: string[]): { ask: PilotAsk; asked: Array<{ messages: PilotMessage[]; rule: string | undefined }> } => {
   const asked: Array<{ messages: PilotMessage[]; rule: string | undefined }> = [];
-  return { asked, ask: (messages, { rule }) => { asked.push({ messages: structuredClone(messages), rule }); return Promise.resolve(answers.shift() ?? '停'); } };
+  return { asked, ask: (messages, { rule }) => { asked.push({ messages: structuredClone(messages), rule }); return Promise.resolve(answers.shift() ?? (/^root ::= "(给出来了|办好了)"/u.exec(rule ?? '')?.[1] ?? '停')); } };
 };
 const run = (task: string, desk: PageHands, ask: PilotAsk, eyes = false) => pilotPage({ task, url: 'https://site.example.com/' }, desk, ask, { eyes }, new AbortController().signal);
 
@@ -85,11 +85,19 @@ describe('working through a task', () => {
 
   it('gives up on a box that never gets anywhere, and on a page that never changes', async () => {
     const search = hands(page(['[1]搜索＝（空）'], { texts: [1] }));
-    expect(await run('搜推杆', search, model('查看', '搜 1 推杆', '等', '搜 1 推杆', '等', '搜 1 推杆', '要先登录').ask)).toMatchObject({ outcome: 'stuck', answer: '要先登录' });
+    expect(await run('搜推杆', search, model('查看', '搜 1 推杆', '等', '搜 1 推杆', '等', '搜 1 推杆', '要先登录', '没有给出来').ask)).toMatchObject({ outcome: 'stuck', answer: '要先登录' });
     expect(vi.mocked(search.write)).toHaveBeenCalledTimes(2);
     const dead = hands(page(['[1]更多']));
-    expect((await run('看看更多', dead, model('查看', '点 1', '点 1', '点 1', '点 1', '点 1', '没反应').ask)).outcome).toBe('stuck');
+    expect((await run('看看更多', dead, model('查看', '点 1', '点 1', '点 1', '点 1', '点 1', '没反应', '没有给出来').ask)).outcome).toBe('stuck');
     expect(vi.mocked(dead.click).mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
+  it('does not call it done when what it wrote says otherwise', async () => {
+    const loading = hands(page(['载入中 ...']));
+    const { ask, asked } = model('查看', '等', '停', '页面一直停在验证，没有看到评分。', '没有给出来');
+    expect(await run('查评分', loading, ask)).toMatchObject({ outcome: 'stuck', answer: '页面一直停在验证，没有看到评分。' });
+    expect(asked.at(-1)!.messages.at(-1)!.content).toContain('查评分');
+    expect(await run('约下午', loading, model('办事', '完成', '只填了姓名。', '还没办好').ask)).toMatchObject({ outcome: 'stuck' });
   });
 
   it('looks at a button without words before pressing it, and lets the program decide', async () => {
