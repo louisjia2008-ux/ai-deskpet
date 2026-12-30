@@ -5,6 +5,7 @@ import { providerToolNames } from './tool-names';
 import { estimateSerializedInputTokens } from './input-token-estimate';
 import { providerResponseItemsSchema } from './response-items';
 
+import { isLocalEngine } from '../../shared/local-engine';
 import { DEFAULT_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS } from '../../shared/output-limits';
 import type { ProviderConfig } from '../../shared';
 import type { ProviderChatRequest } from './types';
@@ -100,6 +101,7 @@ const wireRequest = (request: ProviderChatRequest) => {
     ...request.messages.flatMap((message) => (message.toolCalls ?? []).map((call) => call.name)),
   ]);
   const wireNames = new Map([...toolNames].map(([wire, internal]) => [internal, wire]));
+  if ((request.wireProtocol === 'responses' || request.ollamaNumCtx !== undefined) && request.messages.some(message => message.images !== undefined)) throw new Error('provider.request');
   if (request.wireProtocol === 'responses') {
     const input: Array<Record<string, unknown>> = [];
     for (const message of request.messages) {
@@ -134,7 +136,7 @@ const wireRequest = (request: ProviderChatRequest) => {
     model: request.model,
     messages: request.messages.map((message) => ({
       role: message.role,
-      content: message.content,
+      content: message.images?.length ? [{ type: 'text', text: message.content }, ...message.images.map(({ png }) => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } }))] : message.content,
       ...(message.toolThought === undefined ? {} : { reasoning_content: message.toolThought.content }),
       ...(message.toolCallId === undefined ? {} : { tool_call_id: message.toolCallId }),
       ...(message.toolCalls === undefined ? {} : { tool_calls: message.toolCalls.map((call) => ({
@@ -145,6 +147,7 @@ const wireRequest = (request: ProviderChatRequest) => {
     })),
     stream: true,
     stream_options: { include_usage: true },
+    ...(request.rule === undefined ? {} : { grammar: request.rule }),
     ...(request.ollamaKeepAlive ? { keep_alive: request.ollamaKeepAlive } : {}),
     ...(request.executionMode === 'background-text' ? { tool_choice: 'none' } : {}),
     ...(request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort }),
@@ -183,6 +186,7 @@ const validateBudget = (request: ProviderChatRequest): number | null => {
 
 /** Recheck host-selected limits against the frozen adapter configuration. */
 export const assertProviderRequestBinding = (config: ProviderConfig, request: ProviderChatRequest): void => {
+  if ((request.rule !== undefined || request.passing !== undefined || request.messages.some(message => message.images !== undefined)) && !isLocalEngine(config)) throw new Error('provider.bindingMismatch');
   if (request.ollamaKeepAlive !== undefined && (request.executionMode === 'background-text' || !managesOllamaMemory(config)))
     throw new Error('provider.bindingMismatch');
   if (request.wireProtocol !== providerWireProtocol(config) || request.ollamaNumCtx !== config.ollamaNumCtx) throw new Error('provider.bindingMismatch');
@@ -203,19 +207,26 @@ export const assertProviderRequestBinding = (config: ProviderConfig, request: Pr
   if ((request.outputTokenParameter ?? 'max_tokens') !== selectedParameter) throw new Error('provider.bindingMismatch');
 };
 
+/** The model reads a picture in squares of 32 by 32. */
+export const pictureTokens = ({ width, height }: { width: number; height: number }): number => Math.ceil(width / 32) * Math.ceil(height / 32) + 4;
+/** Pictures are counted by their size; their bytes are not words. */
+const wordsOnly = (request: ProviderChatRequest, bodyText: string): string => request.messages.some(message => message.images?.length)
+  ? JSON.stringify(wireRequest({ ...request, messages: request.messages.map(message => ({ ...message, images: [] })) }).body) : bodyText;
+
 // Use token units for token capacity. The complete wire JSON is locally BPE
 // counted; it remains an estimate for unknown model tokenizers. Server
 // templates keep the separate safety margin and framing.
 const estimate = (bodyText: string, request: ProviderChatRequest): number => estimateSerializedInputTokens(bodyText)
+  + request.messages.reduce((sum, message) => sum + (message.images ?? []).reduce((all, picture) => all + pictureTokens(picture), 0), 0)
   + 64 + request.messages.length * 16 + (request.tools?.length ?? 0) * 32;
 
-export const estimateProviderRequestInputTokens = (request: ProviderChatRequest): number => estimate(JSON.stringify(wireRequest(request).body), request);
+export const estimateProviderRequestInputTokens = (request: ProviderChatRequest): number => estimate(wordsOnly(request, JSON.stringify(wireRequest(request).body)), request);
 
 export const prepareProviderChatRequest = (request: ProviderChatRequest) => {
   const maxInputTokens = validateBudget(request);
   const { body, toolNames } = wireRequest(request);
   const bodyText = JSON.stringify(body);
-  const inputEstimate = estimate(bodyText, request);
+  const inputEstimate = estimate(wordsOnly(request, bodyText), request);
   if (maxInputTokens !== null && inputEstimate > maxInputTokens) throw new ProviderRequestBudgetError();
   const bodySHA256 = createHash('sha256').update(bodyText).digest('hex');
   // Which of her engine's places answers is settled last and says nothing about what is sent, so the receipt does not cover it.

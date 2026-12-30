@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { ownerMayNod, ownerStep } from './browser-rules';
+import { iconMayPress, ownerMayNod, ownerStep } from './browser-rules';
+import { browserToolHidden, opensSite } from '../tools/browser-tools';
 import { publicWebUrl } from './web-address';
 import type { ElementFacts } from './page-script';
 
@@ -33,6 +34,30 @@ describe('steps she may take', () => {
     expect(ownerStep(facts({ kind: 'tab', words: '周三', toggle: true }))).toBeNull();
     expect(ownerStep(facts({ words: '展开更多' }))).toBeNull();
   });
+});
+
+it.each(['请验证您是真人', '我不是机器人', "I'm not a robot", 'Verify you are human', '人机验证'])('leaves “%s” to a person, wherever the owner is', words => {
+  for (const extra of [{}, { toggle: true }, { kind: 'link', link: 'https://a.test/check' }]) expect(ownerStep(facts({ words, ...extra }))).toBe('human');
+  expect(ownerMayNod(facts({ words: `${words} 确认` }))).toBe(false);
+});
+
+describe('buttons that only show a picture', () => {
+  it('may be pressed when they plainly just move around the page', () => {
+    for (const seen of ['下一个', '关闭', '菜单', '加号']) expect(iconMayPress(facts({}), seen)).toBe(true);
+    for (const seen of ['发送', '付款', '爱心或大拇指', '看不出来', '', '随便写的']) expect(iconMayPress(facts({}), seen)).toBe(false);
+  });
+  it('are left alone next to money or a password, except for closing a sign-in box', () => {
+    expect(iconMayPress(facts({ sensitive: true, login: true }), '关闭')).toBe(true);
+    for (const extra of [{ sensitive: true }, { sensitive: true, login: false }, { submit: true }, { link: 'https://a.test/x', linkAction: true }]) expect(iconMayPress(facts(extra), '关闭')).toBe(false);
+    expect(iconMayPress(facts({ sensitive: true, login: true }), '下一个')).toBe(false);
+  });
+});
+
+it('offers whole tasks with a model on this Mac and single steps without one, and asks about every new site', () => {
+  const ids = ['browser.open', 'browser.look', 'browser.click', 'browser.type', 'browser.work', 'browser.show', 'browser.handover'];
+  expect(ids.filter(id => !browserToolHidden(id, true))).toEqual(['browser.work', 'browser.show', 'browser.handover']);
+  expect(ids.filter(id => !browserToolHidden(id, false))).toEqual(ids.filter(id => id !== 'browser.work'));
+  expect(opensSite('browser.work', { task: 'x', url: 'https://a.test/' })).toBe(true); expect(opensSite('browser.work', { task: 'x' })).toBe(false); expect(opensSite('browser.open', {})).toBe(true);
 });
 
 it('keeps her browser on the public web', () => {

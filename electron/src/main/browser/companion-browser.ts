@@ -381,8 +381,8 @@ export class CompanionBrowser {
   }
 
   /** The window for someone who works it by numbers. Every limit above applies to them too. */
-  hands(runId: string, brief = false): PageHands {
-    const listing: Show<PageListing> = window => this.#listing(window, brief ? OUTLINE_BRIEF : OUTLINE_LIMIT);
+  hands(runId: string, brief: () => boolean = () => false): PageHands {
+    const listing: Show<PageListing> = window => this.#listing(window, brief() ? OUTLINE_BRIEF : OUTLINE_LIMIT);
     const ref = (number: number): string => `e${number}`;
     const move = async (signal: AbortSignal, work: (contents: WebContents) => Promise<unknown>): Promise<HandOutcome> => {
       const window = this.#ready(runId);

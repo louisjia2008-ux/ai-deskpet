@@ -127,7 +127,7 @@ const weight = (messages: readonly PilotMessage[]): number => messages.reduce((s
  * the model only picks the next one, from what is really there. Everything stays in one growing conversation, so
  * each step costs the model just the few lines that changed.
  */
-export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAsk, options: { eyes: boolean; now?: () => number; progress?: (step: string) => void }, signal: AbortSignal): Promise<PilotReport> {
+export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAsk, options: { eyes: boolean; limitMs?: number; now?: () => number }, signal: AbortSignal): Promise<PilotReport> {
   const now = options.now ?? Date.now, start = now(), memory = new PageMemory(), did: string[] = [];
   const messages: PilotMessage[] = [{ role: 'system', content: PILOT_RULES }];
   const say = (content: string, images?: Glimpse[]): void => {
@@ -160,7 +160,7 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
   };
   let idle = 0, before = '', checked = false, down = 0;
   const typed = new Map<string, number>();
-  for (let step = 0; step < STEPS && now() - start < TIME_MS; step++) {
+  for (let step = 0; step < STEPS && now() - start < (options.limitMs ?? TIME_MS); step++) {
     signal.throwIfAborted();
     if (weight(messages) > ROOM) {
       memory.forget(); messages.length = 1;
@@ -229,7 +229,6 @@ export async function pilotPage(input: PilotTask, hands: PageHands, ask: PilotAs
         before = choice; continue;
       }
     }
-    options.progress?.(verb === '点' ? `点「${name || '图标'}」` : verb === '写' || verb === '搜' ? `填「${name}」` : verb === '选' ? `选「${words}」` : verb);
     const outcome: HandOutcome = verb === '点' ? await hands.click(target, signal, seen) : verb === '写' || verb === '搜' ? await hands.write(target, words, verb === '搜', signal)
       : verb === '选' ? await hands.write(target, words, false, signal) : verb === '往下' ? await hands.more(signal) : await hands.back(signal);
     if ('reason' in outcome) {

@@ -116,7 +116,7 @@ describe('WeChat channel ceiling', () => {
       'system.summary', 'timer.create', 'mcp.c_12345678_tool', 'vm.shell', 'mail.list', 'mail.read', 'browser.handover']) expect(channelPermitsTool(channel, tool)).toBe(false);
     // Her browser answers to the owner alone, and pictures of it only make sense where the window cannot be seen.
     const group: ChannelContext = { ...channel, group: { web: true } } as ChannelContext;
-    for (const tool of ['browser.open', 'browser.look', 'browser.click', 'browser.type', 'browser.show']) expect(channelPermitsTool(group, tool)).toBe(false);
+    for (const tool of ['browser.open', 'browser.look', 'browser.click', 'browser.type', 'browser.work', 'browser.show']) expect(channelPermitsTool(group, tool)).toBe(false);
     expect(channelPermitsTool({ origin: 'desktop' }, 'browser.show')).toBe(false);
     // The desktop has its own timers, and a button to take an event back.
     for (const tool of ['reminder.create', 'reminder.list', 'reminder.cancel', 'calendar.undo']) {

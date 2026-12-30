@@ -42,9 +42,10 @@ const SPARE_BYTES = 4 * 1024 ** 3;
  */
 export type EngineMode = 'whole' | 'light' | 'plain';
 const placesIn = (mode: EngineMode): number => mode === 'whole' ? ENGINE_PLACES : 1;
-export const engineArguments = (input: { model: string; stateDir: string; port: number; mode: EngineMode }): string[] => [
+export const engineArguments = (input: { model: string; eyes?: string | null; stateDir: string; port: number; mode: EngineMode }): string[] => [
   '--model', input.model, '--host', '127.0.0.1', '--port', String(input.port), '--offline', '--no-ui', '--jinja', '--no-warmup',
   '--ctx-size', String(placesIn(input.mode) > 1 ? SHARED_TOKENS : CONTEXT_TOKENS), '--parallel', String(placesIn(input.mode)), ...(placesIn(input.mode) > 1 ? ['--kv-unified'] : []), '--cache-ram', '0', '--slot-save-path', input.stateDir,
+  ...(input.eyes && input.mode !== 'plain' ? ['--mmproj', input.eyes] : []),
   // She thinks for a sentence or two by herself; this only stops a runaway.
   '--reasoning-budget', '800',
   // Alone, the model guesses its next words and checks them together.
@@ -63,7 +64,7 @@ const availableMemory = async (): Promise<number> => reclaimableBytes((await pro
 /** The app opens this file itself, offline and on this Mac. */
 export const localEngineInspection: ProviderModelInspection = { contextWindowTokens: CONTEXT_TOKENS, executionDestination: 'local', source: 'local-engine', localGguf: true };
 
-export interface InstalledEngine { server: string; model: string; name: string; bytes: number; fingerprint: string }
+export interface InstalledEngine { server: string; model: string; /** The part that lets the model look at pictures. */ eyes: string | null; name: string; bytes: number; fingerprint: string }
 
 const fileInfo = async (path: string) => stat(path).then(info => info.isFile() && info.size > 0 ? info : null, () => null);
 
@@ -85,7 +86,9 @@ export const findEngine = async (dir: string | null): Promise<InstalledEngine | 
   if (entries === null) return 'folder';
   const server = join(dir, 'engine', 'llama-server'), program = await fileInfo(server);
   if (!program || (program.mode & 0o111) === 0) return 'engine';
-  const files = (await readdir(join(dir, 'model')).catch(() => [])).filter(name => name.endsWith('.gguf') && !name.startsWith('.') && !name.startsWith('mmproj'));
+  const all = (await readdir(join(dir, 'model')).catch(() => [])).filter(name => name.endsWith('.gguf') && !name.startsWith('.'));
+  const files = all.filter(name => !name.startsWith('mmproj')), sights = all.filter(name => name.startsWith('mmproj'));
+  const eyes = sights.length === 1 ? await fileInfo(join(dir, 'model', sights[0]!)) : null;
   // A model split into parts is opened by its first part, and only when none is missing.
   const starts = files.filter(name => !/-\d{5}-of-\d{5}\.gguf$/u.test(name) || /-00001-of-\d{5}\.gguf$/u.test(name));
   if (starts.length !== 1) return 'model';
@@ -94,7 +97,7 @@ export const findEngine = async (dir: string | null): Promise<InstalledEngine | 
   const infos = await Promise.all(names.map(name => fileInfo(join(dir, 'model', name))));
   if (infos.some(info => info === null)) return 'model';
   const sizes = await Promise.all(names.map((name, index) => inMemory(join(dir, 'model', name), infos[index]!.size).catch(() => infos[index]!.size)));
-  return { server, model: join(dir, 'model', first), name: first.replace(/(-00001-of-\d{5})?\.gguf$/u, ''), bytes: sizes.reduce((sum, size) => sum + size, 0),
+  return { server, model: join(dir, 'model', first), eyes: eyes ? join(dir, 'model', sights[0]!) : null, name: first.replace(/(-00001-of-\d{5})?\.gguf$/u, ''), bytes: sizes.reduce((sum, size) => sum + size, eyes?.size ?? 0),
     // What was read by one model or engine means nothing to another.
     fingerprint: JSON.stringify([names, infos.map(info => [info!.size, info!.mtimeMs]), program.size, program.mtimeMs]) };
 };
@@ -160,6 +163,7 @@ export class LocalEngine {
   /** Requests between `prepare` and `done`. */
   #turns = 0;
   #restMs = IDLE_MS;
+  #stays = 0;
   /** This model does not start with the faster settings. */
   #plain = false;
   #mode: EngineMode = 'whole';
@@ -184,16 +188,22 @@ export class LocalEngine {
   status(): LocalEngineStatus {
     const state: LocalEngineStatus['state'] = this.#ready ? 'awake' : this.#starting ? 'waking'
       : this.#installed === null ? 'missing' : this.#problem !== null ? 'error' : 'asleep';
-    return { ...this.#settings, state, problem: this.#problem, model: this.#installed?.name ?? null, light: this.#ready && this.#mode === 'light' };
+    return { dir: this.#settings.dir, browser: this.#settings.browser !== false, eyes: Boolean(this.#installed?.eyes) && !this.#plain, state, problem: this.#problem, model: this.#installed?.name ?? null, light: this.#ready && this.#mode === 'light' };
   }
 
   /** Null once the owner removes this model from the list. */
   async setFolder(dir: string | null): Promise<LocalEngineStatus> {
     await this.sleep();
     if (dir !== this.#settings.dir) await this.forget();
-    this.#settings = localEngineSettingsSchema.parse({ dir });
+    this.#settings = localEngineSettingsSchema.parse({ ...this.#settings, dir });
     await this.#store.save(this.#settings);
     await this.#find();
+    return this.status();
+  }
+
+  async setBrowser(on: boolean): Promise<LocalEngineStatus> {
+    this.#settings = localEngineSettingsSchema.parse({ dir: this.#settings.dir, ...(on ? {} : { browser: false }) });
+    await this.#store.save(this.#settings);
     return this.status();
   }
 
@@ -234,10 +244,17 @@ export class LocalEngine {
       place = await this.#claim(key, tokensFor(request), request.guest === true, signal);
       const claimed = place;
       await this.#exclusive(async () => { signal?.throwIfAborted(); await this.#hold(claimed, key); });
-      place.words = wordsOf(request);
+      place.words = request.passing ? '' : wordsOf(request);
       let over = false;
       return { slot: place.slot, done: () => { if (!over) { over = true; done(); } } };
     } catch (error) { done(); throw error; }
+  }
+
+  /** Something of many short steps is under way: do not fall asleep between them, whatever else ends meanwhile. */
+  stay(): () => void {
+    this.#stays++;
+    let over = false;
+    return () => { if (!over) { over = true; this.#stays--; if (this.#turns === 0) this.#rest(); } };
   }
 
   /** Nobody is waiting at the desk: sleep again right away. */
@@ -320,7 +337,7 @@ export class LocalEngine {
   /** Give the memory back soon unless the conversation goes on. */
   #rest(): void {
     this.#clearIdle();
-    if (this.#child === null || this.#turns > 0 || this.#aheads.size > 0 || this.#disposed) return;
+    if (this.#child === null || this.#turns > 0 || this.#stays > 0 || this.#aheads.size > 0 || this.#disposed) return;
     this.#idle = setTimeout(() => { if (this.#turns === 0) void this.sleep(); }, this.#restMs);
     this.#idle.unref?.();
   }
@@ -463,7 +480,7 @@ export class LocalEngine {
   }
 
   async #run(installed: InstalledEngine, apiKey: string, mode: EngineMode): Promise<'ready' | 'quit' | 'late'> {
-    const child = (this.options.spawn ?? spawnProcess)(installed.server, engineArguments({ model: installed.model, stateDir: this.#states, port: this.#port, mode }), {
+    const child = (this.options.spawn ?? spawnProcess)(installed.server, engineArguments({ model: installed.model, eyes: installed.eyes, stateDir: this.#states, port: this.#port, mode }), {
       cwd: this.#states, stdio: 'ignore',
       // Nothing from the app's environment. The key stays out of the process list.
       env: { PATH: '/usr/bin:/bin', HOME: homedir(), LLAMA_API_KEY: apiKey, LLAMA_MOE_CACHE_WARMUP: '0' },

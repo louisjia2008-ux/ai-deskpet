@@ -1,4 +1,5 @@
 import { OpenAICompatibleAdapter } from '../main/providers';
+import type { ProviderChatRequest } from '../main/providers/types';
 import { providerFailureCode } from '../shared/provider-errors';
 import { providerUtilityCommandSchema, providerUtilityEnvelopeSchema } from './provider-protocol';
 import type { ProviderUtilityResponse } from './provider-protocol';
@@ -39,31 +40,8 @@ port.on('message', (messageEvent) => {
       } else if (command.kind === 'provider:inspect-model') {
         post({ version: 1, kind: 'provider:inspect-model-result', requestId: command.requestId, inspection: await adapter.inspectModel(command.model, controller.signal) });
       } else {
-        const providerRequest = {
-          model: command.request.model,
-          ...(command.request.ollamaNumCtx === undefined ? {} : { ollamaNumCtx: command.request.ollamaNumCtx }),
-          ...(command.request.ollamaKeepAlive === undefined ? {} : { ollamaKeepAlive: command.request.ollamaKeepAlive }),
-          ...(command.request.ollamaFormat === undefined ? {} : { ollamaFormat: command.request.ollamaFormat }),
-          ...(command.request.engineSlot === undefined ? {} : { engineSlot: command.request.engineSlot }),
-          ...(command.request.wireProtocol === undefined ? {} : { wireProtocol: command.request.wireProtocol }),
-          ...(command.request.executionMode === undefined ? {} : { executionMode: command.request.executionMode }),
-          messages: command.request.messages.map((message) => ({
-            role: message.role,
-            content: message.content,
-            ...(message.toolCallId === undefined ? {} : { toolCallId: message.toolCallId }),
-            ...(message.toolCalls === undefined ? {} : { toolCalls: message.toolCalls }),
-            ...(message.toolThought === undefined ? {} : { toolThought: message.toolThought }),
-            ...(message.responseItems === undefined ? {} : { responseItems: message.responseItems }),
-          })),
-          ...(command.request.tools === undefined ? {} : { tools: command.request.tools }),
-          ...(command.request.temperature === undefined ? {} : { temperature: command.request.temperature }),
-          ...(command.request.reasoningEffort === undefined ? {} : { reasoningEffort: command.request.reasoningEffort }),
-          ...(command.request.maxOutputTokens === undefined ? {} : { maxOutputTokens: command.request.maxOutputTokens }),
-          ...(command.request.outputTokenParameter === undefined ? {} : { outputTokenParameter: command.request.outputTokenParameter }),
-          ...(command.request.contextBudget === undefined ? {} : { contextBudget: command.request.contextBudget }),
-          ...(command.request.identity === undefined ? {} : { identity: command.request.identity }),
-        };
-        for await (const event of adapter.streamChat(providerRequest, controller.signal)) {
+        // The strict schema has already refused anything unknown. Copying field by field here once lost new ones without a word.
+        for await (const event of adapter.streamChat(command.request as ProviderChatRequest, controller.signal)) {
           post({ version: 1, kind: 'provider:event', requestId: command.requestId, event });
         }
         post({ version: 1, kind: 'provider:complete', requestId: command.requestId });

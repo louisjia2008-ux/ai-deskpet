@@ -746,6 +746,7 @@ export interface DeskPetApi {
     onVoice(listener: (chunk: VoiceChunk) => void): Unsubscribe;
     getLocalEngine(): Promise<LocalEngineStatus>;
     chooseLocalEngineFolder(): Promise<LocalEngineStatus>;
+    setLocalEngineBrowser(enabled: boolean): Promise<LocalEngineStatus>;
     onImportProgress(listener: (progress: ImportProgress) => void): Unsubscribe;
   };
   chat: {

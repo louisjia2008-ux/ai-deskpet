@@ -77,7 +77,7 @@ export const WECHAT_TOOLS: ReadonlySet<string> = new Set([
   'time.current', 'math.calculate', 'web.search', 'web.read', 'task.update', 'task.list', 'task.get',
   'cron.create', 'cron.update', 'cron.resume', 'cron.pause', 'cron.cancel', 'cron.list', 'cron.history',
   'moments.propose', 'settings.list', 'settings.change', 'settings.undo', 'calendar.list', 'calendar.add',
-  'web.videos', 'browser.open', 'browser.look', 'browser.click', 'browser.type', ...WECHAT_ONLY_TOOLS,
+  'web.videos', 'browser.open', 'browser.look', 'browser.click', 'browser.type', 'browser.work', ...WECHAT_ONLY_TOOLS,
   ...NOTES_TOOLS,
 ]);
 

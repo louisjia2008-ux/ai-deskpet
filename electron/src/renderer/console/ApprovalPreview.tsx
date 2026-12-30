@@ -23,13 +23,14 @@ const calendarRows = (input: Record<string, unknown>, zh: boolean): Row[] | null
 };
 
 const siteRows = (input: Record<string, unknown>, zh: boolean): Row[] | null => {
-  if (typeof input.url !== 'string' || Object.keys(input).length !== 1) return null;
-  try { return [[zh ? '网站' : 'Site', new URL(input.url).hostname], [zh ? '网址' : 'Address', input.url]]; } catch { return null; }
+  const { url, task, ...rest } = input;
+  if (typeof url !== 'string' || (task !== undefined && typeof task !== 'string') || Object.keys(rest).length > 0) return null;
+  try { return [[zh ? '网站' : 'Site', new URL(url).hostname], [zh ? '网址' : 'Address', url], ...(task ? [[zh ? '要做的事' : 'Task', task] as const] : [])]; } catch { return null; }
 };
 
 /** What she is about to do in plain words. Null means the exact parameters are shown instead, so nothing is ever left out. */
 export const approvalRows = (approval: Pick<ChatApprovalRequest, 'toolId' | 'inputPreview' | 'inputTruncated'>, zh: boolean): Row[] | null => {
-  const read = approval.toolId === 'calendar.add' ? calendarRows : approval.toolId === 'browser.open' ? siteRows : null;
+  const read = approval.toolId === 'calendar.add' ? calendarRows : approval.toolId === 'browser.open' || approval.toolId === 'browser.work' ? siteRows : null;
   if (!read || approval.inputTruncated) return null;
   try {
     const input: unknown = JSON.parse(approval.inputPreview);

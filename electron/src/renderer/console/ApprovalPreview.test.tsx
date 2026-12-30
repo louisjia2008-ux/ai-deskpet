@@ -24,6 +24,8 @@ describe('what an approval says in plain words', () => {
     expect(approvalRows(ask('calendar.add', { title: 'x', start: '2026-12-30', repeat: 'daily' }), true)).toBeNull();
     expect(approvalRows(ask('calendar.add', { title: 'x', start: 'soon' }), true)).toBeNull();
     expect(approvalRows(ask('browser.open', { url: 'https://a.test/' }, true), true)).toBeNull();
+    expect(approvalRows(ask('browser.work', { url: 'https://a.test/', task: '约周六下午' }), true)).toEqual([['网站', 'a.test'], ['网址', 'https://a.test/'], ['要做的事', '约周六下午']]);
+    expect(approvalRows(ask('browser.work', { url: 'https://a.test/', task: '约周六下午', extra: 1 }), true)).toBeNull();
     expect(approvalRows(ask('files.write', { path: 'a' }), true)).toBeNull();
   });
 });

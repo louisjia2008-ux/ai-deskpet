@@ -11,7 +11,7 @@ const groups = new Map<string, ToolGroup>([
   ['cron.pause', 'schedules'], ['cron.resume', 'schedules'], ['cron.cancel', 'schedules'],
   ['task.list', 'records'], ['task.get', 'records'],
   ['skills.list', 'skills'], ['skills.read', 'skills'],
-  ['browser.open', 'browser'], ['browser.look', 'browser'], ['browser.click', 'browser'], ['browser.type', 'browser'], ['browser.handover', 'browser'],
+  ['browser.open', 'browser'], ['browser.look', 'browser'], ['browser.click', 'browser'], ['browser.type', 'browser'], ['browser.work', 'browser'], ['browser.handover', 'browser'],
   ['minecraft.connect', 'minecraft'], ['minecraft.start', 'minecraft'], ['minecraft.status', 'minecraft'],
   ['minecraft.cancel', 'minecraft'], ['minecraft.disconnect', 'minecraft'], ['minecraft.policy', 'minecraft'],
 ]);

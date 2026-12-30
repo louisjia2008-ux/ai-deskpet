@@ -4,6 +4,8 @@ export type { ProviderResponseItem } from './response-items';
 
 // Ephemeral tool continuation. Its content never enters user messages or receipts.
 export interface ProviderToolThought { protocol: 'deepseek' | 'ollama'; content: string; bindingDigest: string }
+/** A picture for her own engine. No other service ever gets one. */
+export interface ProviderPicture { png: string; width: number; height: number }
 export interface ProviderChatMessage {
   toolThought?: ProviderToolThought;
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -12,6 +14,7 @@ export interface ProviderChatMessage {
   toolCalls?: Array<{ id: string; name: string; argumentsJson: string }>;
   /** Validated output from the preceding Responses turn, including opaque reasoning. */
   responseItems?: ProviderResponseItem[];
+  images?: ProviderPicture[];
 }
 
 export interface ProviderToolDefinition {
@@ -38,6 +41,10 @@ export interface ProviderChatRequest {
   guest?: true;
   /** Her own engine: the place that already holds this conversation. */
   engineSlot?: number;
+  /** Her own engine: the only shape the answer can take, as a grammar. */
+  rule?: string;
+  /** Her own engine: this is over once it is answered, so what was read for it is not written to disk. */
+  passing?: true;
   maxOutputTokens?: number;
   outputTokenParameter?: 'max_tokens' | 'max_completion_tokens';
   contextBudget?: {

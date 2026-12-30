@@ -7,6 +7,7 @@ import { assertProviderRequestBinding, assertProviderRequestBudget, estimateProv
 import { estimateSerializedInputTokens } from './input-token-estimate';
 import { providerUtilityCommandSchema, providerUtilityResponseSchema } from '../../utility/provider-protocol';
 
+import { LOCAL_ENGINE_ID, LOCAL_ENGINE_URL } from '../../shared/local-engine';
 import type { ProviderConfig, ProviderRequestObservation } from '../../shared';
 import type { ProviderChatRequest, ProviderStreamEvent } from './types';
 
@@ -213,4 +214,28 @@ it.each([false, true])('serializes and validates keep_alive only for the Ollama 
   expect(providerUtilityCommandSchema.safeParse({
     version: 1, kind: 'provider:chat', requestId: input.identity!.requestId, credentials: { config: provider, apiKey: null }, request: input,
   }).success).toBe(true);
+});
+
+describe('pictures and fixed answers for her own engine', () => {
+  const own = (): ProviderConfig => ({ ...config(), id: LOCAL_ENGINE_ID, kind: 'lm-studio', baseUrl: LOCAL_ENGINE_URL });
+  const asked = (provider: ProviderConfig): ProviderChatRequest => ({ ...request(provider), rule: 'root ::= "是"', passing: true,
+    messages: [{ role: 'user', content: '这是什么？', images: [{ png: 'A'.repeat(400_000), width: 832, height: 576 }] }] });
+
+  it('go out in the engine’s form and are counted by their size', () => {
+    const provider = own(), input = asked(provider);
+    expect(() => { assertProviderRequestBinding(provider, input); }).not.toThrow();
+    const { body, inputEstimate } = prepareProviderChatRequest(input);
+    expect(body).toMatchObject({ grammar: 'root ::= "是"', messages: [{ content: [{ type: 'text', text: '这是什么？' }, { type: 'image_url' }] }] }); expect(body).not.toHaveProperty('passing');
+    expect(inputEstimate).toBeGreaterThan(26 * 18); expect(inputEstimate).toBeLessThan(900); expect(estimateProviderRequestInputTokens(input)).toBe(inputEstimate);
+  });
+  it('reach the helper process whole', () => {
+    const provider = own(), command = { version: 1, kind: 'provider:chat', requestId: randomUUID(), credentials: { config: provider, apiKey: 'key' }, request: { ...asked(provider), engineSlot: 1 } };
+    expect(providerUtilityCommandSchema.parse(command)).toEqual(command);
+  });
+  it('never go to any other service', () => {
+    for (const provider of [config(), { ...own(), id: randomUUID() }, { ...own(), baseUrl: 'http://127.0.0.1:1234/v1' }]) {
+      const { rule: _rule, passing: _passing, ...picture } = asked(provider); void _rule; void _passing;
+      for (const input of [asked(provider), picture, { ...request(provider), rule: 'root ::= "是"' }]) expect(() => { assertProviderRequestBinding(provider, input); }).toThrow('provider.bindingMismatch');
+    }
+  });
 });

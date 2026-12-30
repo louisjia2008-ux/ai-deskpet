@@ -28,6 +28,7 @@ const toolLabels: Record<string, MessageKey> = {
   'browser.look': 'chat.progress.lookingAtPage',
   'browser.click': 'chat.progress.usingPage',
   'browser.type': 'chat.progress.fillingPage',
+  'browser.work': 'chat.progress.usingPage',
 };
 
 interface ReplyProps {

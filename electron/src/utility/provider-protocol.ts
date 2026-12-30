@@ -51,6 +51,7 @@ const message = z
       name: z.string().min(1).max(128),
       argumentsJson: z.string().max(1024 * 1024),
     }).strict()).max(128).optional(),
+    images: z.array(z.object({ png: z.string().max(12_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/u), width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096) }).strict()).max(8).optional(),
   })
   .strict();
 const request = z
@@ -72,6 +73,8 @@ const request = z
     reasoningEffort: z.enum(['none', 'low', 'medium', 'high', 'xhigh']).optional(),
     guest: z.literal(true).optional(),
     engineSlot: z.number().int().min(0).max(15).optional(),
+    rule: z.string().min(1).max(64_000).optional(),
+    passing: z.literal(true).optional(),
     maxOutputTokens: z.number().int().min(1).max(MAX_OUTPUT_TOKENS).optional(),
     outputTokenParameter: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
     contextBudget: z.object({

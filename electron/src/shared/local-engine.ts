@@ -5,6 +5,8 @@ import type { ProviderConfig } from './contracts';
 export const localEngineSettingsSchema = z.object({
   /** A folder the owner chose, holding engine/llama-server and one GGUF model in model/. */
   dir: z.string().min(1).max(1_024).nullable(),
+  /** Written only while it is off, so an older build still reads this file. */
+  browser: z.literal(false).optional(),
 }).strict();
 export type LocalEngineSettings = z.infer<typeof localEngineSettingsSchema>;
 export const defaultLocalEngineSettings = (): LocalEngineSettings => ({ dir: null });
@@ -20,7 +22,11 @@ export const isLocalEngine = (provider: Pick<ProviderConfig, 'id' | 'kind' | 'ba
   provider.id === LOCAL_ENGINE_ID && provider.kind === 'lm-studio' && provider.baseUrl.replace(/\/+$/u, '') === LOCAL_ENGINE_URL;
 
 export type LocalEngineProblem = 'folder' | 'engine' | 'model' | 'start';
-export type LocalEngineStatus = LocalEngineSettings & {
+export type LocalEngineStatus = { dir: string | null;
+  /** She works in her browser with this model. */
+  browser: boolean;
+  /** The model can look at pictures. */
+  eyes: boolean;
   /** missing: the folder is not ready; asleep: ready, no memory used; waking: loading; awake: in memory. */
   state: 'missing' | 'asleep' | 'waking' | 'awake' | 'error';
   problem: LocalEngineProblem | null;

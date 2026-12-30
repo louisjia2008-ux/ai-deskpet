@@ -348,6 +348,7 @@ export const invokePayloadSchemas = {
   'character:voice-get': emptySchema,
   'character:local-engine-get': emptySchema,
   'character:local-engine-choose-folder': emptySchema,
+  'character:local-engine-browser': z.object({ enabled: z.boolean() }).strict(),
   'character:voice-update': z.object({ enabled: z.boolean() }).strict(),
   'character:voice-choose-folder': emptySchema,
   'character:voice-test': emptySchema,

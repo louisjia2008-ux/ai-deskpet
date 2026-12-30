@@ -372,6 +372,7 @@ const api: DeskPetApi = {
     onVoice: (listener) => on<VoiceChunk>('character:voice', listener),
     getLocalEngine: () => invoke('character:local-engine-get', {}),
     chooseLocalEngineFolder: () => invoke('character:local-engine-choose-folder', {}),
+    setLocalEngineBrowser: (enabled) => invoke('character:local-engine-browser', { enabled }),
     onImportProgress: (listener) => on<ImportProgress>('character:import-progress', listener),
   },
   chatWork: {

@@ -69,9 +69,14 @@ describe('findEngine', () => {
     await chmod(join(folder, 'engine', 'llama-server'), 0o644);
     expect(await findEngine(folder)).toBe('engine');
   });
-  it('ignores the picture reader next to the model', async () => {
+  it('takes the picture reader next to the model along, and counts its memory', async () => {
+    const without = await findEngine(folder) as { bytes: number; eyes: string | null };
+    expect(without.eyes).toBeNull();
     await writeFile(join(folder, 'model', 'mmproj-Her.gguf'), 'eyes');
-    expect(await findEngine(folder)).toMatchObject({ name: 'Her-Q4' });
+    expect(await findEngine(folder)).toMatchObject({ name: 'Her-Q4', eyes: join(folder, 'model', 'mmproj-Her.gguf'), bytes: without.bytes + 4 });
+    // Two of them say nothing about which belongs to this model.
+    await writeFile(join(folder, 'model', 'mmproj-Other.gguf'), 'eyes');
+    expect(await findEngine(folder)).toMatchObject({ name: 'Her-Q4', eyes: null });
   });
 });
 
@@ -87,6 +92,47 @@ describe('LocalEngine', () => {
     expect(engine.status().state).toBe('asleep');
     await engine.prepare(request('rules', 'hello', 'hi', 'again'));
     expect(server.log).toEqual(['start', 'save 0', 'SIGTERM', 'start', `restore 0 ${secretWords}`]);
+  });
+
+  it('starts with the picture reader, says so, and does without it when the engine does not know it', async () => {
+    await writeFile(join(folder, 'model', 'mmproj-Her.gguf'), 'eyes');
+    const server = fakeServer(states), engine = await engineWith(server), args = (call: number): string[] => (server.spawn.mock.calls as unknown as Array<[string, string[]]>)[call]![1];
+    expect(engine.status().eyes).toBe(true);
+    (await engine.prepare(request('rules', 'hello'))).done();
+    expect(args(0)).toContain('--mmproj');
+    await engine.sleep();
+    const old = fakeServer(states), spawn = vi.fn((...call: unknown[]) => { const child = (old.spawn as (...all: unknown[]) => ReturnType<typeof old.spawn>)(...call);
+      if ((call[1] as string[]).includes('--mmproj')) child.kill('refused'); return child; });
+    const second = await engineWith({ ...old, spawn } as unknown as Server);
+    (await second.prepare(request('rules', 'hello'))).done();
+    expect(spawn.mock.calls.at(-1)![1]).not.toContain('--mmproj'); expect(second.status()).toMatchObject({ state: 'awake', eyes: false });
+  });
+
+  it('stays awake between the steps of one task, even when another conversation ends', async () => {
+    const server = fakeServer(states), engine = await engineWith(server, 10), over = engine.stay();
+    (await engine.prepare({ ...request('page rules', 'a page'), passing: true })).done();
+    engine.restSoon();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(engine.status().state).toBe('awake');
+    over(); over();
+    engine.restSoon(); (await engine.prepare(request('rules', 'hello'))).done();
+    await vi.waitFor(() => { expect(engine.status().state).toBe('asleep'); });
+  });
+
+  it('does not write down what it read for a task that is over', async () => {
+    const server = fakeServer(states), engine = await engineWith(server);
+    const chat = await engine.prepare(request('rules', 'hello')); server.read('chat', chat.slot); chat.done();
+    const page = await engine.prepare({ ...request('page rules', 'a page behind a sign-in'), passing: true }); server.read(secretWords, page.slot); page.done();
+    await engine.sleep();
+    expect(server.log).toEqual(['start', `save ${chat.slot}`, 'SIGTERM']); expect(await readdir(states())).toHaveLength(1);
+  });
+
+  it('remembers whether it may work in her browser, in a way an older build still reads', async () => {
+    const server = fakeServer(states), engine = await engineWith(server), file = join(root, 'local-engine', 'settings.json');
+    expect(engine.status().browser).toBe(true); expect(await readFile(file, 'utf8')).not.toContain('browser');
+    expect((await engine.setBrowser(false)).browser).toBe(false); expect((await engineWith(server)).status()).toMatchObject({ browser: false, dir: folder });
+    expect((await engine.setFolder(folder)).browser).toBe(false);
+    await engine.setBrowser(true); expect(await readFile(file, 'utf8')).not.toContain('browser');
   });
 
   it('keeps nothing readable on disk', async () => {

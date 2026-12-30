@@ -517,7 +517,7 @@ const ChatApprovalCard = ({ approval, disabled, t, decide }: {
   };
   return <section className="chat-approval" aria-label={t('chat.interaction.approval')} aria-busy={pending}>
     <div className="chat-approval-heading"><h3>{t('chat.interaction.approval')}</h3><small>{t(`chat.interaction.risk.${approval.risk}`)}</small></div>
-    <strong>{t(approval.titleCode)}</strong><p>{t(approval.detailCode)}</p>
+    <strong>{t(approval.titleCode)}</strong><p>{t(approval.toolId === 'browser.work' ? 'permission.browser.workDetail' : approval.detailCode)}</p>
     <ApprovalPreview approval={approval} label={t('chat.interaction.inputPreview')} zh={/[\u4e00-\u9fff]/u.test(t('chat.interaction.approval'))} />
     {approval.inputTruncated && <p className="chat-approval-truncated">{t('chat.interaction.inputTruncated')}</p>}
     {approval.disclosure && <p className="chat-approval-disclosure" role="note">{t(`chat.interaction.disclosure.${approval.disclosure.destination}`).replace('{provider}', approval.disclosure.providerName).replace('{model}', approval.disclosure.model)}</p>}

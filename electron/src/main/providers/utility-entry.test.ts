@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { net } from 'electron';
+import { LOCAL_ENGINE_ID, LOCAL_ENGINE_URL } from '../../shared/local-engine';
 import type { ProviderConfig } from '../../shared';
 import type { ProviderUtilityCommand, ProviderUtilityResponse } from '../../utility/provider-protocol';
 import { chatRequestLimits } from './chat-request-policy';
@@ -100,6 +101,15 @@ describe('real provider utility entry boundary', () => {
     expect(JSON.parse(String(vi.mocked(net.fetch).mock.calls[1]?.[1]?.body))).toMatchObject({ format: { type: 'object' } });
     const unknown = await dispatch(engine, { ...request(engine), somethingNew: 1 } as ProviderChatRequest);
     expect(unknown).toEqual([expect.objectContaining({ kind: 'provider:error' })]);
+  });
+
+  it('hands pictures and a fixed answer form on to her own engine, word for word', async () => {
+    const engine: ProviderConfig = { ...provider('lm-studio'), id: LOCAL_ENGINE_ID, baseUrl: LOCAL_ENGINE_URL };
+    const seen: ProviderChatRequest = { ...request(engine, [{ role: 'user', content: 'Which icon?', images: [{ png: 'AAAA', width: 64, height: 64 }] }]), rule: 'root ::= "next"', passing: true, engineSlot: 1 };
+    vi.mocked(net.fetch).mockResolvedValueOnce(new Response('data: {"choices":[{"index":0,"delta":{"content":"next"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }));
+    expectMatchingWire(await dispatch(engine, seen), seen);
+    expect(JSON.parse(String(vi.mocked(net.fetch).mock.calls[0]?.[1]?.body))).toMatchObject({ grammar: 'root ::= "next"', id_slot: 1,
+      messages: [{ content: [{ type: 'text', text: 'Which icon?' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }] });
   });
 
   it('retains encrypted reasoning and function items through the second tool round without changing its host body hash', async () => {
