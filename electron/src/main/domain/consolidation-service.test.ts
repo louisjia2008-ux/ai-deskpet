@@ -71,8 +71,8 @@ const fixture = async (label: string, portable = false) => {
   const { service, jobs, providers } = makeServices(repo);
   const add = async (text = `EP4_ORIGINAL_A: Subject A uses 12 mg on weekdays, never on public holidays. ${'This source is the authoritative synthetic material and all conditions remain applicable. '.repeat(8)}`, privacy: ContextPrivacy = 'local-only') => memory.upsert({ id: randomUUID(), operationId: randomUUID(), expectedRevision: 0, text, tags: ['synthetic', 'conditions'], privacy, scope: { kind: 'global' } });
   const spec = (ids: string[], provider = local): ConsolidationPreviewInput => ({ operationId: randomUUID(), sessionId: session.id, memoryIds: ids, providerId: provider.id, model: provider.model });
-  const arrived = async (count = 1) => { await vi.waitFor(() => expect(calls).toHaveLength(count)); return calls[count - 1]!; };
-  const idle = async () => { await vi.waitFor(() => expect(jobs.active).toBe(false)); };
+  const arrived = async (count = 1) => { await vi.waitFor(() => expect(calls).toHaveLength(count), PATIENT); return calls[count - 1]!; };
+  const idle = async () => { await vi.waitFor(() => expect(jobs.active).toBe(false), PATIENT); };
   const candidate = (ids: string[], text = 'EP4_SUMMARY_A: A uses 12 mg on weekdays; never on public holidays.'): ConsolidationCandidate => ({ segments: [{ text, sourceIds: ids }], coveredMemoryIds: ids, uncoveredMemoryIds: [], conflicts: [] });
   const generate = async (batch: ConsolidationBatch, body = candidate(batch.sources.map((source) => source.id))) => { const previous = calls.length; await service.generate({ id: batch.id, operationId: randomUUID() }); (await arrived(previous + 1)).respond({ body: JSON.stringify(body) }); await idle(); return service.get(batch.id); };
   const ready = async (items?: MemoryItem[]) => { const sources = items ?? [await add()]; return generate(await service.preview(spec(sources.map((item) => item.id)))); };
@@ -89,6 +89,9 @@ afterEach(async () => {
   for (const f of fixtures.splice(0)) { const ending = f.jobs.shutdown(); for (const call of f.calls) call.respond(); await ending; await f.evidence('final-after-test'); }
   vi.unstubAllGlobals();
 });
+
+/** A busy Mac takes longer than the usual second. It only waits as long as it must. */
+const PATIENT = { timeout: 4_000 };
 
 describe('manual sourced consolidation authority', () => {
   it('offers only current confirmed sourced memories in the calling session', async () => {

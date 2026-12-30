@@ -89,8 +89,8 @@ const fixture = async (label: string, portable = false) => {
       children: Array.from({ length: count }, (_, index) => ({ instruction: `CHILD_INSTRUCTION_${index}`, material: `CHILD_MATERIAL_${index}`,
         privacy: 'local-only', providerId: index % 2 ? second.id : first.id, model: index % 2 ? second.model : first.model, requirements: [] })) };
   };
-  const arrived = async (count = 1) => { await vi.waitFor(() => expect(calls).toHaveLength(count)); return calls[count - 1]!; };
-  const idle = async () => { await vi.waitFor(() => expect(service.active).toBe(false)); };
+  const arrived = async (count = 1) => { await vi.waitFor(() => expect(calls).toHaveLength(count), PATIENT); return calls[count - 1]!; };
+  const idle = async () => { await vi.waitFor(() => expect(service.active).toBe(false), PATIENT); };
   const evidence = async (name: string) => {
     const fresh = await reopen(); const state = fresh.snapshot();
     await writeFile(join(root, `${name}.json`), JSON.stringify({ configuration: 'genuine encrypted repository + real ProviderService/OpenAI adapter; synthetic fetch ignoring abort; fresh repository read in same process', state,
@@ -118,6 +118,9 @@ afterEach(async () => {
   }
   vi.unstubAllGlobals();
 });
+
+/** A busy Mac takes longer than the usual second. It only waits as long as it must. */
+const PATIENT = { timeout: 4_000 };
 
 describe('durable controlled delegation service', () => {
   it('resolves a following child at approval, rejects a stale preview, and preserves the approved job model', async () => {
