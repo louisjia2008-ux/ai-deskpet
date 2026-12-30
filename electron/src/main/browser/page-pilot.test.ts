@@ -6,11 +6,11 @@ import type { PilotAsk, PilotMessage } from './page-pilot';
 
 const page = (lines: string[], extra: Partial<PageListing> = {}): PageListing => {
   const numbers = lines.flatMap(line => [...line.matchAll(/\[(\d+)\]/gu)].map(match => Number(match[1])));
-  return { lines, numbers, texts: [], picks: [], icons: [], alive: numbers, cut: false, plain: true, edits: 1, top: 0, below: 0, url: 'https://site.example.com/', title: '页面', ...extra };
+  return { lines, numbers, texts: [], seeks: [], picks: [], icons: [], alive: numbers, cut: false, plain: true, edits: 1, top: 0, below: 0, url: 'https://site.example.com/', title: '页面', ...extra };
 };
 const hands = (first: PageListing, moves: Partial<PageHands> = {}): PageHands => {
   const stay = (): Promise<HandOutcome> => Promise.resolve(first);
-  return { open: vi.fn(stay), read: vi.fn(stay), click: vi.fn(stay), write: vi.fn(stay), pause: vi.fn(stay), more: vi.fn(stay), back: vi.fn(stay), picture: vi.fn(() => Promise.resolve(null)), ...moves };
+  return { open: vi.fn(stay), read: vi.fn(stay), click: vi.fn(stay), write: vi.fn(stay), pause: vi.fn(stay), more: vi.fn(stay), find: vi.fn(async () => ({ hits: 0, at: 0, page: first })), back: vi.fn(stay), picture: vi.fn(() => Promise.resolve(null)), ...moves };
 };
 /** Plays the answers in order and keeps every question. Once they run out, it is content with what it wrote. */
 const model = (...answers: string[]): { ask: PilotAsk; asked: Array<{ messages: PilotMessage[]; rule: string | undefined }> } => {
@@ -46,9 +46,9 @@ describe('telling the page', () => {
 });
 
 it('only lets the model say steps that exist right now', () => {
-  const rule = stepRule({ texts: [2], picks: [{ ref: 4, options: ['上午', '下"午'] }], alive: [1, 2, 4, 9], below: 0 }, new Set([1, 2, 4]), false);
+  const rule = stepRule({ texts: [2], seeks: [], picks: [{ ref: 4, options: ['上午', '下"午'] }], alive: [1, 2, 4, 9], below: 0, top: 0 }, new Set([1, 2, 4]), false);
   expect(rule).toContain('here ::= "1" | "2" | "4"'); expect(rule).toContain('texts ::= "2"'); expect(rule).toContain('"选 4 " ("上午" | "下\\"午")');
-  expect(rule).not.toContain('"9"'); expect(rule).not.toContain('往下'); expect(rule).not.toContain('看图');
+  expect(rule).not.toContain('"9"'); expect(rule).not.toContain('搜'); expect(rule).not.toContain('往下'); expect(rule).not.toContain('看图');
 });
 
 describe('working through a task', () => {
@@ -84,7 +84,7 @@ describe('working through a task', () => {
   });
 
   it('gives up on a box that never gets anywhere, and on a page that never changes', async () => {
-    const search = hands(page(['[1]搜索＝（空）'], { texts: [1] }));
+    const search = hands(page(['[1]搜索＝（空）'], { texts: [1], seeks: [1] }));
     expect(await run('搜推杆', search, model('查看', '搜 1 推杆', '等', '搜 1 推杆', '等', '搜 1 推杆', '要先登录', '没有给出来').ask)).toMatchObject({ outcome: 'stuck', answer: '要先登录' });
     expect(vi.mocked(search.write)).toHaveBeenCalledTimes(2);
     const dead = hands(page(['[1]更多']));
@@ -98,6 +98,38 @@ describe('working through a task', () => {
     expect(await run('查评分', loading, ask)).toMatchObject({ outcome: 'stuck', answer: '页面一直停在验证，没有看到评分。' });
     expect(asked.at(-1)!.messages.at(-1)!.content).toContain('查评分');
     expect(await run('约下午', loading, model('办事', '完成', '只填了姓名。', '还没办好').ask)).toMatchObject({ outcome: 'stuck' });
+  });
+
+  it('jumps to words on a long page, and may not turn page after page for ever', async () => {
+    const long = page(['第一屏'], { below: 27 }), there = page(['v1.2.0 Latest', '16 Dec（2026-12-16）'], { below: 9, top: 4_000 });
+    let screen = 0;
+    const desk = hands(long, { pause: vi.fn(async () => there), more: vi.fn(async () => page([`第 ${++screen} 屏`], { below: 27 - screen, top: screen * 700 })), find: vi.fn(async (words: string) => words === 'Latest' ? { hits: 1, at: 1, page: there } : { hits: 0, at: 0, page: long }) });
+    const { ask, asked } = model('查看', ...Array<string>(8).fill('往下'), '找 正式版', '找 Latest', '完成', 'v1.2.0，2026-12-16 发布。');
+    expect(await run('查最新正式版', desk, ask)).toMatchObject({ outcome: 'done', answer: 'v1.2.0，2026-12-16 发布。' });
+    expect(asked[8]!.rule).toContain('"往下"'); expect(asked[9]!.rule).not.toContain('"往下"'); expect(asked[9]!.rule).toContain('"找 " term');
+    expect(asked[10]!.messages.at(-1)!.content).toContain('没有「正式版」'); expect(asked[11]!.messages.at(-1)!.content).toContain('16 Dec（2026-12-16）');
+    expect(stepRule({ texts: [], seeks: [], picks: [], alive: [], below: 0, top: 0 }, new Set(), false)).not.toContain('找');
+    // Eight more after each other idea, but not for ever on one page.
+    const next = async () => page([`又一屏 ${++screen}`], { below: 20, top: 9 }), endless = model('查看', ...Array.from({ length: 24 }, (_, index) => index % 9 === 8 ? '等' : '往下'));
+    await run('查最新正式版', hands(long, { more: vi.fn(next), pause: vi.fn(next) }), endless.ask);
+    const turns = endless.asked.map(item => item.rule ?? '').filter(rule => rule.includes('"完成"')).map(rule => rule.includes('"往下"'));
+    expect(turns.slice(0, 20)).toEqual([...Array<boolean>(8).fill(true), false, ...Array<boolean>(8).fill(true), false, false, false]);
+  });
+
+  it('gets one more push when something on the page is still untried, and only one', async () => {
+    const shut = page(['欢迎光临', '[1]菜单']), open = page(['欢迎光临', '[1]菜单', '元旦 10:00–18:00']), desk = hands(shut, { click: vi.fn(async () => open), pause: vi.fn(async () => vi.mocked(desk.click).mock.calls.length ? open : shut) });
+    const { ask, asked } = model('查看', '完成', '页面上没有写。', '没有给出来', '点 1', '完成', '元旦 10:00 到 18:00。');
+    expect(await run('查元旦几点开门', desk, ask)).toMatchObject({ outcome: 'done', answer: '元旦 10:00 到 18:00。' });
+    expect(asked[4]!.messages.at(-1)!.content).toContain('还没完');
+    expect(await run('查元旦几点开门', hands(shut), model('查看', '完成', '没有写。', '没有给出来', '停', '还是没有。', '没有给出来').ask)).toMatchObject({ outcome: 'stuck', answer: '还是没有。' });
+  });
+
+  it('searches only in search boxes, and never with a made-up personal detail', async () => {
+    const both = page(['手机 [1]输入框＝（空）', '[2]搜索＝（空）'], { texts: [1, 2], seeks: [2] });
+    expect(stepRule(both, new Set([1, 2]), false)).toContain('seeks ::= "2"');
+    const desk = hands(page(['[1]搜索姓名＝（空）'], { texts: [1], seeks: [1] }));
+    await run('查周末多少钱', desk, model('查看', '搜 1 张三', '完成', '980 元').ask);
+    expect(desk.write).not.toHaveBeenCalled();
   });
 
   it('looks at a button without words before pressing it, and lets the program decide', async () => {

@@ -4,7 +4,7 @@ export const PAGE_SCRIPT = String.raw`
 (() => {
   if (globalThis.deskpetPage) return;
   const refs = new Map(), known = new WeakMap(), traits = new Map();
-  let next = 1, marked = null, edits = 0, pointer = null;
+  let next = 1, marked = null, edits = 0, pointer = null, located = { words: '', node: null };
   new MutationObserver(records => { if (records.some(record => record.target !== pointer && ![...record.addedNodes, ...record.removedNodes].includes(pointer))) edits++; })
     .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const squeeze = (text, max) => { const clean = String(text ?? '').replace(/\s+/gu, ' ').trim(); return clean.length > max ? clean.slice(0, max - 1) + '…' : clean; };
@@ -66,6 +66,8 @@ export const PAGE_SCRIPT = String.raw`
     const fields = [...form.elements].filter(field => textField(field) && field.type !== 'hidden');
     return form.method === 'get' && fields.length === 1 && (fields[0].type === 'search' || says(fields[0]) || says(form));
   };
+  // Plenty of search boxes stand on their own, without a form.
+  const searches = (element, form) => element.matches('input[type=search],[role=searchbox]') || (form ? searchForm(form) : element.localName === 'input' && says(element));
   const money = /付款|支付|收银|应付|实付|合计|总价|总计|金额|订单|信用卡|银行卡|余额|\b(?:check\s?out|payments?|billing|subtotal|total due|amount due|credit card|debit card|card number)\b|[$€£¥￥₩]\s?\d|\d\s?(?:元|美元|港币|港元|usd|eur|gbp|cny|rmb|hkd)(?![a-z])/iu;
   const total = /应付|实付|待支付|待付款|合计|总价|总计|订单金额|\b(?:subtotal|total due|amount due|order total)\b|\btotal\b\s*:?\s*[$€£¥￥₩]\s?\d/iu;
   // Whether a control sits where money or a sign-in is involved. A bare “confirm” says nothing about that; what surrounds it does.
@@ -119,13 +121,13 @@ export const PAGE_SCRIPT = String.raw`
         disabled: element.disabled === true || element.getAttribute('aria-disabled') === 'true',
         link: link && link.contains(element) ? link.href : '', linkAction: Boolean(link && (link.getAttribute('role') === 'button' || (link.getAttribute('href') ?? '').match(/^(?:#|javascript:)/iu))),
         submit: Boolean(form) && element.matches('button:not([type]),button[type=submit],input[type=submit],input[type=image]'),
-        search: element.matches('input[type=search],[role=searchbox]') || Boolean(form && searchForm(form)),
+        search: searches(element, form),
         toggle: element.matches('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=option],summary,select'),
         text: textField(element), select: element.localName === 'select', secret: secret(element), sensitive: around !== '', login: around === 'login' };
     },
     outline({ limit }) {
       unmark();
-      const lines = [], numbers = [], texts = [], picks = [], icons = [], reach = innerHeight * 2;
+      const lines = [], numbers = [], texts = [], seeks = [], picks = [], icons = [], reach = innerHeight * 2;
       let line = [], size = 0, cut = false, on = null;
       const end = () => {
         const text = line.join(' ').replace(/\s+/gu, ' ').trim();
@@ -150,7 +152,7 @@ export const PAGE_SCRIPT = String.raw`
           return mark + name + '＝' + (squeeze(element.selectedOptions[0]?.label, 60) || '（空）') + '（可选：' + options.join('／') + '）' + state(element);
         }
         if (textField(element)) {
-          texts.push(ref);
+          texts.push(ref); if (searches(element, element.form ?? element.closest('form'))) seeks.push(ref);
           const value = squeeze(element.value ?? element.innerText, 80), form = { date: '2027-01-31', time: '08:30', month: '2027-01', 'datetime-local': '2027-01-31T08:30' }[element.type];
           return mark + (name || '输入框') + '＝' + (/^\d[\d\s-]{10,21}\d$/u.test(value) ? '（一串长数字）' : value || '（空）') + (form ? '（写成 ' + form + ' 这样）' : '') + state(element);
         }
@@ -232,7 +234,7 @@ export const PAGE_SCRIPT = String.raw`
       const scroller = this.scroller(), below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
       const alive = [...refs].filter(([, item]) => { const element = item.deref(); return element?.isConnected && shown(element); }).map(([ref]) => Number(ref.slice(1)));
       const plain = !icons.length && !lines.some(text => /〔(?:一张图|图：|这里嵌着)/u.test(text));
-      return { lines, numbers, texts, picks, icons, alive, cut, plain, edits, top: Math.round(scroller.scrollTop), below: Math.max(0, Math.round(below / Math.max(1, scroller.clientHeight) * 10) / 10) };
+      return { lines, numbers, texts, seeks, picks, icons, alive, cut, plain, edits, top: Math.round(scroller.scrollTop), below: Math.max(0, Math.round(below / Math.max(1, scroller.clientHeight) * 10) / 10) };
     },
     scroller() {
       for (let item = document.elementFromPoint(innerWidth / 2, innerHeight / 2); item && item !== document.body; item = item.parentElement) {
@@ -244,6 +246,23 @@ export const PAGE_SCRIPT = String.raw`
       const item = this.scroller(), before = item.scrollTop;
       item.scrollBy({ top: item.clientHeight * screens, behavior: 'instant' });
       return Math.abs(item.scrollTop - before) > 4;
+    },
+    /** Jumps to words anywhere on the page, and from there to the next place that says them. */
+    locate(words) {
+      const wanted = squeeze(words, 80).toLowerCase(), hits = [];
+      const search = node => {
+        if (hits.length >= 200) return;
+        if (node.nodeType === 3) { if (squeeze(node.data, 4000).toLowerCase().includes(wanted) && node.parentElement?.checkVisibility({ visibilityProperty: true })) hits.push(node); return; }
+        if (node.nodeType !== 1 && node.nodeType !== 11 || /^(?:script|style|noscript|template)$/u.test(node.localName ?? '')) return;
+        if (node.shadowRoot) search(node.shadowRoot);
+        for (const child of node.childNodes) search(child);
+      };
+      if (wanted && document.body) search(document.body);
+      if (!hits.length) return { hits: 0, at: 0 };
+      const last = located.words === wanted ? hits.indexOf(located.node) : -1, index = (last + 1) % hits.length;
+      located = { words: wanted, node: hits[index] };
+      hits[index].parentElement.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      return { hits: hits.length, at: index + 1 };
     },
     edits: () => edits,
     /** Where the listed controls sit in the window, for numbers on a picture. */
@@ -305,7 +324,9 @@ export const PAGE_SCRIPT = String.raw`
 export interface PageElement { ref: string; kind: string; name: string; value?: string; checked?: boolean; disabled?: boolean; options?: string[] }
 /** The part of the page around the window, top to bottom, with a number in front of everything that can be used. */
 export interface PageOutline {
-  lines: string[]; numbers: number[]; texts: number[]; picks: Array<{ ref: number; options: string[] }>;
+  lines: string[]; numbers: number[]; texts: number[];
+  /** Those of the text boxes in which Enter only searches. */
+  seeks: number[]; picks: Array<{ ref: number; options: string[] }>;
   /** Controls without any words of their own. */
   icons: number[];
   /** Every number given out so far that is still there. */

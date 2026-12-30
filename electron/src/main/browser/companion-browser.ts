@@ -46,6 +46,8 @@ export interface PageHands {
   click(number: number, signal: AbortSignal, seen?: string): Promise<HandOutcome>;
   write(number: number, text: string, search: boolean, signal: AbortSignal): Promise<HandOutcome>;
   more(signal: AbortSignal): Promise<HandOutcome>;
+  /** Jumps to these words on the page; asked again, to the next place that says them. */
+  find(words: string, signal: AbortSignal): Promise<{ hits: number; at: number; page: HandOutcome }>;
   /** Until the page is no longer what was last read out, or a few seconds are over. */
   pause(signal: AbortSignal, limit?: number): Promise<HandOutcome>;
   back(signal: AbortSignal): Promise<HandOutcome>;
@@ -401,6 +403,11 @@ export class CompanionBrowser {
       pause: (signal, limit = WAIT_MS) => move(signal, async contents => {
         for (let waited = 0; waited < limit && await this.#page<number>(contents, 'edits()').catch(() => -2) === this.#read; waited += 150) await wait(150, undefined, { signal });
       }),
+      find: async (words, signal) => {
+        let found = { hits: 0, at: 0 };
+        const page = await move(signal, async contents => { found = await this.#page<typeof found>(contents, `locate(${JSON.stringify(words)})`); });
+        return { ...found, page };
+      },
       more: signal => move(signal, contents => this.#page(contents, 'scroll(0.9)')),
       back: signal => move(signal, contents => { if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack(); return Promise.resolve(); }),
       picture: async (numbers, around) => {
