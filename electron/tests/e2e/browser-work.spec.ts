@@ -22,6 +22,7 @@ const next = body => {
   if (/什么图标/u.test(last)) return '图标：下一个';
   if (/任务的一步|无关？/u.test(last)) return '任务的一步';
   if (/告诉主人/u.test(last)) return '周日开到 18:00。';
+  if (/给出来了吗/u.test(last)) return /18:00/u.test(all) ? '给出来了' : '没有给出来';
   if (/查周日/u.test(all)) return /18:00/u.test(all) ? '完成' : '点 ' + at('〔图标');
   if (!/＝小林/u.test(all)) return '写 ' + at('姓名') + ' 小林';
   if (!/＝下午/u.test(all)) return '选 ' + at('时段') + ' 下午';
