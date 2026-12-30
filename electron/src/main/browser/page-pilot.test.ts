@@ -47,7 +47,7 @@ describe('telling the page', () => {
 
 it('only lets the model say steps that exist right now', () => {
   const rule = stepRule({ texts: [2], seeks: [], picks: [{ ref: 4, options: ['上午', '下"午'] }], alive: [1, 2, 4, 9], below: 0, top: 0 }, new Set([1, 2, 4]), false);
-  expect(rule).toContain('here ::= "1" | "2" | "4"'); expect(rule).toContain('texts ::= "2"'); expect(rule).toContain('"选 4 " ("上午" | "下\\"午")');
+  expect(rule).toContain('here ::= "1" | "2"\n'); expect(rule).toContain('texts ::= "2"'); expect(rule).toContain('"选 4 " ("上午" | "下\\"午")');
   expect(rule).not.toContain('"9"'); expect(rule).not.toContain('搜'); expect(rule).not.toContain('往下'); expect(rule).not.toContain('看图');
 });
 
@@ -73,6 +73,15 @@ describe('working through a task', () => {
     expect(await run('查票价', hands(page(['[1]我不是机器人']), { click: () => Promise.resolve(human) }), model('查看', '点 1').ask)).toMatchObject({ outcome: 'owner-step', refusal: { step: 'human' } });
     const stray = await run('约下午', hands(page(['[1]删除账户']), { click: () => Promise.resolve({ ...commit, name: '删除账户' } as HandOutcome) }), model('办事', '点 1', '无关', '完成', '好了').ask);
     expect(stray).toMatchObject({ outcome: 'done' });
+  });
+
+  it('is not stuck just because the form already said so', async () => {
+    const form = page(['姓名 [1]输入框＝（空） 日期 [2]日期＝周六 [4]提交预约'], { texts: [1], picks: [{ ref: 2, options: ['周六', '周日'] }, { ref: 3, options: ['09:00'] }] });
+    const refusal: HandOutcome = { ok: false, reason: 'owner-step', step: 'commit', name: '提交预约' };
+    const desk = hands(form, { click: vi.fn(async (number: number) => number === 4 ? refusal : form) });
+    const { ask, asked } = model('办事', '点 1', '写 1 李明', '选 2 周六', '选 3 09:00', '写 1 李明', '点 4', '任务的一步');
+    expect(await run('约周六 09:00，李明', desk, ask)).toMatchObject({ outcome: 'owner-step', refusal: { name: '提交预约' } });
+    expect(asked[2]!.messages.at(-1)!.content).toContain('用“写”');
   });
 
   it('does not make up personal details, and asks about anything else that is not the owner’s wording', async () => {
