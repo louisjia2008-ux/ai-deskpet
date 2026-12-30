@@ -589,6 +589,14 @@ const boundariesRuntime = {
   mainSHA256: '126e3ee39dd031467d9a306ce3e589ac74f26f65e8b861562f5bb55f18996953',
   asarSHA256: '1b5d72dfba06d95bb5cdf8c0c49b0fece829ef67e9ec0adf3c265b2b39d0b5d8',
 };
+// Owner-approved 2026-12-30 build (claude/browser-eyes-20261230): the model on this Mac does whole tasks in her browser by
+// choosing numbered controls, and looks at a picture where there are no words. What the program answers itself in the
+// owner's WeChat chat now stays in what she reads later. Over the boundaries build. No WeChat resource change.
+const browserEyesRuntime = {
+  sourceSHA256: 'b366c59432bc9b86fbc5ce60a3d44da3b2a400e760f567d0560fdce7a83dfc77',
+  mainSHA256: 'd3e3aa924b05f8256444fb7602f17c1a8a02a89ee82ac2f91d778c1ec00306fd',
+  asarSHA256: 'f4526a3f8c5ca3b7a202284c0188bea1ee885f3abc6dab5ec50e3f75cf5d52e8',
+};
 // Owner-requested 2026-12-08 drag bar above her head, shown only while the
 // pointer is on her. Renderer-only source change; no WeChat resource change.
 const skyDragBarRuntime = {
@@ -802,6 +810,7 @@ const reviewedRuntimeManifest = [
   { runtime: localFirstRuntime, previous: steadyCareRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: ownerCommandsRuntime, previous: localFirstRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
   { runtime: boundariesRuntime, previous: ownerCommandsRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
+  { runtime: browserEyesRuntime, previous: boundariesRuntime, futureCron: true, nightlyDisabled: true, supplemental: true, dormantTelegram: true, diaryEnabled: true },
 ];
 const matchesRuntime = (runtime, reviewed) => Object.entries(reviewed).every(([key, value]) => runtime?.[key] === value);
 const exactReviewed = runtime => reviewedRuntimeManifest.find(entry => matchesRuntime(runtime, entry.runtime));
