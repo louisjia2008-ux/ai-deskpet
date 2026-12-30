@@ -64,8 +64,10 @@ export const LocalEngineSettings = ({ locale, refresh }: { locale: 'en' | 'zh-CN
     <header><div><h2>{t.title}</h2><p>{t.intro}</p></div></header>
     {status?.dir && <p role="status">{[t.state[status.state], status.light ? t.light : '', status.problem ? t.problem[status.problem] : ''].filter(Boolean).join(' ')}</p>}
     {ready && <p className="muted">{t.model}: {status.model}</p>}
-    {ready && <><label className="check-row"><input type="checkbox" checked={status.browser} disabled={busy} onChange={event => void setBrowser(event.target.checked)} /><span>{t.browser}</span></label>
-      <small>{t.browserHelp}{status.eyes ? t.eyes : t.noEyes}</small></>}
+    {ready && <div className="setting-row">
+      <div className="setting-label"><label htmlFor="engine-browser">{t.browser}</label><p className="muted">{t.browserHelp}{status.eyes ? t.eyes : t.noEyes}</p></div>
+      <span className="switch-row"><input id="engine-browser" type="checkbox" checked={status.browser} disabled={busy} onChange={event => void setBrowser(event.currentTarget.checked)} /></span>
+    </div>}
     {ready ? <details className="settings-more"><summary>{t.setup}</summary>{setup}</details> : setup}
     {failed && <p role="alert">{t.failed}</p>}
   </section>;

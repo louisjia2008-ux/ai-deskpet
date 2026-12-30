@@ -101,7 +101,7 @@ test('the model on this Mac does a whole task in her browser; the chat model onl
     await page.locator('nav').getByRole('button', { name: '设置', exact: true }).click(); await page.getByRole('tab', { name: '模型服务', exact: true }).click();
     const panel = page.getByRole('region', { name: '她自己的本机模型' });
     await panel.getByRole('button', { name: '选择文件夹' }).click();
-    await expect(panel.getByRole('checkbox', { name: '让它操作她的浏览器' })).toBeChecked(); await expect(panel.getByText('这个模型也能看图。')).toBeVisible();
+    await expect(panel.getByRole('checkbox', { name: /让它操作她的浏览器/u })).toBeChecked(); await expect(panel.getByText('这个模型也能看图。', { exact: false })).toBeVisible();
     await panel.screenshot({ path: info.outputPath('local-engine-browser.png') });
 
     const say = async (text: string): Promise<void> => { await page.locator('.composer textarea').fill(text); await page.getByRole('button', { name: '发送', exact: true }).click(); };
@@ -137,7 +137,7 @@ test('the model on this Mac does a whole task in her browser; the chat model onl
 
     // Turned off, the chat model takes the steps itself, as before.
     await page.locator('nav').getByRole('button', { name: '设置', exact: true }).click(); await page.getByRole('tab', { name: '模型服务', exact: true }).click();
-    await panel.getByRole('checkbox', { name: '让它操作她的浏览器' }).click(); await expect(panel.getByRole('checkbox', { name: '让它操作她的浏览器' })).not.toBeChecked();
+    await panel.getByRole('checkbox', { name: /让它操作她的浏览器/u }).click(); await expect(panel.getByRole('checkbox', { name: /让它操作她的浏览器/u })).not.toBeChecked();
     await page.locator('nav').getByRole('button', { name: '聊天', exact: true }).click();
     steps.push(discover, '好的，换我来看。'); await say('现在呢'); await expect(said('好的，换我来看。')).toBeVisible();
     expect(offered.at(-1)!.some(text => text.startsWith('Click on the page.'))).toBe(true); expect(offered.at(-1)!.some(text => text.startsWith('Do something in her browser.'))).toBe(false);
